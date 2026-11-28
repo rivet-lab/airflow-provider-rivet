@@ -148,3 +148,70 @@ def test_an_init_log_is_opened_private_like_the_other_files_of_the_package(
     (tmp_path / "w").mkdir()
     op._rivet("rivet", ["check"], {}, tmp_path / "w")
     assert seen == [0o600]
+
+
+def test_prune_takes_the_time_it_is_given_for_every_kind_of_file(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    fresh = [work / "a.summary.json", work / "b.result.json"]
+    for path in fresh:
+        path.write_text("{}")
+    invocation._prune_stale(work, now=fresh[0].stat().st_mtime + invocation.STALE_AFTER + 10)
+    assert not any(p.exists() for p in fresh)
+
+
+def test_remove_stale_keeps_a_file_exactly_as_old_as_the_limit_and_takes_the_time_it_is_given(tmp_path: Path) -> None:
+    edge, fresh = tmp_path / "edge.log", tmp_path / "fresh.log"
+    for path in (edge, fresh):
+        path.write_text("x")
+    os.utime(edge, (1000, 1000))
+    invocation.remove_stale(tmp_path, "*.log", now=1000 + invocation.STALE_AFTER)
+    assert edge.exists()
+    os.utime(fresh, (1000, 1000))
+    invocation.remove_stale(tmp_path, "*.log", now=1000 + invocation.STALE_AFTER + 1)
+    assert not edge.exists() and not fresh.exists()
+
+
+def test_remove_stale_does_not_fail_on_a_file_it_may_not_remove(tmp_path: Path) -> None:
+    stuck = tmp_path / "stuck.log"
+    stuck.write_text("x")
+    os.utime(stuck, (0, 0))
+    tmp_path.chmod(0o500)
+    try:
+        invocation.remove_stale(tmp_path, "*.log")
+    finally:
+        tmp_path.chmod(0o700)
+    assert stuck.exists()
+
+
+def test_an_init_removes_the_old_logs_and_drafts_of_a_killed_one_and_keeps_the_young(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    init = tmp_path / "state" / "shop" / ".init"
+    init.mkdir(parents=True)
+    old = [init / "stale.log", init / "stale.yaml"]
+    young = [init / "young.log", init / "young.yaml"]
+    for path in (*old, *young):
+        path.write_text("x")
+        os.utime(path, (0, 0) if path in old else None)
+
+    def spawn(argv: list[str], out: Any, err: Any, env: Any, cwd: str, on_process: Any) -> int:
+        raise Killed()
+
+    monkeypatch.setattr(operators, "spawn", spawn)
+    with pytest.raises(Killed):
+        init_operator(tmp_path)._write_config(tmp_path / "cfg" / "shop.yaml", {}, "rivet")
+    assert not any(p.exists() for p in old) and all(p.exists() for p in young)
+
+
+def test_a_killed_init_step_whose_log_is_already_gone_still_raises_the_kill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def spawn(argv: list[str], out: Any, err: Any, env: Any, cwd: str, on_process: Any) -> int:
+        (tmp_path / "w" / "check.log").unlink()
+        raise Killed()
+
+    monkeypatch.setattr(operators, "spawn", spawn)
+    (tmp_path / "w").mkdir()
+    with pytest.raises(Killed):
+        init_operator(tmp_path)._rivet("rivet", ["check"], {}, tmp_path / "w")

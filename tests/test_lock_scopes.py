@@ -17,12 +17,17 @@ SOURCE = {"type": "postgres", "url_env": "SRC_URL"}
 
 
 def scope_session(
-    tmp_path: Path, command: str, export: str | None = None, table: str | None = None, source: dict | None = SOURCE
+    tmp_path: Path,
+    command: str,
+    export: str | None = None,
+    table: str | None = None,
+    source: dict | None = SOURCE,
+    exports: list | None = None,
 ) -> SimpleNamespace:
     config = tmp_path / "rivet.yaml"
     config.write_text("")
     (tmp_path / "state").mkdir(exist_ok=True)
-    pf = {"exports": EXPORTS, "source": source}
+    pf = {"exports": EXPORTS if exports is None else exports, "source": source}
     return SimpleNamespace(
         pf=SimpleNamespace(state_dir=tmp_path / "state", config=pf),
         req=SimpleNamespace(command=command, export=export, table=table, config=str(config), lock_wait=0),
@@ -78,3 +83,34 @@ def test_run_locks_are_keyed_by_export_and_source(tmp_path: Path) -> None:
 def test_the_locks_of_a_scope_are_taken_in_one_order_and_never_twice(tmp_path: Path) -> None:
     paths = [p for p, _ in invocation._lock_paths(scope_session(tmp_path, "load", None, None))]
     assert paths == sorted(paths) and len(paths) == len(set(paths))
+
+
+def test_the_locks_are_ordered_by_the_text_of_their_path(tmp_path: Path) -> None:
+    """An export named `table` puts `table.lock` and the `table/` folder where text order and path order disagree."""
+    s = scope_session(tmp_path, "load", exports=[{"name": "table", "tables": ["t"]}, {"name": "zed", "tables": []}])
+    found = invocation._lock_paths(s)
+    paths, units = [p for p, _ in found], [u for _, u in found]
+    assert len(paths) == 3 and paths != sorted(paths) and units != sorted(units)
+    assert paths == sorted(paths, key=str)
+
+
+def test_an_export_the_config_does_not_hold_takes_its_own_lock_and_no_table_lock(tmp_path: Path) -> None:
+    paths = invocation._lock_paths(scope_session(tmp_path, "load", "ghost"))
+    assert [unit for _, unit in paths] == ["export `ghost`"]
+
+
+def test_a_source_is_keyed_by_its_content_whatever_the_order_of_its_keys(tmp_path: Path) -> None:
+    reordered = dict(reversed(list(SOURCE.items())))
+    assert holds(scope_session(tmp_path, "run", "orders"), scope_session(tmp_path, "run", "orders", source=reordered))
+
+
+def test_a_source_with_a_value_json_cannot_write_is_still_keyed(tmp_path: Path) -> None:
+    odd = {"type": "postgres", "url_env": Path("SRC_URL")}
+    assert holds(scope_session(tmp_path, "run", "orders", source=odd), scope_session(tmp_path, "run", "orders", source=odd))
+
+
+@pytest.mark.parametrize(("command", "folder"), [("run", "run"), ("load", "locks")])
+def test_the_lock_of_a_config_without_exports_sits_in_its_scope_folder(tmp_path: Path, command: str, folder: str) -> None:
+    """Only a run's locks live in the private `run` folder; a load's whole-config lock is beside the export locks."""
+    ((path, unit),) = invocation._lock_paths(scope_session(tmp_path, command, exports=[]))
+    assert unit == "the config" and path.parent.name == folder
