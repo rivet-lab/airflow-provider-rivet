@@ -11,6 +11,7 @@ from airflow.exceptions import AirflowFailException, AirflowNotFoundException
 from conftest import FakeTI, Rig
 
 from airflow_provider_rivet import capabilities
+from airflow_provider_rivet.capabilities import MIN_RIVET_VERSION
 from airflow_provider_rivet.operators import (
     RivetApplyOperator,
     RivetCdcRunOperator,
@@ -107,7 +108,9 @@ def test_a_binary_that_is_there_but_fails_its_version_probe_is_broken_not_missin
     op.rivet_bin = str(broken)
     code, text = refusal(rig, op)
     assert code == "RIVET_AIRFLOW_BINARY_BROKEN"
-    assert "is installed but does not answer its probes" in text and "reinstall rivet" in text
+    need = ".".join(map(str, MIN_RIVET_VERSION))
+    assert "is installed but does not answer its probes" in text
+    assert f"reinstall rivet {need} or newer, or point `rivet_bin` at a binary that runs `--version`" in text
     assert "install rivet" not in text.replace("reinstall rivet", "")
 
 

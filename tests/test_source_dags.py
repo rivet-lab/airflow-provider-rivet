@@ -1103,7 +1103,7 @@ def test_without_psycopg2_the_state_database_is_refused(init: Init, monkeypatch:
     assert str(out) == "[RIVET_AIRFLOW_STATE_DATABASE] creating state database `rivet_state_shop` needs psycopg2 on the worker"
 
 
-@pytest.mark.parametrize("stage", ["connect", "create"])
+@pytest.mark.parametrize("stage", ["connect", "create", "silent"])
 def test_a_state_server_the_package_cannot_use_is_a_coded_refusal_with_the_password_masked(
     init: Init, monkeypatch: pytest.MonkeyPatch, stage: str
 ) -> None:
@@ -1126,6 +1126,8 @@ def test_a_state_server_the_package_cannot_use_is_a_coded_refusal_with_the_passw
     def refuse(dsn: str) -> Any:
         if stage == "connect":
             raise RuntimeError(f"could not connect using {dsn}: connection refused")
+        if stage == "silent":
+            raise RuntimeError("")
         return types.SimpleNamespace(cursor=lambda: Denied(), close=lambda: None, autocommit=False)
 
     monkeypatch.setitem(sys.modules, "psycopg2", types.SimpleNamespace(connect=refuse))
@@ -1138,6 +1140,13 @@ def test_a_state_server_the_package_cannot_use_is_a_coded_refusal_with_the_passw
         "[RIVET_AIRFLOW_STATE_DATABASE] creating state database `rivet_state_shop` on rivet_state.host failed: "
     )
     assert "a-long-state-secret" not in text, "the state server's password reached the refusal"
+    expected = {
+        "create": "RuntimeError: permission denied to create database",
+        "connect": "RuntimeError: could not connect using ",
+        "silent": "RuntimeError: RuntimeError",
+    }[stage]
+    assert text.split(" failed: ", 1)[1].startswith(expected)
+    assert stage != "connect" or text.endswith(": connection refused")
     assert init.calls() == [], "no rivet process starts after a refused state database"
 
 

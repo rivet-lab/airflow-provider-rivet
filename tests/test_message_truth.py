@@ -273,6 +273,24 @@ def test_a_failed_row_of_another_table_fails_the_asked_unit_and_is_recorded(rig:
     assert "result_malformed" in payload["degraded"]
 
 
+OTHER_TABLE_ERROR = {"class": "refusal", "retryable": False, "exit_code": 5, "code": "RIVET_ROW_OWN", "message": "own"}
+
+
+@pytest.mark.parametrize("operator", [RivetLoadOperator, RivetCompactOperator])
+@pytest.mark.parametrize("where", ["row", "failures"])
+def test_the_error_of_a_failed_row_of_another_table_is_the_asked_units_error(rig: Rig, operator: type, where: str) -> None:
+    """#148: the unit carries the row's own error, else the `failures[]` entry of the asked export and table."""
+    entry = {**OTHER_TABLE_ERROR, "export": "orders", "table": "users", "code": "RIVET_ROW_FAILURES"}
+    row = load_row("orders", "public_users", "failed", error=OTHER_TABLE_ERROR if where == "row" else None)
+    rig.scenario(
+        **{operator.command: {"line": {"exit_class": 5, "failures": [entry]}, "summary": {"run_id": "r1", "per_table": [row]}}}
+    )
+    _, ti = rig.run(rig.operator(operator, export="orders", table="users"))
+    payload = payload_of(ti)
+    assert payload["units"][0]["error"]["code"] == ("RIVET_ROW_OWN" if where == "row" else "RIVET_ROW_FAILURES")
+    assert "per_unit_error" not in payload["degraded"]
+
+
 @pytest.mark.parametrize("operator", [RivetLoadOperator, RivetCompactOperator])
 def test_a_row_of_another_table_is_recorded_and_names_no_unit_of_the_asked_one(rig: Rig, operator: type) -> None:
     """#148: a result whose only row is another table's is recorded, not read as an empty success."""
