@@ -146,7 +146,7 @@ def install_fake(bin_dir: Path) -> None:
     script = bin_dir / "rivet"
     script.write_text(f"#!{sys.executable}\n{body}")
     script.chmod(0o755)
-    shutil.copy(Path(__file__).parent / "rivet_shapes.py", bin_dir / "rivet_shapes.py")  # the fake imports it
+    shutil.copy(Path(__file__).parent / "rivet_shapes.py", bin_dir / "rivet_shapes.py")
     (bin_dir / "help.json").write_text(json.dumps(real_help()))
 
 

@@ -44,7 +44,7 @@ def test_an_unknown_flag_or_subcommand_is_refused_as_clap_refuses_it(rig: Rig) -
 
 def test_an_unknown_export_and_a_missing_config_are_refused_with_the_line_rivet_prints(rig: Rig, tmp_path: Path) -> None:
     """The fake refuses what the installed rivet refuses before it connects, with the same `--json-errors` line."""
-    env = {"PATH": "/usr/bin:/bin", "RIVET_PG_URL": "postgresql://u:p@127.0.0.1:1/db"}  # port 1: nothing listens
+    env = {"PATH": "/usr/bin:/bin", "RIVET_PG_URL": "postgresql://u:p@127.0.0.1:1/db"}
     for argv in (
         ["run", "--json-errors", "--config", str(rig.config), "--export", "nope"],
         ["run", "--json-errors", "--config", str(tmp_path / "missing.yaml")],
@@ -60,7 +60,7 @@ def test_the_rig_config_is_one_the_installed_rivet_reads(tmp_path: Path) -> None
     config before it connects: a config rivet refuses is a `RIVET_CONFIG_*` code, a valid one fails at the dial."""
     config = tmp_path / "rig.yaml"
     config.write_text(CONFIG)
-    env = {"PATH": "/usr/bin:/bin", "RIVET_PG_URL": "postgresql://u:p@127.0.0.1:1/db"}  # port 1: nothing listens
+    env = {"PATH": "/usr/bin:/bin", "RIVET_PG_URL": "postgresql://u:p@127.0.0.1:1/db"}
     done = subprocess.run(
         [rivet_cli.path(), "check", "--json-errors", "--config", str(config)],
         capture_output=True,
