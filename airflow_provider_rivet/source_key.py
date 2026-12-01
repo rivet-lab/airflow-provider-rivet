@@ -58,7 +58,7 @@ def _keyword_identity(engine: str, text: str) -> str:
     """The host, port and database pairs of a keyword/value connection string, or the authority a `scheme://` text opens
     with: nothing else of it, its password included."""
     pairs = {key.lower(): value for key, value in KEYWORD_PAIR.findall(text)}
-    opening = re.split(r"[;/?#\s=]", text.partition("://")[2])[0].rpartition("@")[2] if "://" in text else ""
+    opening = re.split(r"[;/?#\s=]", text.partition("://")[2])[0].rpartition("@")[2]
     host, _, port = (pairs.get("host") or pairs.get("server") or opening).partition(":")
     base = pairs.get("database") or pairs.get("dbname") or pairs.get("initial catalog") or ""
     return f"{engine}://{host}:{pairs.get('port') or port or _port_of(engine)}/{base}"

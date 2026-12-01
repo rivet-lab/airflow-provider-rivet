@@ -206,6 +206,20 @@ def test_the_identity_of_a_source_holds_the_engine_host_port_and_database_and_no
     assert source_identity(source, env) == identity
 
 
+class _NamedOnly(dict):
+    """An environment that refuses any lookup that is not by a name."""
+
+    def get(self, key, default=None):
+        """The value of a name, a failure for anything else."""
+        if not isinstance(key, str):
+            raise TypeError("the environment is read by name only")
+        return super().get(key, default)
+
+
+def test_a_source_that_names_no_url_env_reads_no_environment_variable() -> None:
+    assert source_identity({"type": "postgres", "url_file": "/run/url"}, _NamedOnly()) == "postgres:url_file=/run/url"
+
+
 def real_session(tmp_path: Path, command: str, export: str | None, table: str | None) -> invocation._Session:
     config = tmp_path / "rivet.yaml"
     config.write_text("")
