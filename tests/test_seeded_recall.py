@@ -54,6 +54,8 @@ CONFIRMED = {
     "lock-scopes-4",
     "source-identity-1",
     "source-identity-2",
+    "source-identity-3",
+    "source-identity-4",
 }
 PLAUSIBLE = {"lifecycle-1", "lifecycle-2"}
 

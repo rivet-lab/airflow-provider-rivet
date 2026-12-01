@@ -70,7 +70,7 @@ The file still lives on this worker's disk: it is single-host state.
    - a relative `cdc.checkpoint`, which resolves beside the copied config, that is, here.
    - `airflow/<dag_id>/`: sealed plan artifacts
      (`plans/<run_id>/<export>__<task_id>__s<max_tries>__<inputs>-<hash>.json`), the crashed ledger, scratch
-     files; `airflow/locks/run/<export>-<hash>.lock` (run, apply, cdc_run; the hash is of the export and the identity of its source (engine, host, port, database), and the file name holds no text of the source),
+     files; `airflow/locks/run/<export>-<hash>.lock` (run, apply, cdc_run; the hash is of the export and the identity of its source (engine, host, port, database and the `database`/`instanceName` properties of a `;key=value` URL), and the file name holds no text of the source),
      `airflow/locks/<export>.lock` (load and compact of a whole export) and
      `airflow/locks/table/<export>__<table>-<hash>.lock` (load and compact of one table) ([Overlap](limits.md#overlap)).
    - `logs/<dag_id>/<task_id>-<hash>/`: rivet's stdout and stderr, one file per step and try.

@@ -13,11 +13,14 @@ KEYWORD_PAIR = re.compile(r"(?i)\b(host|server|port|database|dbname|initial cata
 PASSWORD_PAIR = re.compile(
     r"""(?i)[\w.\-]*(?:password|passwd|pwd)\s*=\s*(?:'(?:\\.|''|[^'])*'|"(?:\\.|""|[^"])*"|\{[^}]*\}|[^;\s]*)"""
 )
+AUTHORITY_END = re.compile(r"[/?#]")
+HOST_ENTRY = re.compile(r"\[[^\]]*\](?::\d*)?|[^:;=@\s]*(?::\d*)?")
+PROPERTY = re.compile(r";(database|databasename|instancename)=([^;]*)")
 REFERENCES = ("url_file", "url_env", "url_secret")
 
 
 def source_identity(source: Any, env: Mapping[str, str]) -> str:
-    """`engine://host:port/database` of a `source:` block, lower-cased: no user, password, query or fragment, so no secret.
+    """`engine://host:port/database[;database=..;instancename=..]` of a `source:` block, lower-cased: no user, password, query or fragment.
 
     A source named only by a reference nothing here resolves (`url_file`, `url_secret`, an unset `url_env`) is keyed by that
     reference. `url_env` and `${...}` read the task's environment."""
@@ -41,13 +44,34 @@ def _port_of(engine: str) -> str:
 
 
 def _url_identity(engine: str, text: str) -> str:
-    """The `engine://host:port/database` of a URL text: userinfo cut first, then password pairs, then the query and `;` properties."""
+    """The `engine://host:port/database` of a URL text, with its `database`/`instanceName` properties: passwords are masked before the userinfo is cut."""
     rest = text.partition("://")[2]
+    authority = AUTHORITY_END.split(rest)[0]
+    if not (";" in authority and _is_host_list(authority.partition(";")[0])):
+        first, at, tail = rest.partition("@")
+        rest = _after_userinfo(first + at + PASSWORD_PAIR.sub("", tail))
+    body = re.split(r"[?#\s]", PASSWORD_PAIR.sub("", rest))[0]
+    hosts, slash, path = body.partition(";")[0].rstrip("/").partition("/")
+    properties = "".join(f";{key}={value}" for key, value in sorted(PROPERTY.findall(body.lower())))
+    return f"{engine}://{','.join(_with_port(host, engine) for host in hosts.split(','))}{slash}{path}{properties}"
+
+
+def _after_userinfo(rest: str) -> str:
+    """`rest` after its userinfo: the authority's last `@`, else, when the authority is no host list, the last `@` a `:` precedes."""
+    authority = AUTHORITY_END.split(rest)[0]
+    if "@" in authority:
+        rest = rest[authority.rfind("@") + 1 :]
+        authority = AUTHORITY_END.split(rest)[0]
     at = rest.rfind("@")
-    if not re.search(r"[/?#]", rest[:at]) or ":" in rest[:at]:
-        rest = rest[at + 1 :]
-    hosts, slash, path = re.split(r"[?#;\s]", PASSWORD_PAIR.sub("", rest))[0].rstrip("/").partition("/")
-    return f"{engine}://{','.join(_with_port(host, engine) for host in hosts.split(','))}{slash}{path}"
+    before = rest[:at]
+    if not _is_host_list(authority) and ":" in before:
+        return rest[at + 1 :]
+    return rest
+
+
+def _is_host_list(hosts: str) -> bool:
+    """Whether `hosts` reads as `host[:port]` entries, as rivet's `is_host_list` does: no `;`, `=`, `@` or blank outside a bracket."""
+    return all(HOST_ENTRY.fullmatch(entry) for entry in hosts.split(","))
 
 
 def _with_port(host: str, engine: str) -> str:

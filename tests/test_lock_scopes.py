@@ -161,6 +161,18 @@ def test_a_source_of_another_database_or_host_does_not_share_a_run_lock(tmp_path
     assert not holds(one, scope_session(tmp_path, "run", "orders", source={"type": "postgres", "url": other}))
 
 
+def test_sql_server_urls_of_one_database_property_share_a_run_lock_whatever_their_credentials(tmp_path: Path) -> None:
+    """Issue #152 review F3: a `;password=` pair holding `@` took the host from its tail, and the pairs of the URL were dropped."""
+    url = "sqlserver://h:1433;database=a;user=sa;password=p@secret"
+    one = scope_session(tmp_path, "run", "orders", source={"type": "mssql", "url": url})
+    same = scope_session(
+        tmp_path, "run", "orders", source={"type": "mssql", "url": url.replace("sa;password=p@secret", "bob;password=q@other")}
+    )
+    other = scope_session(tmp_path, "run", "orders", source={"type": "mssql", "url": url.replace("database=a", "database=b")})
+    assert holds(one, same)
+    assert not holds(one, other)
+
+
 @pytest.mark.parametrize(
     ("source", "env", "identity"),
     [
@@ -170,7 +182,45 @@ def test_a_source_of_another_database_or_host_does_not_share_a_run_lock(tmp_path
         ({"type": "postgres", "url": "postgresql://rivet:p%40ss@w:rd/x#?@db:5432/shop?s=1"}, {}, "postgres://db:5432/shop"),
         ({"type": "postgres", "url": "postgresql://u:p@a:1,b/shop"}, {}, "postgres://a:1,b:5432/shop"),
         ({"type": "postgres", "url": "postgresql://u:p@db:/shop"}, {}, "postgres://db:5432/shop"),
-        ({"type": "mssql", "url": "sqlserver://db:1433;database=shop;user=sa;password=pw"}, {}, "mssql://db:1433"),
+        ({"type": "mssql", "url": "sqlserver://db:1433;database=shop;user=sa;password=pw"}, {}, "mssql://db:1433;database=shop"),
+        ({"type": "mssql", "url": "sqlserver://h;user=sa;password=p@secret;database=shop"}, {}, "mssql://h:1433;database=shop"),
+        ({"type": "mssql", "url": "sqlserver://h;user=sa;password=p@other;database=shop"}, {}, "mssql://h:1433;database=shop"),
+        ({"type": "mssql", "url": "sqlserver://h:1433;databaseName=shop;password=p@x/y"}, {}, "mssql://h:1433;databasename=shop"),
+        ({"type": "mssql", "url": "sqlserver://h;password=p@secret"}, {}, "mssql://h:1433"),
+        (
+            {"type": "mssql", "url": "sqlserver://h;password={p@secret;database=evil};database=shop"},
+            {},
+            "mssql://h:1433;database=shop",
+        ),
+        ({"type": "mssql", "url": "sqlserver://u:p@h:1433;password=x@y;database=s"}, {}, "mssql://h:1433;database=s"),
+        (
+            {"type": "mssql", "url": "sqlserver://h:1433;instanceName=i;database=s;user=sa"},
+            {},
+            "mssql://h:1433;database=s;instancename=i",
+        ),
+        (
+            {"type": "mssql", "url": "sqlserver://h:1433;database=s;instanceName=i"},
+            {},
+            "mssql://h:1433;database=s;instancename=i",
+        ),
+        ({"type": "mssql", "url": "sqlserver://h:1433;database=a"}, {}, "mssql://h:1433;database=a"),
+        ({"type": "mssql", "url": "sqlserver://h:1433;database=b"}, {}, "mssql://h:1433;database=b"),
+        ({"type": "postgres", "url": "postgresql://alice@db/shop?password=x@y"}, {}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "postgresql://bob@db/shop?password=x@y"}, {}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "postgresql://alice@db/shop?sslpassword=k@z"}, {}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "postgresql://bob@db/shop?sslpassword=k@z"}, {}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "postgresql://alice@db/shop#frag@x"}, {}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "postgresql://bob@db/shop#frag@x"}, {}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "postgresql://db:5432/shop?options=svc:a@b"}, {}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "postgresql://u:p@db/shop/pwd=x"}, {}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "postgresql://u:p@ss@db/shop?x=a@b"}, {}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "postgresql://u:p/w@x@h/db"}, {}, "postgres://h:5432/db"),
+        ({"type": "postgres", "url": "postgresql://a:1,b:2/shop?options=svc:a@b"}, {}, "postgres://a:1,b:2/shop"),
+        (
+            {"type": "mssql", "url": "sqlserver://h:1433;InstanceName=i;DATABASE=s"},
+            {},
+            "mssql://h:1433;database=s;instancename=i",
+        ),
         ({"type": "postgres", "url": "host=db dbname=shop user=u password=hunter2"}, {}, "postgres://db:5432/shop"),
         ({"type": "mssql", "url": "Server=db;Port=1444;Initial Catalog=shop;Pwd=x"}, {}, "mssql://db:1444/shop"),
         ({"type": "postgres", "url_env": "U"}, {"U": "postgres://x:y@db:5432/shop"}, "postgres://db:5432/shop"),

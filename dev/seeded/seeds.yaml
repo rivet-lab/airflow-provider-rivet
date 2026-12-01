@@ -234,6 +234,21 @@ seeds:
     patch: patches/source-identity-2.patch
     cells:
       - tests/test_lock_scopes.py::test_the_identity_of_a_source_holds_the_engine_host_port_and_database_and_no_credential
+  - name: source-identity-3
+    bug: source-identity-3
+    fix: "#159"
+    what: the user information of a URL is cut at its last @ before a password pair after the first @ is removed, so the pair's value supplies the host
+    patch: patches/source-identity-3.patch
+    cells:
+      - tests/test_lock_scopes.py::test_the_identity_of_a_source_holds_the_engine_host_port_and_database_and_no_credential
+  - name: source-identity-4
+    bug: source-identity-4
+    fix: "#159"
+    what: a host followed by `;key=value` properties is read as user information, so a password pair holding @ supplies the host
+    patch: patches/source-identity-4.patch
+    cells:
+      - tests/test_lock_scopes.py::test_the_identity_of_a_source_holds_the_engine_host_port_and_database_and_no_credential
+      - tests/test_lock_scopes.py::test_sql_server_urls_of_one_database_property_share_a_run_lock_whatever_their_credentials
   - name: step-leftovers-3
     bug: step-leftovers-3
     fix: "#159"
