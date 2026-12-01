@@ -175,9 +175,7 @@ def task_process(
     script = tmp / "task.py"
     script.write_text(TASK_PROCESS)
     spec = {"operator": operator, "kwargs": kwargs or {"export": "orders"}, "scenario": scenario}
-    proc = subprocess.Popen(
-        [sys.executable, str(script), str(work), str(PACKAGE_ROOT), json.dumps(spec)], cwd=PACKAGE_ROOT / "tests"
-    )
+    proc = subprocess.Popen([sys.executable, str(script), str(work), str(PACKAGE_ROOT), json.dumps(spec)], cwd=PACKAGE_ROOT)
     package = wait_for(work / "package")
     assert Path(package).resolve().is_relative_to(PACKAGE_ROOT), f"the task process imported {package}, not the tree under test"
     rig = Rig.__new__(Rig)
