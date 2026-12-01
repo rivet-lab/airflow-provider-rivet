@@ -217,6 +217,16 @@ def test_a_checkpoint_that_is_absent_or_present_in_a_readable_directory_is_uncha
     )
 
 
+def test_a_checkpoint_path_that_is_a_symlink_loop_or_under_a_file_reads_as_absent_as_before(rig: Rig) -> None:
+    """Unchanged neighbour of #150: the errors that mean no file are still `absent`, not a refusal."""
+    origin = rig.config.resolve().parent
+    (origin / "loop").symlink_to(origin / "loop")
+    (origin / "plain").write_text("x")
+    for ref in ("loop", "plain/s.ckpt"):
+        config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": ref}}]}
+        check_nothing_left_beside_config(str(rig.config), config, rig.state_dir, False, None)
+
+
 NOTIFYING = "notifications:\n  slack: {webhook_env: HOOK}\n"
 
 

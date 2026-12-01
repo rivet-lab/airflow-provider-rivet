@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import uuid
@@ -17,6 +18,7 @@ from .exports import entries_of, may_be_cdc, mode_of, name_of
 
 MARKER_NAME = ".rivet_airflow_marker"
 STATE_DB_NAME = ".rivet_state.db"
+ABSENT_ERRNOS = (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP)
 SETUP_GUIDE = "https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/state.md#local-worker-setup-guide"
 STATE_URL_ENV = "RIVET_STATE_URL"
 # The `source:` keys that name a Google Secret Manager secret: rivet reads them from GCP_SECRET_MIN_RIVET_VERSION on.
@@ -216,15 +218,18 @@ def check_state_dir(state_dir: str | None) -> Path:
 
 
 def _exists(path: Path) -> bool:
-    """`path.exists()`, with a path the worker may not search refused by its code instead of a raw OSError."""
+    """Whether `path` exists, from one `stat`: absent for the errors that mean no file, a coded refusal for any other."""
     try:
-        return path.exists()
+        path.stat()
     except OSError as exc:
+        if exc.errno in ABSENT_ERRNOS:
+            return False
         raise PreflightRefusal(
             Code.STATE_UNREADABLE,
             f"cannot tell whether {path} exists: [Errno {exc.errno}] {exc.strerror}; "
             f"give the worker's user search permission on every directory of {path}, then run again; see {SETUP_GUIDE}",
         ) from exc
+    return True
 
 
 def check_nothing_left_beside_config(
