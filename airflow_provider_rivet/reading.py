@@ -184,13 +184,13 @@ class Reading:
         rows = self.entries(doc, "per_table")
         asked = [row for row in rows if not table or row.get("table") == table]
         if not asked:
-            failed = [row for row in rows if row.get("status") == "failed"]
+            failed = [row for row in rows if self.status(row.get("status")) == "failed"]
             if error is None and isinstance(doc, dict):
                 self.degraded.add("result_malformed")
             if error is None and failed:
                 error = self.unit_error(step, None, failed[0].get("error"), export, table)
             status = "failed" if error else DONE_WORD[self.command]
-            return [self.without_row(UnitResult(export, table, status=status, error=error))]
+            return self.settled([self.without_row(UnitResult(export, table, status=status, error=error))])
         units = []
         for row in asked:
             name, of = self.malformed(row.get("export"), str), self.malformed(row.get("table"), str)

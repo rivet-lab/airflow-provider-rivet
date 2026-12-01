@@ -205,6 +205,12 @@ RIVET_AIRFLOW_STATE_SQLITE_ON_POD:
   slack: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
   xcom: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
   retry: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+RIVET_AIRFLOW_STATE_UNREADABLE:
+  exception: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+  task_log: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+  slack: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+  xcom: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+  retry: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
 RIVET_AIRFLOW_VARIABLE_MISSING:
   exception: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
   task_log: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'

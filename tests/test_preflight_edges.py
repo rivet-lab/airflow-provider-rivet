@@ -177,6 +177,46 @@ def test_a_checkpoint_left_beside_the_config_is_refused_naming_the_stream_and_bo
     )
 
 
+def unsearchable(path: Path) -> Path:
+    """A directory the worker's user may not search, so any path under it cannot be statted."""
+    path.mkdir()
+    path.chmod(0)
+    assert not os.access(path, os.X_OK), "the test runs as a user that is denied nothing"
+    return path
+
+
+@pytest.mark.parametrize("side", ["config", "state_dir"])
+def test_a_checkpoint_path_the_worker_cannot_search_is_a_coded_refusal_naming_the_path(rig: Rig, side: str) -> None:
+    """#150: `cdc.checkpoint` under an unreadable directory is `STATE_UNREADABLE`, not a raw PermissionError."""
+    origin = rig.config.resolve().parent
+    config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": "ck/s.ckpt"}}]}
+    locked = origin / "ck" if side == "config" else rig.state_dir / "ck"
+    if side == "state_dir":
+        (origin / "ck").mkdir()
+        (origin / "ck" / "s.ckpt").write_text("lsn")
+    try:
+        unsearchable(locked)
+        text = refusal(check_nothing_left_beside_config, str(rig.config), config, rig.state_dir, False, None)
+    finally:
+        locked.chmod(0o700)
+    assert text == (
+        f"[RIVET_AIRFLOW_STATE_UNREADABLE] cannot tell whether {locked / 's.ckpt'} exists: [Errno 13] Permission denied; "
+        f"give the worker's user search permission on every directory of {locked / 's.ckpt'}, then run again; see {SETUP_GUIDE}"
+    )
+
+
+def test_a_checkpoint_that_is_absent_or_present_in_a_readable_directory_is_unchanged(rig: Rig) -> None:
+    """Unchanged neighbour of #150: readable paths, present or absent, behave as on main."""
+    origin = rig.config.resolve().parent
+    config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": "ck/s.ckpt"}}]}
+    check_nothing_left_beside_config(str(rig.config), config, rig.state_dir, False, None)
+    (origin / "ck").mkdir()
+    (origin / "ck" / "s.ckpt").write_text("lsn")
+    assert refusal(check_nothing_left_beside_config, str(rig.config), config, rig.state_dir, False, None).startswith(
+        "[RIVET_AIRFLOW_CHECKPOINT_BESIDE_CONFIG]"
+    )
+
+
 NOTIFYING = "notifications:\n  slack: {webhook_env: HOOK}\n"
 
 

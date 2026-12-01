@@ -215,6 +215,18 @@ def check_state_dir(state_dir: str | None) -> Path:
     return path
 
 
+def _exists(path: Path) -> bool:
+    """`path.exists()`, with a path the worker may not search refused by its code instead of a raw OSError."""
+    try:
+        return path.exists()
+    except OSError as exc:
+        raise PreflightRefusal(
+            Code.STATE_UNREADABLE,
+            f"cannot tell whether {path} exists: [Errno {exc.errno}] {exc.strerror}; "
+            f"give the worker's user search permission on every directory of {path}, then run again; see {SETUP_GUIDE}",
+        ) from exc
+
+
 def check_nothing_left_beside_config(
     config_path: str, config: dict[str, Any], state_dir: Path, state_db: Path | None, export: str | None
 ) -> None:
@@ -223,7 +235,7 @@ def check_nothing_left_beside_config(
     if origin == state_dir.resolve():
         return
     left = origin / STATE_DB_NAME
-    if state_db is not None and left.exists() and not state_db.exists():
+    if state_db is not None and _exists(left) and not _exists(state_db):
         raise PreflightRefusal(
             Code.STATE_BESIDE_CONFIG,
             f"{left} exists and {state_db} does not: rivet would start from an empty state there and "
@@ -238,7 +250,7 @@ def check_nothing_left_beside_config(
         if "${" in str(ref):
             refuse_unresolved(config_path, "cdc.checkpoint", str(ref))
         # An absolute checkpoint is one path from both directories, so it never reads as left behind.
-        if (origin / str(ref)).exists() and not (state_dir / str(ref)).exists():
+        if _exists(origin / str(ref)) and not _exists(state_dir / str(ref)):
             raise PreflightRefusal(
                 Code.CHECKPOINT_BESIDE_CONFIG,
                 f"the checkpoint of `{entry.get('name')}` is at {origin / str(ref)}, and under Airflow the relative "
