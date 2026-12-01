@@ -9,7 +9,7 @@ Where rivet's state lives under Airflow, and how to set up a worker for it.
 | Ephemeral pod (`KUBERNETES_SERVICE_HOST` in the environment, or `deployment="pod"`) | PostgreSQL, required | refuses SQLite (`RIVET_AIRFLOW_STATE_SQLITE_ON_POD`); refuses every CDC export (`RIVET_AIRFLOW_CDC_ON_POD`: the checkpoint is a file and would live on the pod's disk) until rivet stores it in the state database; runs the config in place; keeps rivet's stderr in a private file on the pod's disk (`stderr_temp`), never in the task log |
 | Local or long-lived worker (`deployment="local"` overrides the detection for a long-lived Kubernetes worker with a persistent volume) | SQLite in a declared directory, or PostgreSQL | requires `state_dir` for SQLite state and for CDC; checks it; refuses state or a checkpoint left beside the original config; refuses SQLite state when Airflow's executor may run tasks on several hosts (Celery, Kubernetes, Edge, ...: `RIVET_AIRFLOW_STATE_SQLITE_MULTI_HOST`) unless the task says `single_host=True`; warns once per task that SQLite is single-host |
 
-A `state_dir` that is not given where the state needs one is refused with `RIVET_AIRFLOW_STATE_DIR_REQUIRED`; one that cannot be created or written is refused with `RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE`. Creating a PostgreSQL state database needs `psycopg2` on the worker, and a worker without it is refused with `RIVET_AIRFLOW_STATE_DATABASE`.
+A `state_dir` that is not given where the state needs one is refused with `RIVET_AIRFLOW_STATE_DIR_REQUIRED`; one that cannot be created or written is refused with `RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE`. Creating a PostgreSQL state database needs `psycopg2` on the worker, and a worker without it is refused with `RIVET_AIRFLOW_STATE_DATABASE`, and so is a state server that refuses the connection or the `CREATE DATABASE` (a wrong host, a bad password, a missing `CREATEDB` privilege): the refusal is final, with the driver's text redacted, and the task is not retried until the Connection or the privilege is fixed.
 
 `state_dir` is an operator parameter, not an Airflow Variable. The builders pass one value to
 every task they create, so "the same path for every task" holds by construction, it is visible
@@ -127,7 +127,11 @@ The file still lives on this worker's disk: it is single-host state.
    from an empty state or re-anchor the stream. Stop the runs, move the file into the state
    directory (the state database with its `-wal` and `-shm` files; the checkpoint to the same
    relative path), and run again. Using the config's own directory as `state_dir` needs no copy
-   and no move.
+   and no move. A checkpoint path under a directory the worker's user may not search is refused too
+   (`RIVET_AIRFLOW_STATE_UNREADABLE`, naming the path and the errno): the check cannot tell whether the file is
+   there. For `Permission denied`, give the user search permission on the directories of that path and run again;
+   another errno (a path name too long, for example) is printed without that remedy. A path that does not
+   exist, runs through a file or a symlink loop, or holds a NUL reads as absent.
    **After `rivet init -o X`:** init records the source's primary keys in a `.rivet_state.db`
    beside `X`, which the task then refuses the same way: move it (with `-wal` and `-shm`) into
    `state_dir`, or run `init` with `RIVET_STATE_URL` set to the PostgreSQL state the tasks use.

@@ -1,3 +1,9 @@
+RIVET_AIRFLOW_BINARY_BROKEN:
+  exception: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+  task_log: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+  slack: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+  xcom: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+  retry: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
 RIVET_AIRFLOW_BINARY_MISSING:
   exception: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
   task_log: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
@@ -194,6 +200,12 @@ RIVET_AIRFLOW_STATE_SQLITE_MULTI_HOST:
   xcom: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
   retry: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
 RIVET_AIRFLOW_STATE_SQLITE_ON_POD:
+  exception: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+  task_log: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+  slack: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+  xcom: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+  retry: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+RIVET_AIRFLOW_STATE_UNREADABLE:
   exception: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
   task_log: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
   slack: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'

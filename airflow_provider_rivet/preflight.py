@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import uuid
@@ -17,6 +18,8 @@ from .exports import entries_of, may_be_cdc, mode_of, name_of
 
 MARKER_NAME = ".rivet_airflow_marker"
 STATE_DB_NAME = ".rivet_state.db"
+ABSENT_ERRNOS = (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP)
+DENIED_ERRNOS = (errno.EACCES, errno.EPERM)
 SETUP_GUIDE = "https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/state.md#local-worker-setup-guide"
 STATE_URL_ENV = "RIVET_STATE_URL"
 # The `source:` keys that name a Google Secret Manager secret: rivet reads them from GCP_SECRET_MIN_RIVET_VERSION on.
@@ -215,6 +218,27 @@ def check_state_dir(state_dir: str | None) -> Path:
     return path
 
 
+def _exists(path: Path) -> bool:
+    """Whether `path` exists, from one `stat`: absent for a NUL or the errors that mean no file, a coded refusal for any other."""
+    try:
+        path.stat()
+    except ValueError:
+        return False
+    except OSError as exc:
+        if exc.errno in ABSENT_ERRNOS:
+            return False
+        remedy = (
+            f"; give the worker's user search permission on every directory of {path}, then run again"
+            if exc.errno in DENIED_ERRNOS
+            else ""
+        )
+        raise PreflightRefusal(
+            Code.STATE_UNREADABLE,
+            f"cannot tell whether {path} exists: [Errno {exc.errno}] {exc.strerror}{remedy}; see {SETUP_GUIDE}",
+        ) from exc
+    return True
+
+
 def check_nothing_left_beside_config(
     config_path: str, config: dict[str, Any], state_dir: Path, state_db: Path | None, export: str | None
 ) -> None:
@@ -223,7 +247,7 @@ def check_nothing_left_beside_config(
     if origin == state_dir.resolve():
         return
     left = origin / STATE_DB_NAME
-    if state_db is not None and left.exists() and not state_db.exists():
+    if state_db is not None and _exists(left) and not _exists(state_db):
         raise PreflightRefusal(
             Code.STATE_BESIDE_CONFIG,
             f"{left} exists and {state_db} does not: rivet would start from an empty state there and "
@@ -238,7 +262,7 @@ def check_nothing_left_beside_config(
         if "${" in str(ref):
             refuse_unresolved(config_path, "cdc.checkpoint", str(ref))
         # An absolute checkpoint is one path from both directories, so it never reads as left behind.
-        if (origin / str(ref)).exists() and not (state_dir / str(ref)).exists():
+        if _exists(origin / str(ref)) and not _exists(state_dir / str(ref)):
             raise PreflightRefusal(
                 Code.CHECKPOINT_BESIDE_CONFIG,
                 f"the checkpoint of `{entry.get('name')}` is at {origin / str(ref)}, and under Airflow the relative "
@@ -266,7 +290,12 @@ def run_preflight(
     try:
         caps = probe(binary)
     except ProbeFailed as exc:
-        raise PreflightRefusal(Code.BINARY_MISSING, f"the rivet binary does not answer its probes: {exc}") from exc
+        need = ".".join(str(n) for n in MIN_RIVET_VERSION)
+        raise PreflightRefusal(
+            Code.BINARY_BROKEN,
+            f"the rivet binary {binary} is installed but does not answer its probes ({exc}); reinstall rivet {need} or "
+            "newer, or point `rivet_bin` at a binary that runs `--version`",
+        ) from exc
     if not caps.new_enough():
         floor = ".".join(str(n) for n in MIN_RIVET_VERSION)
         raise PreflightRefusal(

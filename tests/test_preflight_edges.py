@@ -4,6 +4,7 @@ CDC task on PostgreSQL state still needs, the default mode, a checkpoint in both
 
 from __future__ import annotations
 
+import errno
 import os
 import sys
 from pathlib import Path
@@ -15,6 +16,7 @@ from airflow_provider_rivet.preflight import (
     SETUP_GUIDE,
     Preflight,
     PreflightRefusal,
+    _exists,
     _packaged_rivet,
     check_nothing_left_beside_config,
     check_state_dir,
@@ -174,6 +176,74 @@ def test_a_checkpoint_left_beside_the_config_is_refused_naming_the_stream_and_bo
         "the relative `cdc.checkpoint` resolves in the state directory: a stream that starts without its checkpoint "
         "re-anchors and skips the changes in between. Stop the stream, then move the file to "
         f"{rig.state_dir / 's.ckpt'}; see {SETUP_GUIDE}"
+    )
+
+
+def unsearchable(path: Path) -> Path:
+    """A directory the worker's user may not search, so any path under it cannot be statted."""
+    path.mkdir()
+    path.chmod(0)
+    assert not os.access(path, os.X_OK), "the test runs as a user that is denied nothing"
+    return path
+
+
+@pytest.mark.parametrize("side", ["config", "state_dir"])
+def test_a_checkpoint_path_the_worker_cannot_search_is_a_coded_refusal_naming_the_path(rig: Rig, side: str) -> None:
+    """#150: `cdc.checkpoint` under an unreadable directory is `STATE_UNREADABLE`, not a raw PermissionError."""
+    origin = rig.config.resolve().parent
+    config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": "ck/s.ckpt"}}]}
+    locked = origin / "ck" if side == "config" else rig.state_dir / "ck"
+    if side == "state_dir":
+        (origin / "ck").mkdir()
+        (origin / "ck" / "s.ckpt").write_text("lsn")
+    try:
+        unsearchable(locked)
+        text = refusal(check_nothing_left_beside_config, str(rig.config), config, rig.state_dir, False, None)
+    finally:
+        locked.chmod(0o700)
+    assert text == (
+        f"[RIVET_AIRFLOW_STATE_UNREADABLE] cannot tell whether {locked / 's.ckpt'} exists: [Errno 13] Permission denied; "
+        f"give the worker's user search permission on every directory of {locked / 's.ckpt'}, then run again; see {SETUP_GUIDE}"
+    )
+
+
+def test_a_checkpoint_that_is_absent_or_present_in_a_readable_directory_is_unchanged(rig: Rig) -> None:
+    """Unchanged neighbour of #150: readable paths, present or absent, behave as on main."""
+    origin = rig.config.resolve().parent
+    config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": "ck/s.ckpt"}}]}
+    check_nothing_left_beside_config(str(rig.config), config, rig.state_dir, False, None)
+    (origin / "ck").mkdir()
+    (origin / "ck" / "s.ckpt").write_text("lsn")
+    assert refusal(check_nothing_left_beside_config, str(rig.config), config, rig.state_dir, False, None).startswith(
+        "[RIVET_AIRFLOW_CHECKPOINT_BESIDE_CONFIG]"
+    )
+
+
+def test_a_checkpoint_path_that_is_a_symlink_loop_or_under_a_file_reads_as_absent_as_before(rig: Rig) -> None:
+    """Unchanged neighbour of #150: the errors that mean no file are still `absent`, not a refusal."""
+    origin = rig.config.resolve().parent
+    (origin / "loop").symlink_to(origin / "loop")
+    (origin / "plain").write_text("x")
+    for ref in ("loop", "plain/s.ckpt"):
+        config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": ref}}]}
+        check_nothing_left_beside_config(str(rig.config), config, rig.state_dir, False, None)
+
+
+def test_a_checkpoint_path_with_a_nul_reads_as_absent_as_on_main(rig: Rig) -> None:
+    """Unchanged neighbour of #150: `stat` raises ValueError for an embedded NUL; `Path.exists` answered absent."""
+    config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": "a\0b.ckpt"}}]}
+    check_nothing_left_beside_config(str(rig.config), config, rig.state_dir, False, None)
+    assert _exists(rig.config.parent / "a\0b.ckpt") is False
+
+
+def test_an_error_that_is_not_a_permission_one_is_refused_with_its_errno_and_without_the_permission_remedy(rig: Rig) -> None:
+    """#150: the remedy "give the worker's user search permission" is printed for EACCES and EPERM only."""
+    config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": "x" * 300}}]}
+    text = refusal(check_nothing_left_beside_config, str(rig.config), config, rig.state_dir, False, None)
+    path = rig.config.resolve().parent / ("x" * 300)
+    assert text == (
+        f"[RIVET_AIRFLOW_STATE_UNREADABLE] cannot tell whether {path} exists: "
+        f"[Errno {errno.ENAMETOOLONG}] {os.strerror(errno.ENAMETOOLONG)}; see {SETUP_GUIDE}"
     )
 
 
