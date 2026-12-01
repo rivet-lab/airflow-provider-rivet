@@ -213,6 +213,13 @@ seeds:
     patch: patches/lock-scopes-3.patch
     cells:
       - tests/test_lock_scopes.py::test_an_export_without_a_name_takes_no_lock_and_is_not_an_export_called_none
+  - name: lock-scopes-4
+    bug: lock-scopes-4
+    fix: "#159"
+    what: an export that names no table is locked by no table, though rivet loads it under the export's own name
+    patch: patches/lock-scopes-4.patch
+    cells:
+      - tests/test_lock_scopes.py::test_an_export_that_names_no_table_is_locked_by_the_table_rivet_loads_it_under
   - name: source-identity-1
     bug: source-identity-1
     fix: "#159"
@@ -220,6 +227,13 @@ seeds:
     patch: patches/source-identity-1.patch
     cells:
       - tests/test_lock_scopes.py::test_two_sources_that_differ_only_in_their_credentials_share_a_run_lock
+  - name: source-identity-2
+    bug: source-identity-2
+    fix: "#159"
+    what: a url that holds the text password= is read as a keyword string, so its host and database are cut from the key
+    patch: patches/source-identity-2.patch
+    cells:
+      - tests/test_lock_scopes.py::test_the_identity_of_a_source_holds_the_engine_host_port_and_database_and_no_credential
   - name: step-leftovers-3
     bug: step-leftovers-3
     fix: "#159"

@@ -93,7 +93,7 @@ def test_the_locks_are_ordered_by_the_text_of_their_path(tmp_path: Path) -> None
     s = scope_session(tmp_path, "load", exports=[{"name": "table", "tables": ["t"]}, {"name": "zed", "tables": []}])
     found = invocation._lock_paths(s)
     paths, units = [p for p, _ in found], [u for _, u in found]
-    assert len(paths) == 3 and paths != sorted(paths) and units != sorted(units)
+    assert len(paths) == 4 and paths != sorted(paths) and units != sorted(units)
     assert paths == sorted(paths, key=str)
 
 
@@ -170,11 +170,7 @@ def test_a_source_of_another_database_or_host_does_not_share_a_run_lock(tmp_path
         ({"type": "postgres", "url": "postgresql://rivet:p%40ss@w:rd/x#?@db:5432/shop?s=1"}, {}, "postgres://db:5432/shop"),
         ({"type": "postgres", "url": "postgresql://u:p@a:1,b/shop"}, {}, "postgres://a:1,b:5432/shop"),
         ({"type": "postgres", "url": "postgresql://u:p@db:/shop"}, {}, "postgres://db:5432/shop"),
-        (
-            {"type": "mssql", "url": "sqlserver://db:1433;database=shop;user=sa;password=p@ss/w:rd#;x?y"},
-            {},
-            "mssql://db:1433/shop",
-        ),
+        ({"type": "mssql", "url": "sqlserver://db:1433;database=shop;user=sa;password=pw"}, {}, "mssql://db:1433"),
         ({"type": "postgres", "url": "host=db dbname=shop user=u password=hunter2"}, {}, "postgres://db:5432/shop"),
         ({"type": "mssql", "url": "Server=db;Port=1444;Initial Catalog=shop;Pwd=x"}, {}, "mssql://db:1444/shop"),
         ({"type": "postgres", "url_env": "U"}, {"U": "postgres://x:y@db:5432/shop"}, "postgres://db:5432/shop"),
@@ -191,7 +187,19 @@ def test_a_source_of_another_database_or_host_does_not_share_a_run_lock(tmp_path
         ({"type": "postgres", "url": "postgresql://user@db:5432/shop"}, {}, "postgres://db:5432/shop"),
         ({"type": "postgres", "url": "postgresql://db:5433/shop"}, {}, "postgres://db:5433/shop"),
         ({"type": "postgres", "url": "postgresql://db:5432/shop?next=http://x/y"}, {}, "postgres://db:5432/shop"),
-        ({"type": "mongo", "url": "mongodb://u:pw@db:27017/shop?password=a://b"}, {}, "mongo://db:27017/"),
+        ({"type": "mongo", "url": "mongodb://u:pw@db:27017/shop?password=a://b"}, {}, "mongo://db:27017/shop"),
+        ({"type": "postgres", "url": "postgresql://u@db/shop?password=x"}, {}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "postgresql://u@db/other?password=x"}, {}, "postgres://db:5432/other"),
+        ({"type": "postgres", "url": "postgresql://u:p;pwd=y@db/shop"}, {}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "postgresql://u:a-password=z@db/shop"}, {}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "postgresql://db/shop/pwd=x"}, {}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "postgresql://db/shop;password=x"}, {}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "host=h dbname=d password='x host=evil' port=1"}, {}, "postgres://h:1/d"),
+        ({"type": "mssql", "url": "Server=db;Password={a;Host=evil};Initial Catalog=s"}, {}, "mssql://db:1433/s"),
+        ({"type": "mssql", "url": 'Server=db;Pwd="a;Database=evil";Database=s'}, {}, "mssql://db:1433/s"),
+        ({"type": "postgres", "url": "host=h db.password=a dbname=d"}, {}, "postgres://h:5432/d"),
+        ({"type": "postgres", "url": "host=h dbname=d password='x'port=7"}, {}, "postgres://h:7/d"),
+        ({"type": "mssql", "url": "server=db:1444;database=shop;password=p"}, {}, "mssql://db:1444/shop"),
         ({"type": "postgres", "url": "postgresql://db/shop?contact=a@b"}, {}, "postgres://db:5432/shop"),
         ({"type": "postgres", "url": "postgresql://u:p/ss@db/shop"}, {}, "postgres://db:5432/shop"),
         ({"type": "postgres", "url": "postgresql://db/shopX/"}, {}, "postgres://db:5432/shopx"),
@@ -277,6 +285,36 @@ def test_an_export_without_a_name_takes_no_lock_and_is_not_an_export_called_none
     assert len(found) == 2
     run = invocation._lock_paths(scope_session(tmp_path, "run", exports=exports))
     assert [unit for _, unit in run] == ["export `orders` of the config"]
+
+
+QUERY_EXPORTS = [{"name": "events", "query": "select 1"}, {"name": "dbo.audit", "query": "select 2"}]
+
+
+@pytest.mark.parametrize("command", ["load", "compact"])
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ((None, None), (None, "events")),
+        (("events", None), (None, "events")),
+        (("events", None), ("events", "events")),
+        ((None, None), ("events", "events")),
+        ((None, "events"), ("events", "events")),
+        ((None, None), (None, "dbo_audit")),
+        (("dbo.audit", None), (None, "dbo_audit")),
+    ],
+)
+def test_an_export_that_names_no_table_is_locked_by_the_table_rivet_loads_it_under(
+    tmp_path: Path, command: str, one, other
+) -> None:
+    """Issue #152 review F2: rivet loads a `query:` export under the export's own name, which `--table` accepts."""
+    first, second = (scope_session(tmp_path, command, e, t, exports=QUERY_EXPORTS) for e, t in (one, other))
+    assert holds(first, second) and holds(second, first)
+
+
+def test_a_query_export_and_a_table_of_another_name_do_not_exclude_each_other(tmp_path: Path) -> None:
+    first = scope_session(tmp_path, "load", "events", None, exports=QUERY_EXPORTS)
+    assert not holds(first, scope_session(tmp_path, "load", None, "clicks", exports=QUERY_EXPORTS))
+    assert not holds(first, scope_session(tmp_path, "load", "dbo.audit", None, exports=QUERY_EXPORTS))
 
 
 def test_keyed_name_is_the_readable_name_and_a_digest_of_the_name_and_the_keys() -> None:

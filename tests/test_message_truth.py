@@ -9,11 +9,12 @@ task, the retry that will or will not happen.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 
 import pytest
 from airflow.exceptions import AirflowException, AirflowFailException, AirflowSkipException
-from conftest import FakeTI, Rig, fixture
+from conftest import SECRET, FakeTI, Rig, fixture
 from rivet_shapes import load_row, run_entry, run_summary
 from test_task_log import Recorder, log  # noqa: F401  (the `log` fixture)
 
@@ -229,24 +230,41 @@ def test_the_success_headline_of_one_lock_is_unchanged() -> None:
 # --- a stop before rivet starts names a rivet subcommand ---------------------------------------------------------------
 
 
-def test_a_cdc_run_stopped_while_waiting_for_its_lock_names_rivet_run(rig: Rig, log: Recorder) -> None:
+def test_a_cdc_run_stopped_while_waiting_for_its_lock_names_rivet_run(
+    rig: Rig, log: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import fcntl
-    import json
     import os
 
-    from airflow_provider_rivet.invocation import keyed_name
+    from airflow_provider_rivet import invocation
+    from airflow_provider_rivet.invocation import Stopped, keyed_name
+    from airflow_provider_rivet.source_key import source_identity
 
     op = rig.operator(RivetCdcRunOperator, export="orders_cdc", lock_wait=5)
     locks = rig.state_dir / "airflow" / "locks" / "run"
     locks.mkdir(parents=True, exist_ok=True)
-    source = json.dumps({"type": "postgres", "url_env": "RIVET_PG_URL"}, sort_keys=True)
-    holder = os.open(locks / f"{keyed_name('orders_cdc', source)}.lock", os.O_RDWR | os.O_CREAT)
+    source = source_identity({"type": "postgres", "url_env": "RIVET_PG_URL"}, {"RIVET_PG_URL": SECRET})
+    held = locks / f"{keyed_name('orders_cdc', source)}.lock"
+    holder = os.open(held, os.O_RDWR | os.O_CREAT)
     fcntl.flock(holder, fcntl.LOCK_EX)
     op._stop_requested = True
+    waits: list[tuple[Path, bool]] = []
+    wait = invocation._wait_for_lock
+
+    def spy(s, fd, path, unit):
+        try:
+            wait(s, fd, path, unit)
+        except Stopped:
+            waits.append((path, True))
+            raise
+        waits.append((path, False))
+
+    monkeypatch.setattr(invocation, "_wait_for_lock", spy)
     try:
         exc, ti = rig.run(op)
     finally:
         os.close(holder)
+    assert waits == [(held, True)], "the stop was met while waiting for the held run lock"
     assert isinstance(exc, AirflowException)
     assert str(exc) == "the task was stopped before rivet run started; rivet run was not run"
     assert payload_of(ti)["stopped_before"] == "run"

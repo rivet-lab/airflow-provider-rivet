@@ -17,7 +17,7 @@ for `run`, `apply` and `cdc_run` (a `run` of the whole config takes the lock of 
 sorted order, so it and a run of one of its exports wait for each other); one per table for `load` and `compact` with
 `--table`, else one per export. A run lock is keyed by the export and the identity of its source, as rivet's own lease is
 (engine, host, port and database: no user, password or query; the file name and the busy message hold a digest of it and no text of the source): two configs that share a state directory and an export
-name wait for each other when they read the same database, whatever their credentials or whether the URL is written in the config or in `url_env`, and not otherwise. A source named only by `url_file`, `url_secret` or an unset `url_env` is keyed by that reference.
+name wait for each other when they read the same database, whatever their credentials or whether the URL is written in the config or in `url_env`, and not otherwise. An export that names no table is loaded by rivet under its own name, and its lock is that table's. A source named only by `url_file`, `url_secret` or an unset `url_env` is keyed by that reference.
 A load of one table that names no export takes the lock of every export that holds the table. The lock's descriptor is passed to every rivet process the task starts, so a rivet keeps the lock
 while the task process lives, and when the task process is killed outright, until that rivet exits. A task that ends
 normally releases the lock by an explicit unlock even if a process rivet left behind (a grandchild that outlived its
