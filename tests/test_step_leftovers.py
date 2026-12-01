@@ -238,6 +238,42 @@ def test_a_staged_copy_of_the_config_an_interrupt_cut_short_is_removed(tmp_path:
     assert list((tmp_path / "cfg").glob(".*.tmp")) == []
 
 
+def test_a_successful_init_whose_first_step_log_is_gone_before_the_cleanup_still_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def spawn(argv: list[str], out: Any, err: Any, env: Any, cwd: str, on_process: Any) -> int:
+        if "-o" in argv:
+            Path(argv[argv.index("-o") + 1]).write_text("exports: []\n")
+        if argv[1] == "check":
+            (Path(cwd) / "init.log").unlink()
+        return 0
+
+    (tmp_path / "state").mkdir()
+    monkeypatch.setattr(operators, "spawn", spawn)
+    written = init_operator(tmp_path)._write_config(tmp_path / "cfg" / "shop.yaml", {}, "rivet")
+    assert written["written"] is True and not list((tmp_path / "state" / ".init").glob("*.log"))
+
+
+def test_a_copy_cut_short_before_it_made_the_staged_file_still_raises_its_own_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    def spawn(argv: list[str], out: Any, err: Any, env: Any, cwd: str, on_process: Any) -> int:
+        if "-o" in argv:
+            Path(argv[argv.index("-o") + 1]).write_text("exports: []\n")
+        return 0
+
+    def cut(source: Any, target: Any) -> None:
+        raise Killed()
+
+    (tmp_path / "state").mkdir()
+    monkeypatch.setattr(operators, "spawn", spawn)
+    monkeypatch.setattr(shutil, "copyfile", cut)
+    with pytest.raises(Killed):
+        init_operator(tmp_path)._write_config(tmp_path / "cfg" / "shop.yaml", {}, "rivet")
+
+
 def test_a_staged_copy_a_killed_process_left_is_pruned_by_age_at_the_next_init(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
