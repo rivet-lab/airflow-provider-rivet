@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from airflow.exceptions import AirflowException, AirflowFailException
-from conftest import PACKAGE_ROOT, FakeTI, Rig
+from conftest import PACKAGE_ROOT, SECRET, FakeTI, Rig
 
 from airflow_provider_rivet import invocation
 from airflow_provider_rivet.operators import (
@@ -25,8 +25,9 @@ from airflow_provider_rivet.operators import (
     RivetLoadOperator,
     RivetRunOperator,
 )
+from airflow_provider_rivet.source_key import source_identity
 
-RIG_SOURCE = json.dumps({"type": "postgres", "url_env": "RIVET_PG_URL"}, sort_keys=True)
+RIG_SOURCE = source_identity({"type": "postgres", "url_env": "RIVET_PG_URL"}, {"RIVET_PG_URL": SECRET})
 
 FULL = {"per_export": [{"export_name": "orders", "status": "success", "mode": "full", "rows": 7, "files": 2}]}
 INCREMENTAL = {"per_export": [{"export_name": "users", "status": "success", "mode": "incremental", "rows": 3, "files": 1}]}

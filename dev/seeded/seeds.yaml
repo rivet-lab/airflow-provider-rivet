@@ -199,3 +199,31 @@ seeds:
     patch: patches/step-leftovers-2.patch
     cells:
       - tests/test_step_leftovers.py::test_a_staged_copy_of_the_config_an_interrupt_cut_short_is_removed
+  - name: lock-scopes-2
+    bug: lock-scopes-2
+    fix: "#159"
+    what: a table load that names no export takes a lock of its own, which a whole-config or export lock never meets
+    patch: patches/lock-scopes-2.patch
+    cells:
+      - tests/test_lock_scopes.py::test_a_table_load_that_names_no_export_and_the_whole_config_or_an_export_lock_the_same_file
+  - name: lock-scopes-3
+    bug: lock-scopes-3
+    fix: "#159"
+    what: an export entry without a name is locked as an export called None
+    patch: patches/lock-scopes-3.patch
+    cells:
+      - tests/test_lock_scopes.py::test_an_export_without_a_name_takes_no_lock_and_is_not_an_export_called_none
+  - name: source-identity-1
+    bug: source-identity-1
+    fix: "#159"
+    what: a run lock keyed by the whole source block, so a user or password in it keeps two runs of one database from excluding each other
+    patch: patches/source-identity-1.patch
+    cells:
+      - tests/test_lock_scopes.py::test_two_sources_that_differ_only_in_their_credentials_share_a_run_lock
+  - name: step-leftovers-3
+    bug: step-leftovers-3
+    fix: "#159"
+    what: the staged copy of a config is not removed when the rename is interrupted
+    patch: patches/step-leftovers-3.patch
+    cells:
+      - tests/test_step_leftovers.py::test_a_config_copy_an_interrupt_cut_short_leaves_no_temp_file

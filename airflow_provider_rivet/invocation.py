@@ -29,10 +29,11 @@ from typing import Any
 from . import _yaml
 from .codes import Code
 from .events import Event
-from .exports import entries_of, name_of, tables_of
+from .exports import named_exports
 from .preflight import STATE_URL_ENV, Preflight, PreflightRefusal, run_preflight, selects_state
 from .reading import Reading, _json_of, _Step, config_target  # noqa: F401  (config_target is re-exported)
 from .result import SUBCOMMAND, ErrorObject, UnitResult, worst
+from .source_key import source_identity
 from .stderr import lines_of, tail_lines
 
 Emit = Callable[[dict[str, Any]], None]
@@ -83,9 +84,9 @@ def hashed_name(*parts: Any) -> str:
     return f"{readable}-{hashlib.sha256(json.dumps(texts).encode()).hexdigest()[:12]}"
 
 
-def keyed_name(name: Any, *secrets: Any) -> str:
-    """`name`'s readable form plus 12 hex digits of the SHA-256 of the name and the secrets: no secret text in the result."""
-    texts = [str(name), *(str(secret) for secret in secrets)]
+def keyed_name(name: Any, *keys: Any) -> str:
+    """`name`'s readable form plus 12 hex digits of the SHA-256 of the name and the keys: no text of a key in the result."""
+    texts = [str(name), *(str(key) for key in keys)]
     return f"{_SAFE.sub('_', texts[0])[:80]}-{hashlib.sha256(json.dumps(texts).encode()).hexdigest()[:12]}"
 
 
@@ -433,10 +434,14 @@ def _write_atomic(path: Path, data: bytes) -> str:
             return str(path)
     except OSError:
         pass
+    remove_stale(path.parent, f".{glob.escape(path.name)}.*")
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    with os.fdopen(fd, "wb") as handle:
-        handle.write(data)
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
     return str(path)
 
 
@@ -656,28 +661,39 @@ def _lock_paths(s: _Session) -> list[tuple[Path, str]]:
         return []
     locks = _private_dir(s.pf.state_dir, WORK, LOCKS)
     if scope == "load" and s.req.table:
-        table = s.req.table
-        found = [
-            (
-                _private_dir(locks, "table") / f"{hashed_name(s.req.export or '', table)}.lock",
-                f"table `{table}` of `{s.req.export}`",
-            )
-        ]
+        found = _table_locks(s, locks, s.req.table)
     else:
         found = _export_locks(s, locks, scope)
     return sorted({path: unit for path, unit in found}.items(), key=lambda entry: str(entry[0]))
 
 
+def _table_locks(s: _Session, locks: Path, table: str) -> list[tuple[Path, str]]:
+    """The lock of one table: of the asked export, or of every export whose tables fold to it, so the whole config and an
+    export (which lock each of their tables) exclude a table load that names no export; `` for a table no export holds."""
+    held = (
+        [s.req.export]
+        if s.req.export
+        else [name for name, tables in named_exports(s.pf.config) if table in map(warehouse_table, tables)] or [""]
+    )
+    return [
+        (
+            _private_dir(locks, "table") / f"{hashed_name(name, table)}.lock",
+            f"table `{table}` of `{name}`" if name else f"table `{table}`",
+        )
+        for name in held
+    ]
+
+
 def _export_locks(s: _Session, locks: Path, scope: str) -> list[tuple[Path, str]]:
     """The export locks of a command without a table, each with the table locks inside it; the whole config takes all."""
     export = s.req.export
-    exports = [(name_of(e), tables_of(e)) for e in entries_of(s.pf.config)]
+    exports = named_exports(s.pf.config)
     if export:
         exports = [(export, next((tables for name, tables in exports if name == export), []))]
     if not exports:
         whole = hashed_name("config", os.path.abspath(s.req.config))
         return [((_private_dir(locks, "run") if scope == "run" else locks) / f"{whole}.lock", "the config")]
-    source = json.dumps(s.pf.config.get("source"), sort_keys=True, default=str)
+    source = source_identity(s.pf.config.get("source"), s.req.env)
     found: list[tuple[Path, str]] = []
     for name, tables in exports:
         unit = f"export `{name}`" if export else f"export `{name}` of the config"

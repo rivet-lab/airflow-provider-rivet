@@ -1,0 +1,17 @@
+diff --git a/airflow_provider_rivet/invocation.py b/airflow_provider_rivet/invocation.py
+index 32ade18..9606a21 100644
+--- a/airflow_provider_rivet/invocation.py
++++ b/airflow_provider_rivet/invocation.py
+@@ -670,11 +670,7 @@ def _lock_paths(s: _Session) -> list[tuple[Path, str]]:
+ def _table_locks(s: _Session, locks: Path, table: str) -> list[tuple[Path, str]]:
+     """The lock of one table: of the asked export, or of every export whose tables fold to it, so the whole config and an
+     export (which lock each of their tables) exclude a table load that names no export; `` for a table no export holds."""
+-    held = (
+-        [s.req.export]
+-        if s.req.export
+-        else [name for name, tables in named_exports(s.pf.config) if table in map(warehouse_table, tables)] or [""]
+-    )
++    held = [s.req.export or ""]
+     return [
+         (
+             _private_dir(locks, "table") / f"{hashed_name(name, table)}.lock",

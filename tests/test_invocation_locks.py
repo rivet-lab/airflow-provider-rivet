@@ -5,7 +5,6 @@ the mutmut names of airflow_provider_rivet/invocation.py."""
 from __future__ import annotations
 
 import fcntl
-import json
 import os
 import subprocess
 from pathlib import Path
@@ -15,6 +14,7 @@ import pytest
 
 from airflow_provider_rivet import invocation
 from airflow_provider_rivet.invocation import Busy, Stopped, hashed_name, keyed_name, path_name
+from airflow_provider_rivet.source_key import source_identity
 
 SOURCE = {"type": "postgres", "url_env": "SRC_URL"}
 
@@ -26,12 +26,12 @@ def lock_session(tmp_path: Path, command: str, export: str | None, table: str | 
     pf = {"exports": [{"name": name, "tables": list(tables)} for name, tables in exports], "source": SOURCE}
     return SimpleNamespace(
         pf=SimpleNamespace(state_dir=tmp_path / "state", config=pf),
-        req=SimpleNamespace(command=command, export=export, table=table, config=str(config)),
+        req=SimpleNamespace(command=command, export=export, table=table, config=str(config), env={}),
     )
 
 
 def run_key(name: str) -> str:
-    return keyed_name(name, json.dumps(SOURCE, sort_keys=True, default=str))
+    return keyed_name(name, source_identity(SOURCE, {}))
 
 
 def test_plan_and_a_task_without_a_state_directory_take_no_lock(tmp_path: Path) -> None:
@@ -52,7 +52,7 @@ def test_each_command_locks_its_own_files_and_names_what_it_covers(tmp_path: Pat
         ("apply", None, None): {(locks / "run" / f"{run_key('orders')}.lock", "export `orders` of the config")},
         ("load", "orders", "users"): {(table, "table `users` of `orders`")},
         ("compact", "orders", "users"): {(table, "table `users` of `orders`")},
-        ("load", None, "users"): {(locks / "table" / f"{hashed_name('', 'users')}.lock", "table `users` of `None`")},
+        ("load", None, "users"): {(table, "table `users` of `orders`")},
         ("compact", "orders", None): {
             (locks / f"{path_name('orders')}.lock", "export `orders`"),
             (table, "table `users` of `orders`"),
@@ -272,7 +272,7 @@ def test_the_lock_wait_of_a_whole_config_run_is_per_lock_not_for_the_task(
     run.mkdir(parents=True)
     holders = {}
     for name in ("a", "b"):
-        holders[name] = os.open(run / f"{keyed_name(name, json.dumps(None))}.lock", os.O_RDWR | os.O_CREAT)
+        holders[name] = os.open(run / f"{keyed_name(name, source_identity(None, {}))}.lock", os.O_RDWR | os.O_CREAT)
         fcntl.flock(holders[name], fcntl.LOCK_EX)
     clock = Clock()
 

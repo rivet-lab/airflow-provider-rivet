@@ -31,6 +31,7 @@ from airflow_provider_rivet.operators import (
     RivetRunOperator,
 )
 from airflow_provider_rivet.result import DIGEST_KEYS
+from airflow_provider_rivet.source_key import source_identity
 
 GUIDE = "https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/state.md#local-worker-setup-guide"
 SQLITE = f"  note     SQLite state is single-host — see {GUIDE}"
@@ -330,7 +331,7 @@ def test_golden_busy_lock(rig: Rig, log: Recorder, monkeypatch: pytest.MonkeyPat
     op = rig.operator(RivetRunOperator, export="orders", lock_wait=0)
     path = rig.state_dir / "airflow" / "locks" / "run"
     path.mkdir(parents=True, exist_ok=True)
-    source = json.dumps({"type": "postgres", "url_env": "RIVET_PG_URL"}, sort_keys=True)
+    source = source_identity({"type": "postgres", "url_env": "RIVET_PG_URL"}, {"RIVET_PG_URL": SECRET})
     fd = os.open(path / f"{invocation.keyed_name('orders', source)}.lock", os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(fd, fcntl.LOCK_EX)
     try:

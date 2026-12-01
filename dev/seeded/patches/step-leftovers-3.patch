@@ -1,0 +1,20 @@
+diff --git a/airflow_provider_rivet/invocation.py b/airflow_provider_rivet/invocation.py
+index 32ade18..c96cdda 100644
+--- a/airflow_provider_rivet/invocation.py
++++ b/airflow_provider_rivet/invocation.py
+@@ -436,12 +436,9 @@ def _write_atomic(path: Path, data: bytes) -> str:
+         pass
+     remove_stale(path.parent, f".{glob.escape(path.name)}.*")
+     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+-    try:
+-        with os.fdopen(fd, "wb") as handle:
+-            handle.write(data)
+-        os.replace(tmp, path)
+-    finally:
+-        Path(tmp).unlink(missing_ok=True)
++    with os.fdopen(fd, "wb") as handle:
++        handle.write(data)
++    os.replace(tmp, path)
+     return str(path)
+ 
+ 

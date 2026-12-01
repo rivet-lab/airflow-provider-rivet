@@ -295,3 +295,38 @@ def test_a_staged_copy_a_killed_process_left_is_pruned_by_age_at_the_next_init(
     monkeypatch.setattr(operators, "spawn", spawn)
     init_operator(tmp_path)._write_config(cfg / "shop.yaml", {}, "rivet")
     assert not old.exists() and young.exists() and other.exists()
+
+
+def test_a_config_copy_an_interrupt_cut_short_leaves_no_temp_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #152 review N4: `os.replace` interrupted after `mkstemp` left `.rivet.yaml.XXXX` for good."""
+
+    def cut(source: str, target: Path) -> None:
+        raise Killed()
+
+    folder = tmp_path / "copies"
+    folder.mkdir()
+    monkeypatch.setattr(os, "replace", cut)
+    with pytest.raises(Killed):
+        invocation._write_atomic(folder / "rivet.yaml", b"exports: []\n")
+    assert list(folder.iterdir()) == []
+
+
+def test_a_config_copy_leaves_only_the_copy(tmp_path: Path) -> None:
+    folder = tmp_path / "copies"
+    folder.mkdir()
+    invocation._write_atomic(folder / "rivet.yaml", b"exports: []\n")
+    assert [p.name for p in folder.iterdir()] == ["rivet.yaml"]
+    assert (folder / "rivet.yaml").read_bytes() == b"exports: []\n"
+
+
+def test_a_temp_file_a_killed_process_left_is_pruned_by_age_at_the_next_copy(tmp_path: Path) -> None:
+    folder = tmp_path / "copies"
+    folder.mkdir()
+    old, fresh, other = (folder / name for name in (".rivet.yaml.old1", ".rivet.yaml.new1", ".other.yaml.old1"))
+    for path in (old, fresh, other):
+        path.write_text("x")
+    past = old.stat().st_mtime - 2 * invocation.STALE_AFTER
+    os.utime(old, (past, past))
+    os.utime(other, (past, past))
+    invocation._write_atomic(folder / "rivet.yaml", b"exports: []\n")
+    assert sorted(p.name for p in folder.iterdir()) == [".other.yaml.old1", ".rivet.yaml.new1", "rivet.yaml"]

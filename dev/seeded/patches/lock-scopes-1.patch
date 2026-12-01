@@ -1,8 +1,8 @@
 diff --git a/airflow_provider_rivet/invocation.py b/airflow_provider_rivet/invocation.py
-index be5b113..cac7afa 100644
+index 32ade18..c3b6e3d 100644
 --- a/airflow_provider_rivet/invocation.py
 +++ b/airflow_provider_rivet/invocation.py
-@@ -687,7 +687,7 @@ def _export_locks(s: _Session, locks: Path, scope: str) -> list[tuple[Path, str]
+@@ -703,7 +703,7 @@ def _export_locks(s: _Session, locks: Path, scope: str) -> list[tuple[Path, str]
          found.append((locks / f"{path_name(name)}.lock", unit))
          found += [
              (

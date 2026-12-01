@@ -12,6 +12,7 @@ import pytest
 
 from airflow_provider_rivet import invocation
 from airflow_provider_rivet.invocation import Busy, Request
+from airflow_provider_rivet.source_key import source_identity
 
 EXPORTS = [{"name": "orders", "tables": ["users", "items"]}, {"name": "clicks", "table": "events"}]
 SOURCE = {"type": "postgres", "url_env": "SRC_URL"}
@@ -24,6 +25,7 @@ def scope_session(
     table: str | None = None,
     source: dict | None = SOURCE,
     exports: list | None = None,
+    env: dict | None = None,
 ) -> SimpleNamespace:
     config = tmp_path / "rivet.yaml"
     config.write_text("")
@@ -31,7 +33,7 @@ def scope_session(
     pf = {"exports": EXPORTS if exports is None else exports, "source": source}
     return SimpleNamespace(
         pf=SimpleNamespace(state_dir=tmp_path / "state", config=pf),
-        req=SimpleNamespace(command=command, export=export, table=table, config=str(config), lock_wait=0),
+        req=SimpleNamespace(command=command, export=export, table=table, config=str(config), lock_wait=0, env=env or {}),
         emit=lambda record: None,
         stopped=None,
         lock_fds=(),
@@ -137,10 +139,56 @@ def test_a_run_lock_and_its_busy_text_carry_no_part_of_the_source_url(tmp_path: 
         assert part.lower() not in text and part.lower() not in names, part
 
 
-def test_two_sources_that_differ_only_in_a_password_do_not_share_a_run_lock(tmp_path: Path) -> None:
+def test_two_sources_that_differ_only_in_their_credentials_share_a_run_lock(tmp_path: Path) -> None:
+    """Issue #152 review N3: rivet's lease is keyed by engine, host, port and database, so is the run lock."""
     one = scope_session(tmp_path, "run", "orders", source={"type": "postgres", "url": URL})
-    two = scope_session(tmp_path, "run", "orders", source={"type": "postgres", "url": URL.replace("S3cretPw", "Other")})
-    assert not holds(one, two)
+    two = scope_session(tmp_path, "run", "orders", source={"type": "postgres", "url": URL.replace("rivet:S3cretPw", "bob:Other")})
+    assert holds(one, two)
+    assert [p for p, _ in invocation._lock_paths(one)] == [p for p, _ in invocation._lock_paths(two)]
+
+
+def test_a_url_and_a_url_env_that_name_one_database_share_a_run_lock(tmp_path: Path) -> None:
+    named = scope_session(tmp_path, "run", "orders", source={"type": "postgres", "url": URL})
+    from_env = scope_session(
+        tmp_path, "run", "orders", source={"type": "postgres", "url_env": "DB_URL"}, env={"DB_URL": "postgres://x:y@DB/shop"}
+    )
+    assert holds(named, from_env)
+
+
+@pytest.mark.parametrize("other", ["postgresql://rivet:S3cretPw@db:5432/other", "postgresql://rivet:S3cretPw@db2:5432/shop"])
+def test_a_source_of_another_database_or_host_does_not_share_a_run_lock(tmp_path: Path, other: str) -> None:
+    one = scope_session(tmp_path, "run", "orders", source={"type": "postgres", "url": URL})
+    assert not holds(one, scope_session(tmp_path, "run", "orders", source={"type": "postgres", "url": other}))
+
+
+@pytest.mark.parametrize(
+    ("source", "env", "identity"),
+    [
+        ({"type": "postgres", "url": "postgresql://alice:pw1@DB:5432/Shop?sslmode=require#x"}, {}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "postgresql://bob:pw2@db/shop/"}, {}, "postgres://db:5432/shop"),
+        ({"type": "mysql", "url": "mysql://u:p@ss@db/shop"}, {}, "mysql://db:3306/shop"),
+        ({"type": "postgres", "url": "postgresql://rivet:p%40ss@w:rd/x#?@db:5432/shop?s=1"}, {}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "postgresql://u:p@a:1,b/shop"}, {}, "postgres://a:1,b:5432/shop"),
+        ({"type": "postgres", "url": "postgresql://u:p@db:/shop"}, {}, "postgres://db:5432/shop"),
+        (
+            {"type": "mssql", "url": "sqlserver://db:1433;database=shop;user=sa;password=p@ss/w:rd#;x?y"},
+            {},
+            "mssql://db:1433/shop",
+        ),
+        ({"type": "postgres", "url": "host=db dbname=shop user=u password=hunter2"}, {}, "postgres://db:5432/shop"),
+        ({"type": "mssql", "url": "Server=db;Port=1444;Initial Catalog=shop;Pwd=x"}, {}, "mssql://db:1444/shop"),
+        ({"type": "postgres", "url_env": "U"}, {"U": "postgres://x:y@db:5432/shop"}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "url": "${U}"}, {"U": "postgres://x:y@db:5432/shop"}, "postgres://db:5432/shop"),
+        ({"type": "postgres", "host": "DB", "database": "shop", "user": "u"}, {}, "postgres://db:5432/shop"),
+        ({"type": "mysql", "host": "db", "port": 3307, "database": "shop"}, {}, "mysql://db:3307/shop"),
+        ({"type": "postgres", "url_file": "/run/U"}, {}, "postgres:url_file=/run/u"),
+        ({"type": "postgres", "url_env": "NOPE"}, {}, "postgres:url_env=nope"),
+        ({"type": "postgres", "url_secret": "S", "url_env": "NOPE"}, {}, "postgres:url_env=nope,url_secret=s"),
+        (None, {}, ":"),
+    ],
+)
+def test_the_identity_of_a_source_holds_the_engine_host_port_and_database_and_no_credential(source, env, identity) -> None:
+    assert source_identity(source, env) == identity
 
 
 def real_session(tmp_path: Path, command: str, export: str | None, table: str | None) -> invocation._Session:
@@ -168,7 +216,41 @@ def test_a_schema_qualified_table_load_and_the_whole_config_or_its_export_lock_t
     assert holds(sessions[0], sessions[2]) and holds(sessions[1], sessions[2]) and holds(sessions[2], sessions[0])
 
 
-def test_keyed_name_is_the_readable_name_and_a_digest_of_the_name_and_the_secrets() -> None:
+@pytest.mark.parametrize("command", ["load", "compact"])
+def test_a_table_load_that_names_no_export_and_the_whole_config_or_an_export_lock_the_same_file(
+    tmp_path: Path, command: str
+) -> None:
+    """Issue #152 review N1: a table load without an export took a lock nothing else took."""
+    sessions = [real_session(tmp_path, command, e, t) for e, t in ((None, None), ("orders", None), (None, "dbo.orders"))]
+    whole, export, table = (invocation._lock_paths(s) for s in sessions)
+    assert {p for p, _ in table} <= {p for p, _ in whole} and {p for p, _ in table} <= {p for p, _ in export}
+    assert holds(sessions[0], sessions[2]) and holds(sessions[1], sessions[2]) and holds(sessions[2], sessions[0])
+    assert [unit for _, unit in table] == ["table `dbo_orders` of `orders`"]
+
+
+def test_a_table_load_that_names_no_export_takes_the_lock_of_every_export_that_holds_the_table(tmp_path: Path) -> None:
+    exports = [{"name": "a", "tables": ["s.t"]}, {"name": "b", "table": "s_t"}, {"name": "c", "tables": ["other"]}]
+    found = invocation._lock_paths(scope_session(tmp_path, "load", None, "s_t", exports=exports))
+    assert [unit for _, unit in found] == ["table `s_t` of `a`", "table `s_t` of `b`"]
+    assert len({p for p, _ in found}) == 2
+
+
+def test_a_table_no_export_holds_keeps_the_lock_it_always_took(tmp_path: Path) -> None:
+    ((path, unit),) = invocation._lock_paths(scope_session(tmp_path, "load", None, "ghost"))
+    assert path.parent.name == "table" and path.name == f"{invocation.hashed_name('', 'ghost')}.lock"
+    assert unit == "table `ghost`"
+
+
+def test_an_export_without_a_name_takes_no_lock_and_is_not_an_export_called_none(tmp_path: Path) -> None:
+    exports = [{"tables": ["x"]}, {"name": None, "tables": ["y"]}, {"name": "orders", "tables": ["t"]}]
+    found = invocation._lock_paths(scope_session(tmp_path, "load", exports=exports))
+    assert [unit for _, unit in found if "None" in unit or "`x`" in unit or "`y`" in unit] == []
+    assert len(found) == 2
+    run = invocation._lock_paths(scope_session(tmp_path, "run", exports=exports))
+    assert [unit for _, unit in run] == ["export `orders` of the config"]
+
+
+def test_keyed_name_is_the_readable_name_and_a_digest_of_the_name_and_the_keys() -> None:
     import hashlib
 
     name = invocation.keyed_name("A b" + "x" * 100, "p@ss", 7)
