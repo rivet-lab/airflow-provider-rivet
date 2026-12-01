@@ -273,7 +273,7 @@ def test_the_lock_wait_of_a_whole_config_run_is_per_lock_not_for_the_task(
     holders = {}
     for name in ("a", "b"):
         holders[name] = os.open(run / f"{keyed_name(name, source_identity(None, {}))}.lock", os.O_RDWR | os.O_CREAT)
-        fcntl.flock(holders[name], fcntl.LOCK_EX)
+        fcntl.flock(holders[name], fcntl.LOCK_EX | fcntl.LOCK_NB)
     clock = Clock()
 
     def sleep(seconds: float) -> None:
