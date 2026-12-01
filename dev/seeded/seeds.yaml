@@ -171,3 +171,31 @@ seeds:
     patch: patches/seams-7.patch
     cells:
       - tests/test_architecture.py::test_a_seam_is_bypassed_only_at_its_excepted_sites
+  - name: secrets-1
+    bug: secrets-1
+    fix: "#159"
+    what: a run lock named from the readable source text, so the file name and the Busy text carry the source URL and its password
+    patch: patches/secrets-1.patch
+    cells:
+      - tests/test_lock_scopes.py::test_a_run_lock_and_its_busy_text_carry_no_part_of_the_source_url
+  - name: lock-scopes-1
+    bug: lock-scopes-1
+    fix: "#159"
+    what: a table lock keyed by the raw schema-qualified table, so a whole-config or export lock never meets a table load's lock
+    patch: patches/lock-scopes-1.patch
+    cells:
+      - tests/test_lock_scopes.py::test_a_schema_qualified_table_load_and_the_whole_config_or_its_export_lock_the_same_file
+  - name: step-leftovers-1
+    bug: step-leftovers-1
+    fix: "#159"
+    what: a successful init leaves its init and check logs in the work folder
+    patch: patches/step-leftovers-1.patch
+    cells:
+      - tests/test_source_dags.py::test_a_successful_init_leaves_no_log_or_draft_in_its_work_folder
+  - name: step-leftovers-2
+    bug: step-leftovers-2
+    fix: "#159"
+    what: the staged config copy is made before the try, so an interrupt in the copy leaves it behind
+    patch: patches/step-leftovers-2.patch
+    cells:
+      - tests/test_step_leftovers.py::test_a_staged_copy_of_the_config_an_interrupt_cut_short_is_removed
