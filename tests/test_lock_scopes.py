@@ -4,13 +4,14 @@ with one export name but different sources do not wait for each other (issue #15
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from airflow_provider_rivet import invocation
-from airflow_provider_rivet.invocation import Busy
+from airflow_provider_rivet.invocation import Busy, Request
 
 EXPORTS = [{"name": "orders", "tables": ["users", "items"]}, {"name": "clicks", "table": "events"}]
 SOURCE = {"type": "postgres", "url_env": "SRC_URL"}
@@ -114,3 +115,66 @@ def test_the_lock_of_a_config_without_exports_sits_in_its_scope_folder(tmp_path:
     """Only a run's locks live in the private `run` folder; a load's whole-config lock is beside the export locks."""
     ((path, unit),) = invocation._lock_paths(scope_session(tmp_path, command, exports=[]))
     assert unit == "the config" and path.parent.name == folder
+
+
+URL = "postgresql://rivet:S3cretPw@db:5432/shop"
+URL_PARTS = ("S3cretPw", "postgresql", "5432", "db_5432", "shop")
+
+
+def test_a_run_lock_and_its_busy_text_carry_no_part_of_the_source_url(tmp_path: Path) -> None:
+    """Issue #152 review B1: the lock file named the resolved source, so its password reached the Busy text and events."""
+    source = {"type": "postgres", "url": URL}
+    events: list[dict] = []
+    held, waiting = (scope_session(tmp_path, "run", "orders", source=source) for _ in range(2))
+    held.emit = waiting.emit = events.append
+    with invocation._export_lock(held):
+        with pytest.raises(Busy, match="stayed held for 0 s") as busy, invocation._export_lock(waiting):
+            pass
+    text = (str(busy.value) + json.dumps(events)).replace(str(tmp_path), "").lower()
+    names = " ".join(p.name for p, _ in invocation._lock_paths(held)).lower()
+    assert events and "orders" in text
+    for part in URL_PARTS:
+        assert part.lower() not in text and part.lower() not in names, part
+
+
+def test_two_sources_that_differ_only_in_a_password_do_not_share_a_run_lock(tmp_path: Path) -> None:
+    one = scope_session(tmp_path, "run", "orders", source={"type": "postgres", "url": URL})
+    two = scope_session(tmp_path, "run", "orders", source={"type": "postgres", "url": URL.replace("S3cretPw", "Other")})
+    assert not holds(one, two)
+
+
+def real_session(tmp_path: Path, command: str, export: str | None, table: str | None) -> invocation._Session:
+    config = tmp_path / "rivet.yaml"
+    config.write_text("")
+    (tmp_path / "state").mkdir(exist_ok=True)
+    exports = [{"name": "orders", "tables": ["dbo.orders", "items"]}]
+    pf = SimpleNamespace(
+        state_dir=tmp_path / "state", state_kind="sqlite", config={"exports": exports, "source": SOURCE}, binary="rivet"
+    )
+    request = Request(
+        command, str(config), {}, export=export, table=table, label=("dag", "run", "task", 1), log_keep=None, lock_wait=0
+    )
+    return invocation._Session(request, pf, lambda e: None, None)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("command", ["load", "compact"])
+def test_a_schema_qualified_table_load_and_the_whole_config_or_its_export_lock_the_same_file(
+    tmp_path: Path, command: str
+) -> None:
+    """Issue #152 review B2: a table load folds `dbo.orders` to `dbo_orders`; the whole and export locks used the raw name."""
+    sessions = [real_session(tmp_path, command, e, t) for e, t in ((None, None), ("orders", None), ("orders", "dbo.orders"))]
+    whole, export, table = (invocation._lock_paths(s) for s in sessions)
+    assert table[0][0] in {p for p, _ in whole} and table[0][0] in {p for p, _ in export}
+    assert holds(sessions[0], sessions[2]) and holds(sessions[1], sessions[2]) and holds(sessions[2], sessions[0])
+
+
+def test_keyed_name_is_the_readable_name_and_a_digest_of_the_name_and_the_secrets() -> None:
+    import hashlib
+
+    name = invocation.keyed_name("A b" + "x" * 100, "p@ss", 7)
+    readable, digest = name.rsplit("-", 1)
+    assert readable == ("A_b" + "x" * 100)[:80]
+    assert digest == hashlib.sha256(json.dumps(["A b" + "x" * 100, "p@ss", "7"]).encode()).hexdigest()[:12]
+    assert invocation.keyed_name("a", "one") != invocation.keyed_name("a", "two")
+    assert invocation.keyed_name("a", "one") != invocation.keyed_name("a", "one", "")
+    assert invocation.keyed_name("orders", "S3cretPw").startswith("orders-")

@@ -83,6 +83,12 @@ def hashed_name(*parts: Any) -> str:
     return f"{readable}-{hashlib.sha256(json.dumps(texts).encode()).hexdigest()[:12]}"
 
 
+def keyed_name(name: Any, *secrets: Any) -> str:
+    """`name`'s readable form plus 12 hex digits of the SHA-256 of the name and the secrets: no secret text in the result."""
+    texts = [str(name), *(str(secret) for secret in secrets)]
+    return f"{_SAFE.sub('_', texts[0])[:80]}-{hashlib.sha256(json.dumps(texts).encode()).hexdigest()[:12]}"
+
+
 def path_name(*parts: Any) -> str:
     """One path component for user-supplied names, never shared by two different inputs.
 
@@ -676,10 +682,16 @@ def _export_locks(s: _Session, locks: Path, scope: str) -> list[tuple[Path, str]
     for name, tables in exports:
         unit = f"export `{name}`" if export else f"export `{name}` of the config"
         if scope == "run":
-            found.append((_private_dir(locks, "run") / f"{hashed_name(name, source)}.lock", unit))
+            found.append((_private_dir(locks, "run") / f"{keyed_name(name, source)}.lock", unit))
             continue
         found.append((locks / f"{path_name(name)}.lock", unit))
-        found += [(_private_dir(locks, "table") / f"{hashed_name(name, t)}.lock", f"table `{t}` of `{name}`") for t in tables]
+        found += [
+            (
+                _private_dir(locks, "table") / f"{hashed_name(name, warehouse_table(t))}.lock",
+                f"table `{warehouse_table(t)}` of `{name}`",
+            )
+            for t in tables
+        ]
     return found
 
 

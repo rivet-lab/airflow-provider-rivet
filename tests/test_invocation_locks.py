@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from airflow_provider_rivet import invocation
-from airflow_provider_rivet.invocation import Busy, Stopped, hashed_name, path_name
+from airflow_provider_rivet.invocation import Busy, Stopped, hashed_name, keyed_name, path_name
 
 SOURCE = {"type": "postgres", "url_env": "SRC_URL"}
 
@@ -31,7 +31,7 @@ def lock_session(tmp_path: Path, command: str, export: str | None, table: str | 
 
 
 def run_key(name: str) -> str:
-    return hashed_name(name, json.dumps(SOURCE, sort_keys=True, default=str))
+    return keyed_name(name, json.dumps(SOURCE, sort_keys=True, default=str))
 
 
 def test_plan_and_a_task_without_a_state_directory_take_no_lock(tmp_path: Path) -> None:
@@ -272,7 +272,7 @@ def test_the_lock_wait_of_a_whole_config_run_is_per_lock_not_for_the_task(
     run.mkdir(parents=True)
     holders = {}
     for name in ("a", "b"):
-        holders[name] = os.open(run / f"{hashed_name(name, json.dumps(None))}.lock", os.O_RDWR | os.O_CREAT)
+        holders[name] = os.open(run / f"{keyed_name(name, json.dumps(None))}.lock", os.O_RDWR | os.O_CREAT)
         fcntl.flock(holders[name], fcntl.LOCK_EX)
     clock = Clock()
 

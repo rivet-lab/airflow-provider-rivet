@@ -15,9 +15,9 @@ the task still running) and its retry, or a rivet left running by a task process
 directory every task but `plan` holds an exclusive lock file while it runs rivet: one per export
 for `run`, `apply` and `cdc_run` (a `run` of the whole config takes the lock of every export the config has, in one
 sorted order, so it and a run of one of its exports wait for each other); one per table for `load` and `compact` with
-`--table`, else one per export. A lock is named by the export, not the config: two configs that share a state directory
-and an export name share its lock (they wait for each other; rivet's own lease, keyed by export and source, is the
-exact one). The lock's descriptor is passed to every rivet process the task starts, so a rivet keeps the lock
+`--table`, else one per export. A run lock is keyed by the export and a digest of its source, as rivet's own lease is
+(the file name and the busy message hold no text of the source): two configs that share a state directory and an export
+name wait for each other only when their sources are the same. The lock's descriptor is passed to every rivet process the task starts, so a rivet keeps the lock
 while the task process lives, and when the task process is killed outright, until that rivet exits. A task that ends
 normally releases the lock by an explicit unlock even if a process rivet left behind (a grandchild that outlived its
 parent) still holds a copy of the descriptor; that process then runs without the lock, and only rivet's own lease

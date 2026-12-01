@@ -215,3 +215,47 @@ def test_a_killed_init_step_whose_log_is_already_gone_still_raises_the_kill(
     (tmp_path / "w").mkdir()
     with pytest.raises(Killed):
         init_operator(tmp_path)._rivet("rivet", ["check"], {}, tmp_path / "w")
+
+
+def test_a_staged_copy_of_the_config_an_interrupt_cut_short_is_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #151 review F8: `staged` was made before the `try`, so an interrupt in its copy left it behind."""
+    import shutil
+
+    def spawn(argv: list[str], out: Any, err: Any, env: Any, cwd: str, on_process: Any) -> int:
+        if "-o" in argv:
+            Path(argv[argv.index("-o") + 1]).write_text("exports: []\n")
+        return 0
+
+    def cut(source: Any, target: Any) -> None:
+        Path(target).write_text("exp")
+        raise Killed()
+
+    (tmp_path / "state").mkdir()
+    monkeypatch.setattr(operators, "spawn", spawn)
+    monkeypatch.setattr(shutil, "copyfile", cut)
+    with pytest.raises(Killed):
+        init_operator(tmp_path)._write_config(tmp_path / "cfg" / "shop.yaml", {}, "rivet")
+    assert list((tmp_path / "cfg").glob(".*.tmp")) == []
+
+
+def test_a_staged_copy_a_killed_process_left_is_pruned_by_age_at_the_next_init(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    old, young = cfg / ".shop.yaml.111.tmp", cfg / ".shop.yaml.222.tmp"
+    other = cfg / ".other.yaml.111.tmp"
+    for path in (old, young, other):
+        path.write_text("x")
+    for path in (old, other):
+        os.utime(path, (0, 0))
+
+    def spawn(argv: list[str], out: Any, err: Any, env: Any, cwd: str, on_process: Any) -> int:
+        if "-o" in argv:
+            Path(argv[argv.index("-o") + 1]).write_text("exports: []\n")
+        return 0
+
+    (tmp_path / "state").mkdir()
+    monkeypatch.setattr(operators, "spawn", spawn)
+    init_operator(tmp_path)._write_config(cfg / "shop.yaml", {}, "rivet")
+    assert not old.exists() and young.exists() and other.exists()

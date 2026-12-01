@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import logging
 import os
 import shutil
@@ -660,10 +661,14 @@ class RivetInitOperator(_RivetTask):
         work.mkdir(exist_ok=True)
         remove_stale(work, "*.log")
         remove_stale(work, "*.yaml")
+        remove_stale(target.parent, f".{glob.escape(target.name)}.*.tmp")
         draft = work / target.name
         draft.unlink(missing_ok=True)
         try:
-            return self._drafted(draft, target, env, binary)
+            written = self._drafted(draft, target, env, binary)
+            for step in ("init", "check"):
+                (work / f"{step}.log").unlink(missing_ok=True)
+            return written
         finally:
             draft.unlink(missing_ok=True)
 
@@ -677,14 +682,14 @@ class RivetInitOperator(_RivetTask):
         target.parent.mkdir(parents=True, exist_ok=True)
         self._refuse_shared_places(doc, target)
         staged = target.with_name(f".{target.name}.{os.getpid()}.tmp")
-        shutil.copyfile(draft, staged)
         try:
+            shutil.copyfile(draft, staged)
             os.link(staged, target)
         except FileExistsError:
             self.log.info("%s was written meanwhile; it is kept", target)
             return {"config": str(target), "written": False}
         finally:
-            staged.unlink()
+            staged.unlink(missing_ok=True)
         exports = [{"name": name_of(e), "mode": mode_of(e), "tables": tables_of(e)} for e in entries_of(doc)]
         for e in exports:
             self.log.info("export %s (%s)%s", e["name"], e["mode"], f": {', '.join(e['tables'])}" if e["tables"] else "")
