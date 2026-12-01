@@ -272,6 +272,13 @@ def test_a_table_load_that_names_no_export_takes_the_lock_of_every_export_that_h
     assert len({p for p, _ in found}) == 2
 
 
+def test_a_table_load_of_one_export_does_not_take_the_lock_of_another_export_that_holds_the_table(tmp_path: Path) -> None:
+    exports = [{"name": "a", "tables": ["t"]}, {"name": "b", "tables": ["t"]}]
+    one, other = (scope_session(tmp_path, "load", e, "t", exports=exports) for e in ("a", "b"))
+    assert [unit for _, unit in invocation._lock_paths(one)] == ["table `t` of `a`"]
+    assert not holds(one, other)
+
+
 def test_a_table_no_export_holds_keeps_the_lock_it_always_took(tmp_path: Path) -> None:
     ((path, unit),) = invocation._lock_paths(scope_session(tmp_path, "load", None, "ghost"))
     assert path.parent.name == "table" and path.name == f"{invocation.hashed_name('', 'ghost')}.lock"
