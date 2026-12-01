@@ -19,6 +19,7 @@ from .exports import entries_of, may_be_cdc, mode_of, name_of
 MARKER_NAME = ".rivet_airflow_marker"
 STATE_DB_NAME = ".rivet_state.db"
 ABSENT_ERRNOS = (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP)
+DENIED_ERRNOS = (errno.EACCES, errno.EPERM)
 SETUP_GUIDE = "https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/state.md#local-worker-setup-guide"
 STATE_URL_ENV = "RIVET_STATE_URL"
 # The `source:` keys that name a Google Secret Manager secret: rivet reads them from GCP_SECRET_MIN_RIVET_VERSION on.
@@ -218,16 +219,22 @@ def check_state_dir(state_dir: str | None) -> Path:
 
 
 def _exists(path: Path) -> bool:
-    """Whether `path` exists, from one `stat`: absent for the errors that mean no file, a coded refusal for any other."""
+    """Whether `path` exists, from one `stat`: absent for a NUL or the errors that mean no file, a coded refusal for any other."""
     try:
         path.stat()
+    except ValueError:
+        return False
     except OSError as exc:
         if exc.errno in ABSENT_ERRNOS:
             return False
+        remedy = (
+            f"; give the worker's user search permission on every directory of {path}, then run again"
+            if exc.errno in DENIED_ERRNOS
+            else ""
+        )
         raise PreflightRefusal(
             Code.STATE_UNREADABLE,
-            f"cannot tell whether {path} exists: [Errno {exc.errno}] {exc.strerror}; "
-            f"give the worker's user search permission on every directory of {path}, then run again; see {SETUP_GUIDE}",
+            f"cannot tell whether {path} exists: [Errno {exc.errno}] {exc.strerror}{remedy}; see {SETUP_GUIDE}",
         ) from exc
     return True
 

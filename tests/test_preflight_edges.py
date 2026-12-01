@@ -4,6 +4,7 @@ CDC task on PostgreSQL state still needs, the default mode, a checkpoint in both
 
 from __future__ import annotations
 
+import errno
 import os
 import sys
 from pathlib import Path
@@ -225,6 +226,23 @@ def test_a_checkpoint_path_that_is_a_symlink_loop_or_under_a_file_reads_as_absen
     for ref in ("loop", "plain/s.ckpt"):
         config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": ref}}]}
         check_nothing_left_beside_config(str(rig.config), config, rig.state_dir, False, None)
+
+
+def test_a_checkpoint_path_with_a_nul_reads_as_absent_as_on_main(rig: Rig) -> None:
+    """Unchanged neighbour of #150: `stat` raises ValueError for an embedded NUL; `Path.exists` answered absent."""
+    config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": "a\0b.ckpt"}}]}
+    check_nothing_left_beside_config(str(rig.config), config, rig.state_dir, False, None)
+
+
+def test_an_error_that_is_not_a_permission_one_is_refused_with_its_errno_and_without_the_permission_remedy(rig: Rig) -> None:
+    """#150: the remedy "give the worker's user search permission" is printed for EACCES and EPERM only."""
+    config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": "x" * 300}}]}
+    text = refusal(check_nothing_left_beside_config, str(rig.config), config, rig.state_dir, False, None)
+    path = rig.config.resolve().parent / ("x" * 300)
+    assert text == (
+        f"[RIVET_AIRFLOW_STATE_UNREADABLE] cannot tell whether {path} exists: "
+        f"[Errno {errno.ENAMETOOLONG}] {os.strerror(errno.ENAMETOOLONG)}; see {SETUP_GUIDE}"
+    )
 
 
 NOTIFYING = "notifications:\n  slack: {webhook_env: HOOK}\n"

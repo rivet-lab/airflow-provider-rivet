@@ -264,7 +264,7 @@ def test_a_result_with_no_table_entry_is_not_read_as_done_without_a_note(rig: Ri
 
 @pytest.mark.parametrize("operator", [RivetLoadOperator, RivetCompactOperator])
 def test_a_failed_row_of_another_table_fails_the_asked_unit_and_is_recorded(rig: Rig, operator: type) -> None:
-    """#148: rivet's row for `public_users` (failed) answers a task that asked `users`; it is no success."""
+    """#148: a failed row of another table (`public_users`) is the only row for a task that asked `users`; it is no success."""
     rig.scenario(**{operator.command: {"summary": {"run_id": "r1", "per_table": [load_row("orders", "public_users", "failed")]}}})
     exc, ti = rig.run(rig.operator(operator, export="orders", table="users"))
     payload = payload_of(ti)

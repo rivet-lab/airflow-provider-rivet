@@ -128,8 +128,10 @@ The file still lives on this worker's disk: it is single-host state.
    directory (the state database with its `-wal` and `-shm` files; the checkpoint to the same
    relative path), and run again. Using the config's own directory as `state_dir` needs no copy
    and no move. A checkpoint path under a directory the worker's user may not search is refused too
-   (`RIVET_AIRFLOW_STATE_UNREADABLE`, naming the path): the check cannot tell whether the file is there. Give the
-   user search permission on the directories of that path and run again.
+   (`RIVET_AIRFLOW_STATE_UNREADABLE`, naming the path and the errno): the check cannot tell whether the file is
+   there. For `Permission denied`, give the user search permission on the directories of that path and run again;
+   another errno (a path name too long, for example) is printed without that remedy. A path that does not
+   exist, runs through a file or a symlink loop, or holds a NUL reads as absent.
    **After `rivet init -o X`:** init records the source's primary keys in a `.rivet_state.db`
    beside `X`, which the task then refuses the same way: move it (with `-wal` and `-shm`) into
    `state_dir`, or run `init` with `RIVET_STATE_URL` set to the PostgreSQL state the tasks use.
