@@ -1262,6 +1262,32 @@ def test_rivet_s_stderr_and_bytes_that_are_not_utf8_reach_the_log(init: Init, lo
     assert sorted(p.name for p in (init.tmp / "state" / "shop" / ".init").glob("*.log")) == ["init.log"]
 
 
+def test_a_successful_init_leaves_no_log_or_draft_in_its_work_folder(init: Init) -> None:
+    """Issue #151 review F6: `.init` kept `check.log` and `init.log` forever after a success."""
+    assert init.run()["written"] is True
+    assert list((init.tmp / "state" / "shop" / ".init").iterdir()) == []
+
+
+def test_an_init_whose_config_was_written_meanwhile_leaves_no_log_either(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = RivetInitOperator._rivet
+
+    def racing(self: RivetInitOperator, binary: str, argv: list[str], env: Any, cwd: Path) -> None:
+        real(self, binary, argv, env, cwd)
+        if argv[0] == "check":
+            init.config.parent.mkdir(exist_ok=True)
+            init.config.write_text("# written by another try\n")
+
+    monkeypatch.setattr(RivetInitOperator, "_rivet", racing)
+    assert init.run() == {"config": str(init.config), "written": False}
+    assert list((init.tmp / "state" / "shop" / ".init").iterdir()) == []
+
+
+def test_a_failed_check_keeps_both_logs_as_evidence(init: Init) -> None:
+    init.spec(check_exit=5)
+    assert isinstance(init.run(), AirflowFailException)
+    assert sorted(p.name for p in (init.tmp / "state" / "shop" / ".init").iterdir()) == ["check.log", "init.log"]
+
+
 def test_a_key_file_connection_gets_the_task_s_private_folder(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
     gcp = connection("gcp", "google_cloud_platform", extra={"keyfile_dict": {"type": "service_account"}})
     lookup(monkeypatch, {"gcp": gcp})

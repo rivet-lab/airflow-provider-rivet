@@ -1,0 +1,13 @@
+diff --git a/airflow_provider_rivet/source_key.py b/airflow_provider_rivet/source_key.py
+index fb687c8..41b204f 100644
+--- a/airflow_provider_rivet/source_key.py
++++ b/airflow_provider_rivet/source_key.py
+@@ -49,7 +49,7 @@ def _url_identity(engine: str, text: str) -> str:
+     authority = AUTHORITY_END.split(rest)[0]
+     if not (";" in authority and _is_host_list(authority.partition(";")[0])):
+         first, at, tail = rest.partition("@")
+-        rest = _after_userinfo(first + at + PASSWORD_PAIR.sub("", tail))
++        rest = _after_userinfo(rest)
+     body = re.split(r"[?#\s]", PASSWORD_PAIR.sub("", rest))[0]
+     hosts, slash, path = body.partition(";")[0].rstrip("/").partition("/")
+     properties = "".join(f";{key}={value}" for key, value in sorted(PROPERTY.findall(body.lower())))

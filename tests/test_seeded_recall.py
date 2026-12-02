@@ -44,6 +44,18 @@ CONFIRMED = {
     "dag-generation-5",
     "vacuous-green-2",
     "vacuous-green-3",
+    "secrets-1",
+    "lock-scopes-1",
+    "step-leftovers-1",
+    "step-leftovers-2",
+    "step-leftovers-3",
+    "lock-scopes-2",
+    "lock-scopes-3",
+    "lock-scopes-4",
+    "source-identity-1",
+    "source-identity-2",
+    "source-identity-3",
+    "source-identity-4",
 }
 PLAUSIBLE = {"lifecycle-1", "lifecycle-2"}
 

@@ -1,0 +1,13 @@
+diff --git a/airflow_provider_rivet/invocation.py b/airflow_provider_rivet/invocation.py
+index 32ade18..c3b6e3d 100644
+--- a/airflow_provider_rivet/invocation.py
++++ b/airflow_provider_rivet/invocation.py
+@@ -703,7 +703,7 @@ def _export_locks(s: _Session, locks: Path, scope: str) -> list[tuple[Path, str]
+         found.append((locks / f"{path_name(name)}.lock", unit))
+         found += [
+             (
+-                _private_dir(locks, "table") / f"{hashed_name(name, warehouse_table(t))}.lock",
++                _private_dir(locks, "table") / f"{hashed_name(name, t)}.lock",
+                 f"table `{warehouse_table(t)}` of `{name}`",
+             )
+             for t in tables

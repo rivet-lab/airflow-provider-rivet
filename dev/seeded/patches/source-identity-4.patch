@@ -1,0 +1,13 @@
+diff --git a/airflow_provider_rivet/source_key.py b/airflow_provider_rivet/source_key.py
+index fb687c8..663d4ed 100644
+--- a/airflow_provider_rivet/source_key.py
++++ b/airflow_provider_rivet/source_key.py
+@@ -47,7 +47,7 @@ def _url_identity(engine: str, text: str) -> str:
+     """The `engine://host:port/database` of a URL text, with its `database`/`instanceName` properties: passwords are masked before the userinfo is cut."""
+     rest = text.partition("://")[2]
+     authority = AUTHORITY_END.split(rest)[0]
+-    if not (";" in authority and _is_host_list(authority.partition(";")[0])):
++    if True:
+         first, at, tail = rest.partition("@")
+         rest = _after_userinfo(first + at + PASSWORD_PAIR.sub("", tail))
+     body = re.split(r"[?#\s]", PASSWORD_PAIR.sub("", rest))[0]

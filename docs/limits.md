@@ -15,9 +15,10 @@ the task still running) and its retry, or a rivet left running by a task process
 directory every task but `plan` holds an exclusive lock file while it runs rivet: one per export
 for `run`, `apply` and `cdc_run` (a `run` of the whole config takes the lock of every export the config has, in one
 sorted order, so it and a run of one of its exports wait for each other); one per table for `load` and `compact` with
-`--table`, else one per export. A lock is named by the export, not the config: two configs that share a state directory
-and an export name share its lock (they wait for each other; rivet's own lease, keyed by export and source, is the
-exact one). The lock's descriptor is passed to every rivet process the task starts, so a rivet keeps the lock
+`--table`, else one per export. A run lock is keyed by the export and the identity of its source, as rivet's own lease is
+(engine, host, port and database, and the `database`, `databaseName` and `instanceName` properties of a `;key=value` URL: no user, password, other property, query or fragment; the file name and the busy message hold a digest of it and no text of the source): two configs that share a state directory and an export
+name wait for each other when they read the same database, whatever their credentials or whether the URL is written in the config or in `url_env`, and not otherwise. An export that names no table is loaded by rivet under its own name, and its lock is that table's. A source named only by `url_file`, `url_secret` or an unset `url_env` is keyed by that reference. A password pair is removed before the user information is cut; a URL whose user information holds a `;` and whose text before that `;` reads as `host:port` is not told from `host;properties`, so percent-encode such a password.
+A load of one table that names no export takes the lock of every export that holds the table. The lock's descriptor is passed to every rivet process the task starts, so a rivet keeps the lock
 while the task process lives, and when the task process is killed outright, until that rivet exits. A task that ends
 normally releases the lock by an explicit unlock even if a process rivet left behind (a grandchild that outlived its
 parent) still holds a copy of the descriptor; that process then runs without the lock, and only rivet's own lease

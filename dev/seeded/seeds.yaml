@@ -171,3 +171,88 @@ seeds:
     patch: patches/seams-7.patch
     cells:
       - tests/test_architecture.py::test_a_seam_is_bypassed_only_at_its_excepted_sites
+  - name: secrets-1
+    bug: secrets-1
+    fix: "#159"
+    what: a run lock named from the readable source text, so the file name and the Busy text carry the source URL and its password
+    patch: patches/secrets-1.patch
+    cells:
+      - tests/test_lock_scopes.py::test_a_run_lock_and_its_busy_text_carry_no_part_of_the_source_url
+  - name: lock-scopes-1
+    bug: lock-scopes-1
+    fix: "#159"
+    what: a table lock keyed by the raw schema-qualified table, so a whole-config or export lock never meets a table load's lock
+    patch: patches/lock-scopes-1.patch
+    cells:
+      - tests/test_lock_scopes.py::test_a_schema_qualified_table_load_and_the_whole_config_or_its_export_lock_the_same_file
+  - name: step-leftovers-1
+    bug: step-leftovers-1
+    fix: "#159"
+    what: a successful init leaves its init and check logs in the work folder
+    patch: patches/step-leftovers-1.patch
+    cells:
+      - tests/test_source_dags.py::test_a_successful_init_leaves_no_log_or_draft_in_its_work_folder
+  - name: step-leftovers-2
+    bug: step-leftovers-2
+    fix: "#159"
+    what: the staged config copy is made before the try, so an interrupt in the copy leaves it behind
+    patch: patches/step-leftovers-2.patch
+    cells:
+      - tests/test_step_leftovers.py::test_a_staged_copy_of_the_config_an_interrupt_cut_short_is_removed
+  - name: lock-scopes-2
+    bug: lock-scopes-2
+    fix: "#159"
+    what: a table load that names no export takes a lock of its own, which a whole-config or export lock never meets
+    patch: patches/lock-scopes-2.patch
+    cells:
+      - tests/test_lock_scopes.py::test_a_table_load_that_names_no_export_and_the_whole_config_or_an_export_lock_the_same_file
+  - name: lock-scopes-3
+    bug: lock-scopes-3
+    fix: "#159"
+    what: an export entry without a name is locked as an export called None
+    patch: patches/lock-scopes-3.patch
+    cells:
+      - tests/test_lock_scopes.py::test_an_export_without_a_name_takes_no_lock_and_is_not_an_export_called_none
+  - name: lock-scopes-4
+    bug: lock-scopes-4
+    fix: "#159"
+    what: an export that names no table is locked by no table, though rivet loads it under the export's own name
+    patch: patches/lock-scopes-4.patch
+    cells:
+      - tests/test_lock_scopes.py::test_an_export_that_names_no_table_is_locked_by_the_table_rivet_loads_it_under
+  - name: source-identity-1
+    bug: source-identity-1
+    fix: "#159"
+    what: a run lock keyed by the whole source block, so a user or password in it keeps two runs of one database from excluding each other
+    patch: patches/source-identity-1.patch
+    cells:
+      - tests/test_lock_scopes.py::test_two_sources_that_differ_only_in_their_credentials_share_a_run_lock
+  - name: source-identity-2
+    bug: source-identity-2
+    fix: "#159"
+    what: a url that holds the text password= is read as a keyword string, so its host and database are cut from the key
+    patch: patches/source-identity-2.patch
+    cells:
+      - tests/test_lock_scopes.py::test_the_identity_of_a_source_holds_the_engine_host_port_and_database_and_no_credential
+  - name: source-identity-3
+    bug: source-identity-3
+    fix: "#159"
+    what: the user information of a URL is cut at its last @ before a password pair after the first @ is removed, so the pair's value supplies the host
+    patch: patches/source-identity-3.patch
+    cells:
+      - tests/test_lock_scopes.py::test_the_identity_of_a_source_holds_the_engine_host_port_and_database_and_no_credential
+  - name: source-identity-4
+    bug: source-identity-4
+    fix: "#159"
+    what: a host followed by `;key=value` properties is read as user information, so a password pair holding @ supplies the host
+    patch: patches/source-identity-4.patch
+    cells:
+      - tests/test_lock_scopes.py::test_the_identity_of_a_source_holds_the_engine_host_port_and_database_and_no_credential
+      - tests/test_lock_scopes.py::test_sql_server_urls_of_one_database_property_share_a_run_lock_whatever_their_credentials
+  - name: step-leftovers-3
+    bug: step-leftovers-3
+    fix: "#159"
+    what: the staged copy of a config is not removed when the rename is interrupted
+    patch: patches/step-leftovers-3.patch
+    cells:
+      - tests/test_step_leftovers.py::test_a_config_copy_an_interrupt_cut_short_leaves_no_temp_file

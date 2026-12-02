@@ -37,6 +37,11 @@ def tables_of(entry: Mapping[str, Any]) -> list[str]:
     return [str(_yaml.text_of(t)) for t in named]
 
 
+def named_exports(config: Mapping[str, Any]) -> list[tuple[str, list[str]]]:
+    """The (name, tables) of each named entry; an export that names no table is loaded under its own name."""
+    return [(name_of(e), tables_of(e) or [name_of(e)]) for e in entries_of(config) if e.get("name") is not None]
+
+
 def entry_named(config: Mapping[str, Any], export: str | None) -> Mapping[str, Any] | None:
     """The export entry with this name, or None."""
     return next((e for e in entries_of(config) if name_of(e) == export), None)

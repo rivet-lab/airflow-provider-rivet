@@ -57,7 +57,7 @@ rules:
     allowed: [airflow_provider_rivet/exports.py]
     exceptions:
       - at: airflow_provider_rivet/invocation.py::*
-        count: 3
+        count: 2
         date: 2026-11-02
         reason: "reads an export entry's name or query file beside exports.py"
         closes: "`exports.name_of` and one query-file reader (seams-6)"
@@ -66,7 +66,7 @@ rules:
         date: 2026-11-02
         reason: "reads an export entry's name in the checkpoint refusal and in the entry-shape check, beside exports.py"
         closes: "`exports.name_of` (seams-6)"
-      - at: airflow_provider_rivet/operators.py::RivetInitOperator._write_config
+      - at: airflow_provider_rivet/operators.py::RivetInitOperator._drafted
         count: 3
         date: 2026-11-19
         reason: "the init's export log line reads an entry's name and tables by subscript; spelled by subscript, not `.get`, so the guard now sees it"

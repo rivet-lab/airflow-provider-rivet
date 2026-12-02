@@ -1,0 +1,16 @@
+diff --git a/airflow_provider_rivet/operators.py b/airflow_provider_rivet/operators.py
+index d714c0d..8b13851 100644
+--- a/airflow_provider_rivet/operators.py
++++ b/airflow_provider_rivet/operators.py
+@@ -665,10 +665,7 @@ class RivetInitOperator(_RivetTask):
+         draft = work / target.name
+         draft.unlink(missing_ok=True)
+         try:
+-            written = self._drafted(draft, target, env, binary)
+-            for step in ("init", "check"):
+-                (work / f"{step}.log").unlink(missing_ok=True)
+-            return written
++            return self._drafted(draft, target, env, binary)
+         finally:
+             draft.unlink(missing_ok=True)
+ 
