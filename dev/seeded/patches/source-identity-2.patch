@@ -1,0 +1,13 @@
+diff --git a/airflow_provider_rivet/source_key.py b/airflow_provider_rivet/source_key.py
+index 8e44185..e376f5d 100644
+--- a/airflow_provider_rivet/source_key.py
++++ b/airflow_provider_rivet/source_key.py
+@@ -32,7 +32,7 @@ def source_identity(source: Any, env: Mapping[str, str]) -> str:
+         named = [f"{key}={_yaml.text_of(block[key])}" for key in REFERENCES if block.get(key) is not None]
+         return f"{engine}:{','.join(named)}".lower()
+     text = _yaml.substitute(text, env.get)[0]
+-    return (_url_identity if "://" in text else _keyword_identity)(engine, text).lower()
++    return (_url_identity if "://" in text and "password=" not in text.lower() else _keyword_identity)(engine, text).lower()
+ 
+ 
+ def _port_of(engine: str) -> str:

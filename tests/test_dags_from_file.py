@@ -4,6 +4,7 @@ config-folder check; the state database a moved stream would open empty."""
 from __future__ import annotations
 
 import importlib.util
+import json
 import shutil
 import sys
 import types
@@ -12,7 +13,7 @@ from typing import Any
 
 import pytest
 from conftest import DagRig, FakeTI
-from test_source_dags import CDC_CONFIG, FAKE_RIVET, Init, connection, lookup
+from test_source_dags import CDC_CONFIG, Init, connection, lookup
 
 from airflow_provider_rivet._compat import AirflowFailException, AirflowSkipException
 from airflow_provider_rivet.dags import DRIFT_GATE_ID, DRIFT_ID, build_cdc_dag, build_dags_from_file, build_source_dags
@@ -199,24 +200,43 @@ def test_globs_are_given_once(tmp_path: Path) -> None:
         )
 
 
-STATE_FAKE = FAKE_RIVET + (
-    'elif argv[0] == "state":\n'
-    '    print("ledger read", file=sys.stderr)\n'
-    '    print(json.dumps(spec.get("runs", [])))\n'
-    '    sys.exit(spec.get("state_exit", 0))\n'
-)
+STATE_FAKE = """\
+import json, os, sys
+from pathlib import Path
+here = Path(__file__).resolve().parent
+argv = sys.argv[1:]
+if argv[:2] != ["state", "runs"]:
+    os.execv(sys.executable, [sys.executable, str(here / "rivet-shared"), *argv])
+env = {k: os.environ.get(k) for k in ("RIVET_SOURCE_URL", "RIVET_STATE_URL")}
+with open(here / "calls.jsonl", "a") as log:
+    log.write(json.dumps({"argv": argv, "env": env, "cwd": os.getcwd()}) + "\\n")
+spec = json.loads((here / "state.json").read_text()) if (here / "state.json").exists() else {}
+print("ledger read", file=sys.stderr)
+print(json.dumps(spec.get("runs", [])))
+sys.exit(spec.get("state_exit", 0))
+"""
 OLD = CDC_CONFIG.format(env="RIVET_SOURCE_URL").replace("tables: [orders, customers]", "tables: [orders, customers, payments]")
 
 
 class Drift(Init):
     """The init fake, which also answers `rivet state runs`, and a config that captures `payments` beside the two
-    tables the sources file includes."""
+    tables the sources file includes. `STATE_FAKE` answers `state runs` from `state.json` and logs it as the shared
+    fake logs a call; it hands every other call to the shared fake (tests/fake_rivet.py), renamed `rivet-shared`."""
 
     def __init__(self, tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         super().__init__(tmp, monkeypatch)
-        (tmp / "bin" / "rivet").write_text(f"#!{sys.executable}\n{STATE_FAKE}")
+        shared = tmp / "bin" / "rivet"
+        shared.rename(tmp / "bin" / "rivet-shared")
+        shared.write_text(f"#!{sys.executable}\n{STATE_FAKE}")
+        shared.chmod(0o755)
         self.config.parent.mkdir(parents=True)
         self.config.write_text(OLD)
+
+    def spec(self, **spec: Any) -> None:
+        """The init and check scenario, and what `rivet state runs` answers: `runs` (the ledger) and `state_exit`."""
+        super().spec(**spec)
+        state = {k: spec[k] for k in ("runs", "state_exit") if k in spec}
+        (self.tmp / "bin" / "state.json").write_text(json.dumps(state))
 
     def run(self, **kwargs: Any) -> Any:
         op = RivetSpecDriftOperator(
