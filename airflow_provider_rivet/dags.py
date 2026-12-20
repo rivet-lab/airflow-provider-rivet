@@ -593,7 +593,7 @@ def _refused_dag(dag_id: str, mode: str, unit: _Unit, exc: Exception) -> DAG:
     refusal = (
         exc
         if isinstance(exc, PreflightRefusal)
-        else PreflightRefusal(Code.CONFIG_UNBUILDABLE, f"cannot build a DAG from {unit.config}: {type(exc).__name__}: {exc}")
+        else PreflightRefusal(Code.CONFIG_UNBUILDABLE, f"cannot build a DAG from {Path(unit.config)}: {type(exc).__name__}: {exc}")
     )
     with _dag(dag_id, ("rivet", mode, "refused"), unit.dag_kwargs) as dag:
         # Airflow 3 stores retries=None as 0 and Airflow 2.10 keeps None: its CI job asserts 0
