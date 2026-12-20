@@ -1,0 +1,14 @@
+diff --git a/airflow_provider_rivet/operators.py b/airflow_provider_rivet/operators.py
+index db2fc7d..7613ce5 100644
+--- a/airflow_provider_rivet/operators.py
++++ b/airflow_provider_rivet/operators.py
+@@ -836,8 +836,8 @@ class RivetInitOperator(_SourceTask):
+         make_shared_folder(target.parent)
+         self._refuse_shared_places(doc, target)
+         staged = target.with_name(f".{target.name}.{os.getpid()}.tmp")
++        shutil.copyfile(draft, staged)
+         try:
+-            shutil.copyfile(draft, staged)
+             os.chmod(staged, 0o664)
+             os.link(staged, target)
+         except FileExistsError:
