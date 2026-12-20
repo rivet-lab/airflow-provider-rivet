@@ -126,8 +126,17 @@ class RivetBaseOperator(_RivetTask):
             cwd=cwd,
             single_host=single_host,
         )
-        for name, value in vars(settings).items():
-            setattr(self, name, value)
+        self.deployment = settings.deployment
+        self.extra_args = settings.extra_args
+        self.lock_wait = settings.lock_wait
+        self.rivet_notifications = settings.rivet_notifications
+        self.crashed_retries = settings.crashed_retries
+        self.stderr_dir = settings.stderr_dir
+        self.stream_stderr = settings.stream_stderr
+        self.progress_every = settings.progress_every
+        self.log_keep = settings.log_keep
+        self.cwd = settings.cwd
+        self.single_host = settings.single_host
 
     def _config_doc(self, variables: Mapping[str, str] | None = None) -> dict[str, Any]:
         """The config as rivet builds it, for the names a Connection is filed under; read by the preflight's reader, so a
