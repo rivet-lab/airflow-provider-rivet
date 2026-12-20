@@ -70,7 +70,7 @@ def test_the_source_guards_pass_on_a_mutmut_shaped_copy(tmp_path: Path) -> None:
     """The guards that read airflow_provider_rivet/ as text or AST pass with the mutant copies beside every function."""
     copy = tmp_path / "repo"
     shutil.copytree(ROOT, copy, ignore=IGNORED)
-    for path in sorted((copy / "airflow_provider_rivet").glob("*.py")):
+    for path in sorted((copy / "airflow_provider_rivet").rglob("*.py")):
         path.write_text(mutmut_shaped(path.read_text()))
     run = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *GUARDS],

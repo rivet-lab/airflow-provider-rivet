@@ -18,17 +18,17 @@ rules:
         reason: "reads the crash ledger, a JSON file of tries, not stderr"
         closes: "the ledger reader moves beside `_json_of` in reading.py"
   - id: fail-channel
-    owner: airflow_provider_rivet/operators.py::_RivetTask._fail
+    owner: airflow_provider_rivet/operators/base.py::_RivetTask._fail
     kind: raise
     names: [AirflowFailException, AirflowException]
     scope: [airflow_provider_rivet]
     exceptions:
-      - at: airflow_provider_rivet/operators.py::RivetConfigRefused.execute
+      - at: airflow_provider_rivet/operators/markers.py::RivetConfigRefused.execute
         count: 1
         date: 2026-11-02
         reason: "publishes its own XCom and raises; no task-log block as `_fail` writes"
         closes: "route through `_fail` (seams-3)"
-      - at: airflow_provider_rivet/operators.py::RivetRunWatcher.execute
+      - at: airflow_provider_rivet/operators/markers.py::RivetRunWatcher.execute
         count: 1
         date: 2026-11-02
         reason: "fails the DAG run after its tasks wrote their own blocks; no XCom or log of its own"
@@ -44,12 +44,12 @@ rules:
         date: 2026-11-02
         reason: "the probe's own `exited N` text for a failed `rivet --version`"
         closes: "one describe_exit text for every exit (message-truth-3)"
-      - at: airflow_provider_rivet/operators.py::_SourceTask._rivet
+      - at: airflow_provider_rivet/operators/source.py::_SourceTask._rivet
         count: 1
         date: 2026-11-02
         reason: "the init's `exited N` text, which prints `exited -9` for a signal"
         closes: "one describe_exit text for every exit (message-truth-3)"
-      - at: airflow_provider_rivet/operators.py::RivetPreflightOperator._baseline
+      - at: airflow_provider_rivet/operators/preflight_task.py::RivetPreflightOperator._baseline
         count: 1
         date: 2026-11-06
         reason: "the preflight WARN's `exited N` text for a failed `rivet init --discover`"
@@ -76,8 +76,8 @@ rules:
         date: 2026-11-06
         reason: "reads `tables` of `rivet init --discover` JSON, not of an export entry"
         closes: "a rule keyed by the document read, not by the key's name"
-      - at: airflow_provider_rivet/operators.py::RivetInitOperator._drafted
-        count: 3
+      - at: airflow_provider_rivet/operators/init_logic.py::export_line
+        count: 2
         date: 2026-11-19
         reason: "the init's export log line reads an entry's name and tables by subscript; spelled by subscript, not `.get`, so the guard now sees it"
         closes: "`exports.name_of` and the tables reader in the init log line (seams-6)"

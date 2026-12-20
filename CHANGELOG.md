@@ -8,6 +8,7 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 ### Changed
 
 - Internal: the file helpers, the lock code and the safe-name helpers of `invocation.py` moved to `fsutil.py`, `locks.py` and `names.py`, and `checks.py` shares one connect step between the MySQL and PostgreSQL checks. No behaviour changes; `Busy` and `Stopped` are now defined in `locks.py`, and the operators import them from there.
+- Internal: `operators.py` is the package `operators/` (`base`, `run`, `source`, `init`, `preflight_task`, `markers`), and what `init` and the preflight decide (shared places, the ClickHouse login, drift, the binary, the source and staging checks) is in `init_logic.py` and `preflight_logic.py`, functions of values with no Airflow. `RivetBaseOperator` keeps its signature and builds a `RunSettings` of its run options. Every public name of `airflow_provider_rivet.operators` is the same; a test that patched `operators.<name>` patches the module that uses it.
 
 ## 0.4.0 (2026-12-20)
 

@@ -171,7 +171,7 @@ def test_sqlite_state_declared_by_the_task_is_still_refused_under_an_executor_of
 ) -> None:
     from airflow_provider_rivet import operators
 
-    monkeypatch.setattr(operators, "executor_spreading_hosts", lambda: "CeleryExecutor")
+    monkeypatch.setattr(operators.run, "executor_spreading_hosts", lambda: "CeleryExecutor")
     assert refusal_code(rig, declared(rig, "sqlite:/mnt/shared/state.db")) == "RIVET_AIRFLOW_STATE_SQLITE_MULTI_HOST"
     payload, _ = rig.run(declared(rig, "sqlite:/mnt/shared/state.db", single_host=True))
     assert payload["decision"] == "success", payload
