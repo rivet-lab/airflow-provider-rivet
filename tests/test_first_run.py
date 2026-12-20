@@ -19,6 +19,7 @@ from conftest import FakeTI, Rig
 from test_source_dags import Init, connection, lookup
 
 from airflow_provider_rivet import checks, invocation, stderr
+from airflow_provider_rivet.capabilities import ProbeFailed
 from airflow_provider_rivet.checks import FAIL, PASS, SKIP, WARN, Check
 from airflow_provider_rivet.events import Event
 from airflow_provider_rivet.exports import slot_of
@@ -693,6 +694,29 @@ def test_a_failed_preflight_check_fails_the_task_without_a_retry_naming_each_che
     out = preflight(init, monkeypatch, caps=Caps("0.20.0", False))
     assert isinstance(out, AirflowFailException), out
     assert "preflight: 1 check(s) failed: rivet binary; each line above says what to change" in str(out)
+
+
+def test_a_binary_that_does_not_answer_its_probe_is_a_broken_one_to_reinstall_not_a_missing_one(
+    init: Init, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(binary: str) -> Any:
+        raise ProbeFailed(f"`{binary} --version` exited 127")
+
+    preflight(init, monkeypatch)
+    monkeypatch.setattr("airflow_provider_rivet.operators.probe", broken)
+    op = RivetPreflightOperator(
+        task_id="preflight",
+        mode="cdc",
+        source_env="RIVET_SOURCE_URL",
+        config=str(init.config),
+        rivet_bin=str(init.tmp / "bin" / "rivet"),
+        env_from_connections={"RIVET_SOURCE_URL": {"conn_id": "shop", "odbc_ini": str(init.tmp / "odbc.ini")}},
+    )
+    binary, (check,) = op._binary({})
+    rivet = init.tmp / "bin" / "rivet"
+    assert binary is None and check.status == FAIL
+    assert check.detail == f"{rivet} is installed but does not answer its probes (`{rivet} --version` exited 127)"
+    assert check.fix.startswith("reinstall it (pip install 'rivet-cli>=") and "point `rivet_bin` at a binary" in check.fix
 
 
 def test_preflight_checks_the_state_database_the_tasks_will_use(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:

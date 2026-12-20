@@ -109,6 +109,7 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ### Fixed
 
+- The stack's two provider-side failures of #150 are coded. The CDC run's state-database guard reads the checkpoint through one `stat`: a checkpoint the worker cannot stat is `RIVET_AIRFLOW_STATE_UNREADABLE` naming the path and errno, not a raw `OSError`, and a directory or an empty file is no evidence that the stream started. The preflight task's `rivet binary` line tells a binary that is there but does not answer `--version` ("is installed but does not answer its probes", fix: reinstall it or point `rivet_bin` at one that runs) from one that is missing.
 - `preflight` no longer makes a state folder whose parent is missing (an unmounted volume): `rivet init --discover`
   and `rivet check` ran in `<state>/.init` and created the parents, so the next run passed with the state on the
   worker's own disk. They now run only when the state folder check passes.

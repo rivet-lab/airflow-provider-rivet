@@ -218,25 +218,30 @@ def check_state_dir(state_dir: str | None) -> Path:
     return path
 
 
-def _exists(path: Path) -> bool:
-    """Whether `path` exists, from one `stat`: absent for a NUL or the errors that mean no file, a coded refusal for any other."""
+def _stat(path: Path, code: Code = Code.STATE_UNREADABLE) -> os.stat_result | None:
+    """`path`'s one `stat`, following links: None for a NUL or the errors that mean no file, a refusal coded `code` for any
+    other, so a path the worker cannot search reads the same on every Python (3.14's `Path.exists` swallows EACCES)."""
     try:
-        path.stat()
+        return path.stat()
     except ValueError:
-        return False
+        return None
     except OSError as exc:
         if exc.errno in ABSENT_ERRNOS:
-            return False
+            return None
         remedy = (
             f"; give the worker's user search permission on every directory of {path}, then run again"
             if exc.errno in DENIED_ERRNOS
             else ""
         )
         raise PreflightRefusal(
-            Code.STATE_UNREADABLE,
+            code,
             f"cannot tell whether {path} exists: [Errno {exc.errno}] {exc.strerror}{remedy}; see {SETUP_GUIDE}",
         ) from exc
-    return True
+
+
+def _exists(path: Path, code: Code = Code.STATE_UNREADABLE) -> bool:
+    """Whether `path` exists, from one `stat` (`_stat`)."""
+    return _stat(path, code) is not None
 
 
 def check_nothing_left_beside_config(
