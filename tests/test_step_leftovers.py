@@ -78,6 +78,24 @@ def test_a_killed_plan_leaves_no_scratch_file_next_to_the_plan_file(tmp_path: Pa
     assert [p.name for p in target.parent.iterdir()] == []
 
 
+def test_the_plan_scratch_file_is_private_to_the_worker(tmp_path: Path) -> None:
+    """`_plan` creates the scratch file the step writes with mode 0600 before rivet starts."""
+    target = tmp_path / "out" / "pg.plan.json"
+    target.parent.mkdir()
+    s = session(tmp_path, "plan", plan_file=str(target))
+    modes: list[int] = []
+
+    def step(name: str, argv: list[str], stdout_to: Path | None = None) -> None:
+        modes.append(stat.S_IMODE(stdout_to.stat().st_mode))
+        raise Killed()
+
+    s.step = step  # type: ignore[method-assign]
+    with pytest.raises(Killed):
+        flow._plan(s)
+    s.close()
+    assert modes == [0o600]
+
+
 def test_a_plan_scratch_a_killed_process_left_is_pruned_by_age(tmp_path: Path) -> None:
     target = tmp_path / "out" / "pg.plan.json"
     target.parent.mkdir()
