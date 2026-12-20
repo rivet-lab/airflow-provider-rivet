@@ -187,6 +187,14 @@ class RivetBaseOperator(_RivetTask):
             self._emit({"event": Event.BUSY, "code": busy.code, "text": str(busy)})
             self._fail(ti, unstarted(self.command, BUSY, busy.code), str(busy), retry=True)
 
+    def _crash_ledger(self, ti: Any, run_id: str, task_part: str, outcome: Outcome) -> Path | None:
+        """The crash ledger of this task, a file on this worker's disk: it counts every crash only while every try runs
+        here, which SQLite state guarantees and PostgreSQL state does not (a retry on another host saw an empty ledger
+        and granted the budget again). Elsewhere the budget is the first `crashed_retries` tries, as on a pod."""
+        if outcome.marker is not None and self.state_dir and outcome.state_kind == "sqlite":
+            return crashed_ledger(self.state_dir, ti.dag_id, run_id, task_part)
+        return None
+
     def _settle(self, ti: Any, run_id: str, task_part: str, outcome: Outcome) -> dict[str, Any]:
         """Map the outcome's decision onto success, skip, retry or fail."""
         payload = outcome.to_xcom()
@@ -206,26 +214,21 @@ class RivetBaseOperator(_RivetTask):
         assert outcome.error is not None
         failed = [u.export for u in outcome.units if u.status == "failed"]
         text = outcome.error.describe(failed[0] if len(failed) == 1 else self.export)
-        self._emit(  # rivet's reason, safe to print (`error_text`): the task log's failure lines read it from here
+        self._emit(
             {
                 "event": Event.ERROR,
                 "text": error_text(outcome.error.message),
                 "units": [
                     {"export": u.export, "table": u.table, "text": error_text(u.error.message)}
                     for u in outcome.units
-                    if u.error is not None  # a unit has an error exactly when it failed (`Reading`)
+                    if u.error is not None
                 ],
             }
         )
         if decision == "retry_crashed":
-            ledger = None
-            # The ledger is a file on this worker's disk: it counts every crash only while every try runs here, which
-            # SQLite state guarantees and PostgreSQL state does not (a retry on another host saw an empty ledger and
-            # granted the budget again). Elsewhere the budget is the first `crashed_retries` tries, as on a pod.
-            if outcome.marker is not None and self.state_dir and outcome.state_kind == "sqlite":
-                ledger = crashed_ledger(self.state_dir, ti.dag_id, run_id, task_part)
+            ledger = self._crash_ledger(ti, run_id, task_part, outcome)
             allowed, problem = crashed_retry_allowed(ledger, ti.try_number, ti.max_tries, self.crashed_retries)
-            allowed = allowed and ti.try_number <= ti.max_tries  # a retry needs a try Airflow still has
+            allowed = allowed and ti.try_number <= ti.max_tries
             payload["crashed_retry"] = allowed
             if ledger is None or problem:
                 payload["degraded"] = sorted({*payload["degraded"], "crashed_ledger"})

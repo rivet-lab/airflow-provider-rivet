@@ -71,7 +71,7 @@ class _RivetTask(BaseOperator):
     table: str | None = None
     template_fields: Sequence[str] = ("config", "state_dir")
     ui_color = "#e8f0fe"
-    _tasklog: TaskLog  # this try's task log; `execute` starts a new one before anything is recorded
+    _tasklog: TaskLog
 
     def __init__(
         self,
