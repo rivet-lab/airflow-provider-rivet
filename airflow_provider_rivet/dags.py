@@ -385,7 +385,7 @@ def build_source_dags(
             if preflight:
                 _with_preflight(dags[dag_id], mode, source_init_args, common, SOURCE_ENV)
             continue
-        drift_check = (include, exclude, source_init_args) if filters else None
+        drift_check = (include, exclude, source_init_args)
         build = partial(_config_dag, dag_id, mode, config, common, kwargs, source, state, drift_check, preflight)
         dags[dag_id] = _built_or_refused(dag_id, mode, config, common, build)
     return dags
@@ -399,7 +399,7 @@ def _config_dag(
     kwargs: dict[str, Any],
     source: Mapping[str, Any],
     state: Mapping[str, Any],
-    drift_check: tuple[Sequence[str], Sequence[str], list[str]] | None = None,
+    drift_check: tuple[Sequence[str], Sequence[str], list[str]],
     preflight: bool = False,
 ) -> DAG:
     """The DAG built from a source's config; with `drift_check` (include, exclude, init_args), a config that differs
@@ -415,10 +415,10 @@ def _config_dag(
     elif url_env and url_env != SOURCE_ENV:  # a config moved from cron names its own variable
         kwargs["env_from_connections"] = {url_env: source, "RIVET_STATE_URL": state}
     dag = _dag_of_config(dag_id, mode == "cdc", config, doc, common)
-    if drift_check and drift(doc, mode, drift_check[0], drift_check[1]):
+    if drift(doc, mode, drift_check[0], drift_check[1]):
         _with_drift_check(dag, mode, drift_check, {**common, "operator_kwargs": init_kwargs})
     if preflight:
-        _with_preflight(dag, mode, drift_check[2] if drift_check else [], {**common, "operator_kwargs": kwargs})
+        _with_preflight(dag, mode, drift_check[2], {**common, "operator_kwargs": kwargs})
     return dag
 
 
@@ -636,7 +636,9 @@ def build_dags_from_file(
         except Exception as exc:
             refusal = PreflightRefusal(Code.SOURCES_FILE_REFUSED, f"source `{name}` of {path}: {type(exc).__name__}: {exc}")
             common = {"is_paused_upon_creation": True, **dag_kwargs}
-            dags[dag_id] = _refused_dag(dag_id, spec.mode, spec.config_dir / f"{name}.yaml", refusal, common)
+            dags[dag_id] = _refused_dag(
+                dag_id, spec.mode, spec.config_dir / f"{name}.yaml", refusal, common
+            )  # pragma: no mutate - a coded refusal names no config again
     return dags
 
 

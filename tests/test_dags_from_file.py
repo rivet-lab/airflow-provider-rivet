@@ -238,7 +238,11 @@ env = {k: os.environ.get(k) for k in ("RIVET_SOURCE_URL", "RIVET_STATE_URL")}
 with open(here / "calls.jsonl", "a") as log:
     log.write(json.dumps({"argv": argv, "env": env, "cwd": os.getcwd()}) + "\\n")
 spec = json.loads((here / "state.json").read_text()) if (here / "state.json").exists() else {}
-print("ledger read", file=sys.stderr)
+sys.stderr.write("ledger read\\n")
+if spec.get("stderr_bytes"):
+    sys.stderr.flush()
+    sys.stderr.buffer.write(b"bad \\xff byte\\n")
+    sys.stderr.flush()
 print(json.dumps(spec.get("runs", [])))
 sys.exit(spec.get("state_exit", 0))
 """
@@ -262,7 +266,7 @@ class Drift(Init):
     def spec(self, **spec: Any) -> None:
         """The init and check scenario, and what `rivet state runs` answers: `runs` (the ledger) and `state_exit`."""
         super().spec(**spec)
-        state = {k: spec[k] for k in ("runs", "state_exit") if k in spec}
+        state = {k: spec[k] for k in ("runs", "state_exit", "stderr_bytes") if k in spec}
         (self.tmp / "bin" / "state.json").write_text(json.dumps(state))
 
     def run(self, **kwargs: Any) -> Any:
@@ -432,7 +436,7 @@ def init(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Init:
 class Tables:
     """A PostgreSQL server whose every database has `count` tables."""
 
-    def __init__(self, count: int) -> None:
+    def __init__(self, count: int | None) -> None:
         self.count, self.dsn = count, []
 
     def connect(self, dsn: str) -> Any:
@@ -440,8 +444,11 @@ class Tables:
         return types.SimpleNamespace(cursor=lambda: _Cursor(self.count), close=lambda: None)
 
 
+COUNT_TABLES = "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')"
+
+
 class _Cursor:
-    def __init__(self, count: int) -> None:
+    def __init__(self, count: int | None) -> None:
         self.count = count
 
     def __enter__(self) -> _Cursor:
@@ -451,19 +458,27 @@ class _Cursor:
         return None
 
     def execute(self, sql: str) -> None:
-        assert "information_schema.tables" in sql
+        assert sql == COUNT_TABLES
 
-    def fetchone(self) -> tuple[int]:
-        return (self.count,)
+    def fetchone(self) -> tuple[int] | None:
+        return None if self.count is None else (self.count,)
 
 
-def cdc_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own: str | None, count: int, checkpoint: bool) -> Any:
+def cdc_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    own: str | None,
+    count: int | None,
+    checkpoint: bool,
+    config_text: str | None = None,
+    export: str = "shop_cdc",
+) -> Any:
     tables = Tables(count)
     monkeypatch.setitem(sys.modules, "psycopg2", types.SimpleNamespace(connect=tables.connect, Error=Exception))
     lookup(monkeypatch, {"rivet_state_aa": connection("rivet_state_aa", "postgres", schema=own)})
     config = tmp_path / "cfg" / "shop.yaml"
     config.parent.mkdir()
-    config.write_text(CDC_CONFIG.format(env="RIVET_SOURCE_URL"))
+    config.write_text(config_text or CDC_CONFIG.format(env="RIVET_SOURCE_URL"))
     state = tmp_path / "state" / "shop"
     (state / "cdc").mkdir(parents=True)
     if checkpoint:
@@ -471,7 +486,7 @@ def cdc_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own: str | None, co
     op = RivetCdcRunOperator(
         task_id="run",
         config=str(config),
-        export="shop_cdc",
+        export=export,
         state_dir=str(state),
         env_from_connections={"RIVET_STATE_URL": {"conn_id": "rivet_state_aa", "database": "rivet_state_shop"}},
     )
@@ -575,3 +590,298 @@ def test_build_cdc_dag_and_the_source_builder_keep_one_task_id_per_table(tmp_pat
     before = build_cdc_dag("rivet_shop_cdc", config=str(config), export="shop_cdc", tables=["orders", "customers"])
     after = build_source_dags(["shop"], mode="cdc", config_dir=str(tmp_path), state_root="/s", state_connection="s")
     assert sorted(before.task_ids) == sorted(after["rivet_shop_cdc"].task_ids)
+
+
+def _said_by(monkeypatch: pytest.MonkeyPatch) -> _Said:
+    said = _Said()
+    monkeypatch.setattr(RivetSpecDriftOperator, "log", said, raising=False)
+    return said
+
+
+def test_a_config_that_matches_says_so_in_the_task_log(drifted: Drift, monkeypatch: pytest.MonkeyPatch) -> None:
+    said = _said_by(monkeypatch)
+    drifted.config.write_text(CDC_CONFIG.format(env="RIVET_SOURCE_URL"))
+    drifted.run()
+    assert said.lines == [("info", f"{drifted.config} matches the include and exclude of the sources file")]
+
+
+def test_a_config_rivet_cannot_read_fails_the_task_and_publishes_why(drifted: Drift) -> None:
+    drifted.config.write_text("exports: [unclosed")
+    out = drifted.run()
+    assert isinstance(out, AirflowFailException) and "cannot read config" in str(out), out
+    assert [task for task, _ in drifted.ti.store] == [DRIFT_ID]
+
+
+def test_a_config_folder_this_worker_cannot_write_fails_the_task_and_publishes_why(
+    drifted: Drift, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def denied(*args: Any, **kwargs: Any) -> Any:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("airflow_provider_rivet.operators.tempfile.mkstemp", denied)
+    out = drifted.run()
+    assert isinstance(out, AirflowFailException) and "is not writable by this worker" in str(out), out
+    assert [task for task, _ in drifted.ti.store] == [DRIFT_ID]
+    assert drifted.calls() == []
+
+
+def test_a_refusal_before_the_rewrite_is_published(drifted: Drift, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(self: Any, secrets: Path) -> Any:
+        raise PreflightRefusal(Code.STATE_DATABASE, "no state database")
+
+    monkeypatch.setattr(RivetSpecDriftOperator, "_prepared", refuse)
+    out = drifted.run()
+    assert isinstance(out, AirflowFailException) and "no state database" in str(out), out
+    assert [task for task, _ in drifted.ti.store] == [DRIFT_ID]
+    assert drifted.config.read_text() == OLD
+
+
+def test_the_environment_is_built_with_the_private_folder_of_the_run(drifted: Drift, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[Any] = []
+    built = RivetSpecDriftOperator._environment
+
+    def spy(self: Any, secrets: Any) -> Any:
+        seen.append(secrets)
+        return built(self, secrets)
+
+    monkeypatch.setattr(RivetSpecDriftOperator, "_environment", spy)
+    drifted.run()
+    assert len(seen) == 1 and isinstance(seen[0], Path) and seen[0].name.startswith("rivet-airflow-secrets-")
+
+
+def test_a_stream_that_has_started_is_refused_in_these_words(drifted: Drift) -> None:
+    drifted.spec(runs=[{"run_id": "r-1"}])
+    out = str(drifted.run())
+    assert out.startswith(f"{drifted.config} captures payments")
+    assert out.endswith(
+        "), so the config is not written again: edit it at the places named (the DAG follows at the next parse; "
+        "`rivet check` it first), or give the sources file the tables the config captures. "
+        "The stream's other tasks run as before"
+    )
+    assert ". The include and exclude of the sources file are applied by `rivet init`, and the stream has started (" in out
+
+
+def test_the_drift_is_logged_as_the_warning_it_is(drifted: Drift, monkeypatch: pytest.MonkeyPatch) -> None:
+    said = _said_by(monkeypatch)
+    drifted.run()
+    [warning] = [text for level, text in said.lines if level == "warning"]
+    assert warning.startswith(f"{drifted.config} captures payments") and "%s" not in warning
+
+
+def test_a_config_written_again_with_no_table_says_so(drifted: Drift) -> None:
+    drifted.spec(yaml=CDC_CONFIG.format(env="RIVET_SOURCE_URL").split("exports:")[0] + "exports: []\n")
+    out = str(drifted.run())
+    assert out.startswith(
+        f"{drifted.config} written again by `rivet init` with the include and exclude of the sources file (no table); "
+    )
+    assert "; the old config is " in out and out.count("(no table)") == 1
+
+
+def test_the_old_config_is_kept_aside_under_the_utc_time_of_the_rewrite(drifted: Drift, monkeypatch: pytest.MonkeyPatch) -> None:
+    import re
+    import time
+    from datetime import UTC, datetime
+
+    monkeypatch.setenv("TZ", "Pacific/Kiritimati")
+    time.tzset()
+    try:
+        (drifted.config.parent / ".replaced").mkdir()
+        before = datetime.now(UTC).replace(microsecond=0)
+        assert isinstance(drifted.run(), AirflowSkipException)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+    [aside] = drifted.aside()
+    stamp = re.fullmatch(r"shop\.(\d{8}T\d{6})Z\.yaml", aside.name)
+    assert stamp is not None
+    kept = datetime.strptime(stamp.group(1), "%Y%m%dT%H%M%S").replace(tzinfo=UTC)
+    assert 0 <= (kept - before).total_seconds() < 120
+
+
+def test_a_ledger_that_is_not_a_list_is_a_ledger_that_could_not_be_read(drifted: Drift) -> None:
+    drifted.spec(runs={"run_id": "r-1"})
+    out = str(drifted.run())
+    assert "rivet's run ledger could not be read" in out and "a run (" not in out
+
+
+def test_a_ledger_run_that_is_no_mapping_is_named_as_it_is(drifted: Drift) -> None:
+    drifted.spec(runs=["r-7", "r-8"])
+    assert "rivet's run ledger has a run (r-7)" in str(drifted.run())
+
+
+def test_the_ledger_is_read_in_the_init_folder_with_the_process_held_and_its_log_decoded_leniently(
+    drifted: Drift, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held: list[Any] = []
+    hold = RivetSpecDriftOperator._hold
+
+    def spy(self: Any, proc: Any) -> None:
+        held.append(proc.proc.args[1:3])
+        hold(self, proc)
+
+    monkeypatch.setattr(RivetSpecDriftOperator, "_hold", spy)
+    said = _said_by(monkeypatch)
+    work = drifted.tmp / "state" / "shop" / ".init"
+    work.mkdir(parents=True)
+    drifted.spec(runs=[], stderr_bytes=True)
+    assert isinstance(drifted.run(), AirflowSkipException)
+    assert ("info", "bad \ufffd byte") in said.lines
+    [state, *_] = drifted.calls()
+    assert state["cwd"] == str(work) and ["state", "runs"] in held
+
+
+def test_the_old_config_folder_may_already_hold_what_the_rewrite_needs(drifted: Drift) -> None:
+    (drifted.config.parent / ".replaced").mkdir()
+    assert isinstance(drifted.run(), AirflowSkipException)
+
+
+def test_init_names_the_probe_it_leaves_in_the_config_folder_and_the_mode_of_the_folder(
+    init: Init, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    init.config.parent.mkdir()
+    init.config.parent.chmod(0o750)
+    asked: list[Any] = []
+
+    def denied(*args: Any, **kwargs: Any) -> Any:
+        asked.append(kwargs.get("prefix"))
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("airflow_provider_rivet.operators.tempfile.mkstemp", denied)
+    text = str(init.run())
+    assert asked == [".rivet-airflow-probe-"]
+    assert f"(uid {os.getuid()}, gid {os.getgid()}: Permission denied), so `rivet init` could not write" in text
+    assert (
+        f", mode 750. On the host, give the worker's user or its group write access, e.g. `sudo chown -R {os.getuid()}:0 " in text
+    )
+
+
+def test_an_error_with_no_text_of_its_own_is_named_by_its_args(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
+    def denied(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("the volume is gone")
+
+    monkeypatch.setattr("airflow_provider_rivet.operators.tempfile.mkstemp", denied)
+    assert ": the volume is gone), so `rivet init` could not write" in str(init.run())
+
+
+def test_without_psycopg2_the_state_database_is_named_in_the_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cdc_run(tmp_path, monkeypatch, own="rivet_state_aa", count=0, checkpoint=True)
+    monkeypatch.setitem(sys.modules, "psycopg2", None)
+    op = RivetCdcRunOperator(
+        task_id="run",
+        config=str(tmp_path / "cfg" / "shop.yaml"),
+        export="shop_cdc",
+        state_dir=str(tmp_path / "state" / "shop"),
+        env_from_connections={"RIVET_STATE_URL": {"conn_id": "rivet_state_aa", "database": "rivet_state_shop"}},
+    )
+    said = _Said()
+    monkeypatch.setattr(RivetCdcRunOperator, "log", said, raising=False)
+    op._refuse_empty_state_of_a_started_stream()
+    assert said.lines == [
+        ("warning", "psycopg2 is not installed: the state database `rivet_state_shop` was not checked for tables")
+    ]
+
+
+def test_a_server_that_answers_no_row_leaves_the_state_database_unrefused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert cdc_run(tmp_path, monkeypatch, own="rivet_state_aa", count=None, checkpoint=True)[0] is None
+
+
+@pytest.mark.parametrize("export", ["shop_orders", "no_such_export"])
+def test_an_export_with_no_cdc_checkpoint_or_none_at_all_is_not_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, export: str
+) -> None:
+    assert cdc_run(tmp_path, monkeypatch, own="rivet_state_aa", count=0, checkpoint=True, export=export)[0] is None
+
+
+def test_a_checkpoint_path_in_the_config_may_be_absolute(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    absolute = tmp_path / "elsewhere.ckpt"
+    absolute.write_text("mysql-bin.000042:4")
+    text = CDC_CONFIG.format(env="RIVET_SOURCE_URL").replace("./cdc/shop_cdc.ckpt", str(absolute))
+    refusal, _ = cdc_run(tmp_path, monkeypatch, own="rivet_state_aa", count=0, checkpoint=False, config_text=text)
+    assert refusal is not None and f"checkpoint {absolute} exists" in str(refusal)
+
+
+def test_the_cdc_environment_is_built_from_the_secrets_folder_given(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from airflow_provider_rivet.operators import RivetBaseOperator
+
+    seen: list[Any] = []
+
+    def build(self: Any, secrets: Any) -> dict[str, str]:
+        seen.append(secrets)
+        return {"A": "b"}
+
+    monkeypatch.setattr(RivetBaseOperator, "_environment", build)
+    monkeypatch.setattr(RivetCdcRunOperator, "_refuse_empty_state_of_a_started_stream", lambda self: None)
+    op = RivetCdcRunOperator(task_id="run", config=str(tmp_path / "c.yaml"), export="shop_cdc")
+    assert op._environment(tmp_path) == {"A": "b"} and seen == [tmp_path]
+
+
+STATE_OF = {
+    "analytics": {"conn_id": "rivet_state_shop", "database": "rivet_state_analytics"},
+    "shop": {"conn_id": "rivet_state_shop", "database": "rivet_state_shop"},
+}
+
+
+def test_the_drift_check_reads_the_source_and_the_state_as_the_init_does_whatever_the_config_names(tmp_path: Path) -> None:
+    spec = SOURCES_FILE.replace(
+        "    include: [pageviews, visitors]\n", "    include: [pageviews, visitors]\n    exclude: [visitors_tmp]\n"
+    )
+    folder = dags_folder(tmp_path, spec, shop="a", analytics="pageviews, visitors, clicks")
+    config = folder / "rivet" / "analytics.yaml"
+    config.write_text(config.read_text().replace("url_env: RIVET_SOURCE_URL", "url_env: MY_URL"))
+    dag = parse(folder)["rivet_analytics_cdc"]
+    check = dag.get_task(DRIFT_ID)
+    source = {"conn_id": "rivet_analytics", "odbc_ini": "/etc/odbc.ini", "dsn": "analytics"}
+    assert check.env_from_connections == {"RIVET_SOURCE_URL": source, "RIVET_STATE_URL": STATE_OF["analytics"]}
+    assert dag.get_task("run").env_from_connections == {"MY_URL": source, "RIVET_STATE_URL": STATE_OF["analytics"]}
+    assert check.cloud_credentials == ("gcp",)
+    assert (check.config, check.state_dir) == (str(config), "/opt/airflow/rivet-state/analytics")
+    assert check.include == ["pageviews", "visitors"] and check.exclude == ["visitors_tmp"]
+
+
+def test_a_source_s_variables_and_state_database_reach_its_tasks(tmp_path: Path) -> None:
+    spec = SOURCES_FILE.replace(
+        "  cloud_credentials: [gcp]\n", '  cloud_credentials: [gcp]\n  env_from_variables: {RIVET_X: "rivet_{name}_x"}\n'
+    ).replace("  billing: {}\n", "  billing:\n    state_database: custom_db\n")
+    dags = parse(dags_folder(tmp_path, spec, shop="a", analytics="pageviews, visitors"))
+    init = dags["rivet_billing_cdc"].get_task("init")
+    assert init.env_from_variables == {"RIVET_X": "rivet_billing_x"}
+    assert init.env_from_connections["RIVET_STATE_URL"] == {"conn_id": "rivet_state_shop", "database": "custom_db"}
+    assert dags["rivet_shop_cdc"].get_task("run").env_from_variables == {"RIVET_X": "rivet_shop_x"}
+
+
+def test_the_operator_kwargs_of_the_file_builder_reach_every_task(tmp_path: Path) -> None:
+    folder = dags_folder(tmp_path, shop="a", analytics="pageviews, visitors")
+    dags = build_dags_from_file(folder / "rivet_sources.yaml", operator_kwargs={"pool": "rivet-pool"})
+    assert dags["rivet_shop_cdc"].get_task("run").pool == "rivet-pool"
+    assert dags["rivet_billing_cdc"].get_task("init").pool == "rivet-pool"
+
+
+def test_a_source_that_cannot_be_built_names_the_file_and_the_error_in_these_words(tmp_path: Path) -> None:
+    folder = dags_folder(tmp_path)
+    refused = parse(folder)["rivet_analytics_cdc"].get_task("config")
+    assert refused.refusal.startswith(
+        f"[RIVET_AIRFLOW_SOURCES_FILE_REFUSED] source `analytics` of {folder / 'rivet_sources.yaml'}: ValueError: "
+    )
+
+
+@pytest.mark.parametrize("field", ["include", "exclude"])
+def test_a_glob_list_written_as_a_string_is_refused_naming_its_field(tmp_path: Path, field: str) -> None:
+    with pytest.raises(ValueError, match=rf"`{field}` is a list of names, not a string: write {field}=\['a'\]"):
+        build_source_dags(["shop"], mode="cdc", config_dir=str(tmp_path), state_root="/s", state_connection="s", **{field: "a"})
+
+
+def test_globs_given_as_separate_arguments_are_given_twice_too(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match=r"init_args set \['--include'\] beside `include`/`exclude`"):
+        build_source_dags(
+            ["shop"],
+            mode="cdc",
+            config_dir=str(tmp_path),
+            state_root="/s",
+            state_connection="s",
+            include=["a"],
+            init_args=["--include", "b"],
+        )

@@ -874,7 +874,7 @@ class RivetSpecDriftOperator(RivetInitOperator):
         if not found:
             self.log.info("%s matches the include and exclude of the sources file", target)
             return {"config": str(target), "drift": False}
-        self.log.warning("%s", found.text(target))
+        self.log.warning("%s", found.text(target))  # pragma: no mutate - a logger formats no message given no args
         self._writable_or_failed(ti, target.parent)
         env, binary = self._guarded(ti, lambda: self._prepared(secrets))
         started = self._started(doc, env, binary)
