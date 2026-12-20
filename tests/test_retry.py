@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from airflow.exceptions import AirflowException, AirflowFailException
-from conftest import FakeTI, Rig
+from conftest import PACKAGE_ROOT, SECRET, FakeTI, Rig
 
 from airflow_provider_rivet import invocation
 from airflow_provider_rivet.operators import (
@@ -25,6 +25,9 @@ from airflow_provider_rivet.operators import (
     RivetLoadOperator,
     RivetRunOperator,
 )
+from airflow_provider_rivet.source_key import source_identity
+
+RIG_SOURCE = source_identity({"type": "postgres", "url_env": "RIVET_PG_URL"}, {"RIVET_PG_URL": SECRET})
 
 FULL = {"per_export": [{"export_name": "orders", "status": "success", "mode": "full", "rows": 7, "files": 2}]}
 INCREMENTAL = {"per_export": [{"export_name": "users", "status": "success", "mode": "incremental", "rows": 3, "files": 1}]}
@@ -148,12 +151,13 @@ def test_g1b_a_new_try_series_plans_and_applies_again(rig: Rig) -> None:
 TASK_PROCESS = r"""
 import json, sys, tempfile
 from pathlib import Path
-sys.path.insert(0, sys.argv[2])
+sys.path[:0] = [sys.argv[2], str(Path(sys.argv[2]) / "tests")]
 tmp = Path(sys.argv[1])
 (tmp / "tmp").mkdir(exist_ok=True)
 tempfile.tempdir = str(tmp / "tmp")
 from conftest import FakeTI, Rig
 from airflow_provider_rivet import operators
+(tmp / "package").write_text(operators.__file__)
 spec = json.loads(sys.argv[3])
 rig = Rig(tmp)
 rig.scenario(**spec["scenario"])
@@ -171,9 +175,10 @@ def task_process(
     work.mkdir()
     script = tmp / "task.py"
     script.write_text(TASK_PROCESS)
-    tests = str(Path(__file__).resolve().parent)
     spec = {"operator": operator, "kwargs": kwargs or {"export": "orders"}, "scenario": scenario}
-    proc = subprocess.Popen([sys.executable, str(script), str(work), tests, json.dumps(spec)], cwd=tests)
+    proc = subprocess.Popen([sys.executable, str(script), str(work), str(PACKAGE_ROOT), json.dumps(spec)], cwd=PACKAGE_ROOT)
+    package = wait_for(work / "package")
+    assert Path(package).resolve().is_relative_to(PACKAGE_ROOT), f"the task process imported {package}, not the tree under test"
     rig = Rig.__new__(Rig)
     rig.tmp, rig.bin, rig.state_dir, rig.config, rig.records = work, work / "bin", work / "state", work / "cfg" / "pg.yaml", []
     return proc, rig
@@ -223,7 +228,7 @@ def test_g2_the_export_lock_passes_to_rivet_and_outlives_the_killed_task_process
     proc.kill()
     proc.wait()
     try:
-        lock = rig.state_dir / "airflow" / "locks" / "run" / "orders.lock"
+        lock = rig.state_dir / "airflow" / "locks" / "run" / f"{invocation.keyed_name('orders', RIG_SOURCE)}.lock"
         assert lock.exists(), "no export lock was taken for the apply"
         assert held(lock), "the export lock was freed with the task process while its rivet runs on"
         retry, _ = rig.run(rig.operator(RivetApplyOperator, export="orders", lock_wait=1), FakeTI(try_number=2, max_tries=2))
@@ -254,7 +259,7 @@ def test_g2_the_lock_is_released_by_an_explicit_unlock_not_by_close(rig: Rig) ->
     try:
         payload, _ = rig.run(op)
         assert payload["decision"] == "success" and forks
-        lock = rig.state_dir / "airflow" / "locks" / "run" / "orders.lock"
+        lock = rig.state_dir / "airflow" / "locks" / "run" / f"{invocation.keyed_name('orders', RIG_SOURCE)}.lock"
         assert lock.exists(), "no export lock was taken for the apply"
         assert not held(lock), "the lock stayed held by a copy of its descriptor after the task ended"
     finally:

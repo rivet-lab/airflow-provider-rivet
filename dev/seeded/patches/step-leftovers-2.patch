@@ -1,0 +1,14 @@
+diff --git a/airflow_provider_rivet/operators.py b/airflow_provider_rivet/operators.py
+index d714c0d..8b6f52f 100644
+--- a/airflow_provider_rivet/operators.py
++++ b/airflow_provider_rivet/operators.py
+@@ -682,8 +682,8 @@ class RivetInitOperator(_RivetTask):
+         target.parent.mkdir(parents=True, exist_ok=True)
+         self._refuse_shared_places(doc, target)
+         staged = target.with_name(f".{target.name}.{os.getpid()}.tmp")
++        shutil.copyfile(draft, staged)
+         try:
+-            shutil.copyfile(draft, staged)
+             os.link(staged, target)
+         except FileExistsError:
+             self.log.info("%s was written meanwhile; it is kept", target)
