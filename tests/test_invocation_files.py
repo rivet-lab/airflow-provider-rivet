@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from airflow_provider_rivet import invocation, stderr
+from airflow_provider_rivet import fsutil, invocation, names, stderr
 from airflow_provider_rivet.preflight import PreflightRefusal
 from airflow_provider_rivet.reading import Reading
 
@@ -31,7 +31,7 @@ def test_a_private_directory_that_exists_with_another_mode_is_tightened_to_0700(
     """_private_dir 19: an existing 0701 directory (one bit off) is made 0700."""
     (tmp_path / "a").mkdir(mode=0o701)
     os.chmod(tmp_path / "a", 0o701)
-    assert invocation._private_dir(tmp_path, "a", "b") == tmp_path / "a" / "b"
+    assert fsutil._private_dir(tmp_path, "a", "b") == tmp_path / "a" / "b"
     assert (mode(tmp_path / "a"), mode(tmp_path / "a" / "b")) == (0o700, 0o700)
 
 
@@ -39,7 +39,7 @@ def test_a_private_directory_that_cannot_be_created_is_refused_with_its_code_and
     """_private_dir 9/10/13/14/15: a file where the directory goes."""
     (tmp_path / "f").write_text("")
     with pytest.raises(PreflightRefusal) as refused:
-        invocation._private_dir(tmp_path, "f", "x")
+        fsutil._private_dir(tmp_path, "f", "x")
     assert refused.value.code == "RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE"
     assert (
         str(refused.value) == f"[RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE] cannot create {tmp_path / 'f' / 'x'}: NotADirectoryError"
@@ -58,7 +58,7 @@ def test_a_private_directory_that_cannot_be_tightened_is_refused_with_its_code_a
 
     monkeypatch.setattr(invocation.os, "chmod", chmod)
     with pytest.raises(PreflightRefusal) as refused:
-        invocation._private_dir(tmp_path, "theirs")
+        fsutil._private_dir(tmp_path, "theirs")
     assert (
         str(refused.value) == f"[RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE] cannot make {tmp_path / 'theirs'} private: PermissionError"
     )
@@ -70,7 +70,7 @@ def test_a_private_file_is_opened_for_binary_writing_with_mode_0600(tmp_path: Pa
     path = tmp_path / "err.log"
     path.write_text("old")
     os.chmod(path, 0o644)
-    with invocation._open_private(path) as handle:
+    with fsutil._open_private(path) as handle:
         handle.write(b"new")
     assert (path.read_bytes(), mode(path)) == (b"new", 0o600)
 
@@ -84,7 +84,7 @@ def test_an_atomic_write_renames_a_hidden_temp_file_from_the_target_directory(
     replace = os.replace
     monkeypatch.setattr(invocation.os, "replace", lambda src, dst: (renamed.append(Path(src)), replace(src, dst)))
     target = tmp_path / "cfg.yaml"
-    assert invocation._write_atomic(target, b"x") == str(target)
+    assert fsutil._write_atomic(target, b"x") == str(target)
     [src] = renamed
     assert src.parent == tmp_path and src.name.startswith(".cfg.yaml.") and target.read_bytes() == b"x"
 
@@ -164,7 +164,7 @@ def test_the_temp_base_is_this_users_0700_directory_when_it_exists(temp_root: Pa
     """_temp_base 13/15/18: our own 0700 directory is used as it is."""
     temp_root.mkdir(mode=0o700)
     os.chmod(temp_root, 0o700)
-    assert invocation._temp_base() == temp_root
+    assert fsutil._temp_base() == temp_root
 
 
 @pytest.mark.parametrize("shape", ["file", "loose_dir", "other_owner"])
@@ -185,7 +185,7 @@ def test_a_temp_base_name_that_is_not_safely_ours_gives_a_fresh_random_directory
             "lstat",
             lambda p: SimpleNamespace(st_mode=real(p).st_mode, st_uid=os.getuid() + 1) if Path(p) == temp_root else real(p),
         )
-    fresh = invocation._temp_base()
+    fresh = fsutil._temp_base()
     assert fresh != temp_root and fresh.parent == temp_root.parent and fresh.name.startswith("rivet-airflow-")
     assert fresh.is_dir() and mode(fresh) == 0o700
 
@@ -252,8 +252,8 @@ def test_a_long_config_name_is_cut_by_bytes_so_the_copy_and_its_temp_file_fit_th
 def test_a_hashed_name_joins_its_parts_with_two_underscores_and_keeps_80_readable_characters() -> None:
     """hashed_name 5/11."""
     digest = hashlib.sha256(json.dumps(["a b", "c"]).encode()).hexdigest()[:12]
-    assert invocation.hashed_name("a b", "c") == f"a_b__c-{digest}"
-    long = invocation.hashed_name("x" * 100)
+    assert names.hashed_name("a b", "c") == f"a_b__c-{digest}"
+    long = names.hashed_name("x" * 100)
     assert long.rsplit("-", 1)[0] == "x" * 80
 
 
@@ -300,7 +300,7 @@ def aged(path: Path, body: str, mtime: float) -> Path:
 
 def test_pruning_uses_the_given_now_and_keeps_a_file_exactly_at_the_cutoff(tmp_path: Path) -> None:
     """_prune_stale 4/15: `now` is the given one, not the clock; a file touched exactly STALE_AFTER ago stays."""
-    cutoff = NOW - invocation.STALE_AFTER
+    cutoff = NOW - fsutil.STALE_AFTER
     at_cutoff = aged(tmp_path / "crashed" / "a", "[[1, 2]]", cutoff)
     older = aged(tmp_path / "crashed" / "b", "[[1, 2]]", cutoff - 1)
     invocation._prune_stale(tmp_path, now=NOW)
@@ -310,7 +310,7 @@ def test_pruning_uses_the_given_now_and_keeps_a_file_exactly_at_the_cutoff(tmp_p
 def test_pruning_reads_each_kind_by_its_own_rule_and_goes_on_past_a_kept_file(tmp_path: Path) -> None:
     """_prune_stale 18/24: a crashed file that is not a ledger stays (not read as a plan); after an unexpired plan
     the next expired plan is still removed."""
-    old = NOW - invocation.STALE_AFTER - 10
+    old = NOW - fsutil.STALE_AFTER - 10
     not_ledger = aged(tmp_path / "crashed" / "x", '{"not": "a ledger"}', old)
     live = aged(tmp_path / "plans" / "r1" / "a.json", json.dumps({"expires_at": "2999-01-01T00:00:00Z"}), old)
     dead = aged(tmp_path / "plans" / "r1" / "b.json", json.dumps({"expires_at": "2001-01-01T00:00:00Z"}), old)
@@ -322,7 +322,7 @@ def test_pruning_reads_each_kind_by_its_own_rule_and_goes_on_past_a_kept_file(tm
 def test_a_run_folder_is_removed_only_when_it_was_idle_before_the_pass(tmp_path: Path) -> None:
     """_prune_stale / _idle_folders: an empty folder touched within STALE_AFTER is a live run's (a task made it and plans
     into it next); an idle one, and one whose last expired artifact this pass removes, go; a file among them stays."""
-    old = NOW - invocation.STALE_AFTER - 10
+    old = NOW - fsutil.STALE_AFTER - 10
     plans = tmp_path / "plans"
     fresh, idle, emptied = plans / "fresh", plans / "idle", plans / "emptied"
     for folder in (fresh, idle):
@@ -343,7 +343,7 @@ def test_a_folder_exactly_at_the_cutoff_is_still_live(tmp_path: Path) -> None:
     """_idle_folders: the same boundary as a file's."""
     folder = tmp_path / "plans" / "r"
     folder.mkdir(parents=True)
-    cutoff = NOW - invocation.STALE_AFTER
+    cutoff = NOW - fsutil.STALE_AFTER
     os.utime(folder, (cutoff, cutoff))
     invocation._prune_stale(tmp_path, now=NOW)
     assert folder.is_dir()
@@ -354,7 +354,7 @@ def test_a_folder_exactly_at_the_cutoff_is_still_live(tmp_path: Path) -> None:
 
 def test_a_plans_folder_that_cannot_be_listed_leaves_every_run_folder_alone(tmp_path: Path) -> None:
     """_idle_folders: no folder list, no removal, no error."""
-    assert invocation._idle_folders(tmp_path / "missing", NOW) == []
+    assert fsutil._idle_folders(tmp_path / "missing", NOW) == []
 
 
 def test_a_kind_that_cannot_be_listed_does_not_stop_the_other_kind_from_being_pruned(tmp_path: Path) -> None:
@@ -366,7 +366,7 @@ def test_a_kind_that_cannot_be_listed_does_not_stop_the_other_kind_from_being_pr
                 raise PermissionError(13, "Permission denied")
             return super().rglob(pattern, **kwargs)
 
-    ledger = aged(tmp_path / "crashed" / "l", "[[1, 2]]", NOW - invocation.STALE_AFTER - 10)
+    ledger = aged(tmp_path / "crashed" / "l", "[[1, 2]]", NOW - fsutil.STALE_AFTER - 10)
     invocation._prune_stale(Unlistable(tmp_path), now=NOW)
     assert not ledger.exists()
 
@@ -383,7 +383,7 @@ def test_entries_that_are_not_a_list_are_dropped_and_recorded() -> None:
 
 def test_tightening_a_file_rivet_did_not_write_is_left_to_the_step_that_reads_it(tmp_path: Path) -> None:
     """A missing artifact is not an error here: the step that reads it reports it."""
-    from airflow_provider_rivet.invocation import _tighten
+    from airflow_provider_rivet.fsutil import _tighten
 
     _tighten(tmp_path / "absent.json")
     (tmp_path / "plan.json").write_text("{}")

@@ -2,17 +2,13 @@
 
 from __future__ import annotations
 
-import contextlib
 import ctypes
-import fcntl
 import fnmatch
 import functools
 import glob
 import hashlib
-import itertools
 import json
 import os
-import re
 import shutil
 import signal as _signal
 import stat
@@ -20,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,11 +25,26 @@ from typing import Any
 from . import _yaml
 from .codes import Code
 from .events import Event
-from .exports import named_exports
+from .fsutil import (
+    CRASHED,
+    LOGS,
+    PLANS,
+    STALE_AFTER,
+    WORK,
+    _idle_folders,
+    _open_private,
+    _private_dir,
+    _prune_logs,
+    _temp_base,
+    _tighten,
+    _write_atomic,
+    remove_stale,
+)
+from .locks import Stopped, _export_lock, _query_files_lock
+from .names import hashed_name, path_name, warehouse_table
 from .preflight import STATE_URL_ENV, Preflight, PreflightRefusal, _exists, _stat, run_preflight, selects_state
 from .reading import Reading, _json_of, _Step, config_target  # noqa: F401  (config_target is re-exported)
-from .result import SUBCOMMAND, ErrorObject, UnitResult, worst
-from .source_key import source_identity
+from .result import ErrorObject, UnitResult, worst
 from .stderr import Follower, lines_of, tail_lines
 
 Emit = Callable[[dict[str, Any]], None]
@@ -50,17 +61,8 @@ CLOUD_ENV = {
 }
 STOP_GRACE = 30.0  # seconds a stopped rivet process gets between SIGTERM and SIGKILL
 QUERY_OWNERS = ".rivet_airflow_query_files.json"
-STALE_AFTER = 24 * 3600  # seconds after which an expired plan artifact or an untouched crashed ledger is pruned
 PLAN_ERRORS = (ValueError, KeyError, IndexError, TypeError, AttributeError)
-_SAFE = re.compile(r"[^A-Za-z0-9_.-]+")
-_PLAIN = re.compile(r"[a-z0-9_][a-z0-9_.-]{0,79}")
-_HASHED = re.compile(r".*-[0-9a-f]{12}")
-_LOG_FILE = re.compile(r"^(?P<attempt>.+)\.[a-z]+\.(?:stderr|stdout)\.log$")
-LOCK_POLL = 0.2  # seconds between two tries of a held export lock
-BUSY_CODE = Code.EXPORT_BUSY
 PR_SET_PDEATHSIG = 1  # <linux/prctl.h>
-WORK, PLANS, CRASHED, LOCKS, LOGS = "airflow", "plans", "crashed", "locks", "logs"
-LOCK_SCOPE = {"run": "run", "cdc_run": "run", "apply": "run", "load": "load", "compact": "load", "plan": None}
 
 
 def worker_environment(
@@ -75,31 +77,6 @@ def worker_environment(
 def crashed_ledger(state_dir: str | Path, dag_id: str, run_id: str, task_part: str) -> Path:
     """The crashed-retry ledger of one task of one DAG run, in the DAG's work folder where `_prune_stale` finds it."""
     return Path(state_dir) / WORK / path_name(dag_id) / CRASHED / f"{path_name(run_id, task_part)}.json"
-
-
-def hashed_name(*parts: Any) -> str:
-    """A readable form of the parts plus 12 hex digits of the SHA-256 of their JSON list; never a plain name."""
-    texts = [str(part) for part in parts]
-    readable = "__".join(_SAFE.sub("_", text) for text in texts)[:80]
-    return f"{readable}-{hashlib.sha256(json.dumps(texts).encode()).hexdigest()[:12]}"
-
-
-def keyed_name(name: Any, *keys: Any) -> str:
-    """`name`'s readable form plus 12 hex digits of the SHA-256 of the name and the keys: no text of a key in the result."""
-    texts = [str(name), *(str(key) for key in keys)]
-    return f"{_SAFE.sub('_', texts[0])[:80]}-{hashlib.sha256(json.dumps(texts).encode()).hexdigest()[:12]}"
-
-
-def path_name(*parts: Any) -> str:
-    """One path component for user-supplied names, never shared by two different inputs.
-
-    A lone lower-case name of safe characters is kept as it is. Anything else (other characters, upper case,
-    several parts, a leading dot, over 80 characters, or a name shaped like `hashed_name`'s output) is hashed.
-    """
-    texts = [str(part) for part in parts]
-    if len(texts) == 1 and _PLAIN.fullmatch(texts[0]) and not _HASHED.fullmatch(texts[0]):
-        return texts[0]
-    return hashed_name(*texts)
 
 
 def undeclared_state_variables(env: Mapping[str, str], environ: Mapping[str, str] | None = None) -> list[str]:
@@ -166,12 +143,6 @@ class Request:
             self.table = warehouse_table(self.table)
 
 
-def warehouse_table(table: str) -> str:
-    """The name `rivet load --table` takes for a captured table: a schema-qualifying dot folded to `_` (`dbo.orders` is
-    loaded as `dbo_orders`; rivet's `folded_table`, src/load/plan.rs), a bare name as it is."""
-    return str(table).replace(".", "_")
-
-
 def decision_of(error: ErrorObject | None) -> str:
     """The retry table: `success`, `retry` (transient budget), `retry_crashed` (its own budget) or `fail`.
 
@@ -221,27 +192,6 @@ class Outcome:
             "state_marker": self.marker,
             "rivet_version": self.rivet_version,
         }
-
-
-class Stopped(Exception):
-    """Airflow asked the task to stop while no rivet process was running: the next step is not started (D40)."""
-
-    def __init__(self, step: str) -> None:
-        super().__init__(f"the task was stopped before rivet {step} started; rivet {step} was not run")
-        self.step = step
-
-
-class Busy(Exception):
-    """The export's lock stayed held for `lock_wait` seconds: a try of this task, or a rivet process one left behind,
-    still works on the export. No rivet process was started; the task is retried (G2)."""
-
-    code = BUSY_CODE
-
-    def __init__(self, lock: Path, unit: str, waited: int) -> None:
-        super().__init__(
-            f"[{BUSY_CODE}] the lock {lock} of {unit} stayed held for {waited} s: another try of this task, or a rivet "
-            "process an earlier try left running, still works on it. rivet was not started; the task is retried"
-        )
 
 
 class _Session:
@@ -444,74 +394,6 @@ class _Session:
         return out
 
 
-def _write_atomic(path: Path, data: bytes) -> str:
-    """Write a 0600 file by temp file and rename, so parallel tasks never read a partial copy.
-
-    A copy that already holds these bytes is left alone: a rename over a file another task is opening reads as
-    "not found" on a docker VM file share or NFS (measured: `rivet plan` refused its config on Airflow 3).
-    """
-    try:
-        if path.read_bytes() == data:
-            return str(path)
-    except OSError:
-        pass
-    remove_stale(path.parent, f".{glob.escape(path.name)}.*")
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-        os.replace(tmp, path)
-    finally:
-        Path(tmp).unlink(missing_ok=True)
-    return str(path)
-
-
-def _open_private(path: Path) -> Any:
-    """Open a file for writing with mode 0600, whatever mode an earlier file of that name had."""
-    # The creation mode only closes the window before fchmod, which sets 0600 whatever this one is: no observable mutant.
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)  # pragma: no mutate
-    os.fchmod(fd, 0o600)
-    return os.fdopen(fd, "wb")
-
-
-def _private_dir(base: Path, *parts: str) -> Path:
-    """Create the directories below `base` with mode 0700 and tighten the ones that exist."""
-    path = base
-    for part in parts:
-        path = path / part
-        try:
-            # The creation mode only closes the window before the chmod below, which sets 0700 whatever this one is.
-            os.mkdir(path, 0o700)  # pragma: no mutate
-        except FileExistsError:
-            pass
-        except OSError as exc:
-            raise PreflightRefusal(Code.STATE_DIR_NOT_WRITABLE, f"cannot create {path}: {type(exc).__name__}") from exc
-        try:
-            if stat.S_IMODE(os.stat(path).st_mode) != 0o700:
-                os.chmod(path, 0o700)
-        except OSError as exc:
-            raise PreflightRefusal(Code.STATE_DIR_NOT_WRITABLE, f"cannot make {path} private: {type(exc).__name__}") from exc
-    return path
-
-
-def _temp_base() -> Path:
-    """This user's private directory under the temp directory; a fresh random one when that name is not safely ours."""
-    path = Path(tempfile.gettempdir()) / f"rivet-airflow-{os.getuid()}"
-    try:
-        os.mkdir(path, 0o700)
-    except FileExistsError:
-        info = os.lstat(path)
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
-            return Path(tempfile.mkdtemp(prefix="rivet-airflow-"))
-    return path
-
-
-def _tighten(path: Path) -> None:
-    """Mode 0600 on a file rivet wrote through its umask (D38); a missing file is left to the step that reads it."""
-    with contextlib.suppress(FileNotFoundError):
-        os.chmod(path, 0o600)
-
-
 def _prune_stale(work: Path, now: float | None = None) -> None:
     """Remove expired plan artifacts and crashed ledgers untouched for STALE_AFTER, and the run folders left empty (D33).
 
@@ -538,39 +420,6 @@ def _prune_stale(work: Path, now: float | None = None) -> None:
                 pass
 
 
-def remove_stale(folder: Path, pattern: str, now: float | None = None) -> None:
-    """Remove the files of `folder` matching `pattern` untouched for STALE_AFTER: what a step killed before its cleanup left."""
-    cutoff = (time.time() if now is None else now) - STALE_AFTER
-    with contextlib.suppress(OSError):
-        for path in folder.glob(pattern):
-            if path.is_file() and path.stat().st_mtime < cutoff:
-                path.unlink(missing_ok=True)  # pragma: no mutate - just listed; gone only if a parallel task removed it
-
-
-def _idle_folders(base: Path, cutoff: float) -> list[Path]:
-    """The folders directly below `base` that nothing has been added to or removed from since `cutoff`."""
-    try:
-        return [p for p in base.iterdir() if p.is_dir() and p.stat().st_mtime < cutoff]
-    except OSError:
-        return []
-
-
-def _prune_logs(folder: Path, keep: int) -> None:
-    """Keep the stdout and stderr files of a task's newest `keep` tries; remove the older tries' files."""
-    attempts: dict[str, list[Path]] = {}
-    try:
-        for entry in folder.iterdir():
-            match = _LOG_FILE.match(entry.name)
-            if match:
-                attempts.setdefault(match["attempt"], []).append(entry)
-        newest_last = sorted(attempts, key=lambda a: max(f.stat().st_mtime_ns for f in attempts[a]))
-        for attempt in newest_last[:-keep]:
-            for entry in attempts[attempt]:
-                entry.unlink(missing_ok=True)  # pragma: no mutate - just listed; gone only if a parallel task removed it
-    except OSError:
-        return
-
-
 def copy_name(source: Path) -> str:
     """The name of a config's copy: its own stem plus a hash of its absolute path, so two sources never share one.
     A long stem is cut to keep the name within COPY_NAME_BYTES (the hash still tells two sources apart), and an
@@ -586,23 +435,6 @@ def copy_name(source: Path) -> str:
 def _query_refs(config: Mapping[str, Any]) -> list[Any]:
     """The `query_file` of every export that has one."""
     return [e["query_file"] for e in config.get("exports") or [] if isinstance(e, dict) and e.get("query_file")]
-
-
-@contextlib.contextmanager
-def _query_files_lock(s: _Session, folder: Path) -> Iterator[None]:
-    """Hold the lock of `folder`'s owners record and the query files copied beside it while a task claims and copies them:
-    the claim is a read, a check and a write, and a second task between the read and the write passes the same check.
-    Waited for like an export lock (`lock_wait`, then `Busy`), released by an explicit unlock before rivet starts."""
-    path = _private_dir(folder, WORK, LOCKS, "state") / "query-files.lock"
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
-    try:
-        _wait_for_lock(s, fd, path, f"the query files of {folder}")
-        try:
-            yield
-        finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
-    finally:
-        os.close(fd)
 
 
 def _copy_query_files(config: Mapping[str, Any], source: Path, given: Path, folder: Path, touched: str | None) -> None:
@@ -674,111 +506,6 @@ def _parent_death_signal() -> Callable[[], None] | None:
             os.kill(os.getpid(), _signal.SIGKILL)
 
     return arm
-
-
-def _lock_paths(s: _Session) -> list[tuple[Path, str]]:
-    """The locks a command's scope takes, with what each covers, sorted by path; none for `plan` or without a state directory."""
-    scope = LOCK_SCOPE[s.req.command]
-    if s.pf.state_dir is None or scope is None:
-        return []
-    locks = _private_dir(s.pf.state_dir, WORK, LOCKS)
-    if scope == "load" and s.req.table:
-        found = _table_locks(s, locks, s.req.table)
-    else:
-        found = _export_locks(s, locks, scope)
-    return sorted({path: unit for path, unit in found}.items(), key=lambda entry: str(entry[0]))
-
-
-def _table_locks(s: _Session, locks: Path, table: str) -> list[tuple[Path, str]]:
-    """The lock of one table: of the asked export, or of every export whose tables fold to it, so the whole config and an
-    export (which lock each of their tables) exclude a table load that names no export; `` for a table no export holds."""
-    held = (
-        [s.req.export]
-        if s.req.export
-        else [name for name, tables in named_exports(s.pf.config) if table in map(warehouse_table, tables)] or [""]
-    )
-    return [
-        (
-            _private_dir(locks, "table") / f"{hashed_name(name, table)}.lock",
-            f"table `{table}` of `{name}`" if name else f"table `{table}`",
-        )
-        for name in held
-    ]
-
-
-def _export_locks(s: _Session, locks: Path, scope: str) -> list[tuple[Path, str]]:
-    """The export locks of a command without a table, each with the table locks inside it; the whole config takes all."""
-    export = s.req.export
-    exports = named_exports(s.pf.config)
-    if export:
-        exports = [(export, next((tables for name, tables in exports if name == export), []))]
-    if not exports:
-        whole = hashed_name("config", os.path.abspath(s.req.config))
-        return [((_private_dir(locks, "run") if scope == "run" else locks) / f"{whole}.lock", "the config")]
-    source = source_identity(s.pf.config.get("source"), s.req.env)
-    found: list[tuple[Path, str]] = []
-    for name, tables in exports:
-        unit = f"export `{name}`" if export else f"export `{name}` of the config"
-        if scope == "run":
-            found.append((_private_dir(locks, "run") / f"{keyed_name(name, source)}.lock", unit))
-            continue
-        found.append((locks / f"{path_name(name)}.lock", unit))
-        found += [
-            (
-                _private_dir(locks, "table") / f"{hashed_name(name, warehouse_table(t))}.lock",
-                f"table `{warehouse_table(t)}` of `{name}`",
-            )
-            for t in tables
-        ]
-    return found
-
-
-@contextlib.contextmanager
-def _export_lock(s: _Session) -> Iterator[None]:
-    """Hold this task's exclusive locks while it runs rivet: each waited for up to `lock_wait` seconds, in the order
-    `_lock_paths` gives (one order for every task, so two tasks never wait for each other), then `Busy`.
-
-    Every rivet step inherits the descriptors (`step`), so while the task process lives, or if it is killed, a rivet
-    keeps the locks and a retry cannot start a second one beside it. A task that ends normally releases them by an
-    explicit unlock once the steps have ended, even if a process rivet left behind holds a copy: a copy of a
-    descriptor in any other process would keep a lock released by close alone held."""
-    with contextlib.ExitStack() as held:
-        fds = []
-        for path, unit in _lock_paths(s):
-            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
-            held.callback(os.close, fd)
-            _wait_for_lock(s, fd, path, unit)
-            held.callback(_release_lock, s, fd)
-            fds.append(fd)
-        s.lock_fds = tuple(fds)
-        yield
-
-
-def _wait_for_lock(s: _Session, fd: int, path: Path, unit: str) -> None:
-    """Take the exclusive lock on `fd`, polling every `LOCK_POLL` seconds for up to `lock_wait`; raise `Busy` after
-    it and `Stopped` when the task is stopped while waiting. Outside `_export_lock` so mutation testing reaches it."""
-    started = time.monotonic()
-    deadline = started + max(0, s.req.lock_wait)
-    for attempt in itertools.count():
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            if attempt:  # the wait is recorded once more, when it ends, with how long it took
-                s.emit({"event": Event.LOCK_ACQUIRED, "lock": str(path), "unit": unit, "waited": time.monotonic() - started})
-            return
-        except BlockingIOError:
-            if s.stopped is not None and s.stopped():
-                raise Stopped(SUBCOMMAND.get(s.req.command, s.req.command)) from None
-            if attempt == 0:  # the wait is recorded once, when it starts
-                s.emit({"event": Event.LOCK_WAIT, "lock": str(path), "unit": unit, "lock_wait": s.req.lock_wait})
-            if time.monotonic() >= deadline:
-                raise Busy(path, unit, s.req.lock_wait) from None
-            time.sleep(LOCK_POLL)
-
-
-def _release_lock(s: _Session, fd: int) -> None:
-    """Release by an explicit unlock, never by close alone: a copy of the descriptor elsewhere keeps a closed lock."""
-    s.lock_fds = tuple(f for f in s.lock_fds if f != fd)
-    fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 def spawn(

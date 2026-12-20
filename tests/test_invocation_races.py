@@ -16,7 +16,7 @@ import pytest
 from airflow.exceptions import AirflowFailException
 from conftest import Rig
 
-from airflow_provider_rivet import invocation
+from airflow_provider_rivet import fsutil, invocation
 from airflow_provider_rivet.operators import RivetRunOperator
 
 OWNERS = invocation.QUERY_OWNERS
@@ -66,7 +66,7 @@ def interleave(rig: Rig, monkeypatch: pytest.MonkeyPatch, second: Any, at: Any) 
         ended.update(result=rig.run(second))
 
     thread = threading.Thread(target=on_thread)
-    real = invocation._write_atomic
+    real = fsutil._write_atomic
     fired: list[int] = []
 
     def hooked(path: Path, data: bytes) -> str:

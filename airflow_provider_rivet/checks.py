@@ -97,6 +97,14 @@ def _reach(connect: Callable[[Any], Any], target: Any) -> Any:
     return connect(target)
 
 
+def _reached(name: str, connect: Callable[[Any], Any], target: Any, where: str, fix: str) -> tuple[Any, list[Check]]:
+    """The connection `_reach` makes, or a FAIL check named `name` that says where it could not connect and what to do."""
+    try:
+        return _reach(connect, target), []
+    except Exception as exc:
+        return None, [Check(name, FAIL, f"cannot connect to {where} after {CONNECT_TRIES} tries ({type(exc).__name__})", fix)]
+
+
 def _optional(*modules: str) -> Any:
     """The first of `modules` this worker can import, or None."""
     for module in modules:
@@ -252,17 +260,9 @@ def mysql_source(
 
         connect = _connect
 
-    try:
-        db = _reach(connect, source)
-    except Exception as exc:
-        return [
-            Check(
-                name,
-                FAIL,
-                f"cannot connect to {source.host}:{source.port or 3306} after {CONNECT_TRIES} tries ({type(exc).__name__})",
-                f"run by hand: {sql}",
-            )
-        ]
+    db, refused = _reached(name, connect, source, f"{source.host}:{source.port or 3306}", f"run by hand: {sql}")
+    if refused:
+        return refused
     out: list[Check] = []
     try:
         cur = db.cursor()
@@ -363,17 +363,9 @@ def postgres_source(source: Any, slot: str | None = None, connect: Callable[[Any
 
         connect = _connect
 
-    try:
-        db = _reach(connect, source)
-    except Exception as exc:
-        return [
-            Check(
-                name,
-                FAIL,
-                f"cannot connect to {source.host} after {CONNECT_TRIES} tries ({type(exc).__name__})",
-                "check the source Connection",
-            )
-        ]
+    db, refused = _reached(name, connect, source, str(source.host), "check the source Connection")
+    if refused:
+        return refused
     try:
         with db.cursor() as cur:
             wal = _first(cur, "SHOW wal_level")

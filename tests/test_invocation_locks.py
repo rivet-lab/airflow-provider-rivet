@@ -13,7 +13,9 @@ from types import SimpleNamespace
 import pytest
 
 from airflow_provider_rivet import invocation
-from airflow_provider_rivet.invocation import Busy, Stopped, hashed_name, keyed_name, path_name
+from airflow_provider_rivet import locks as lock_module
+from airflow_provider_rivet.locks import Busy, Stopped
+from airflow_provider_rivet.names import hashed_name, keyed_name, path_name
 from airflow_provider_rivet.source_key import source_identity
 
 SOURCE = {"type": "postgres", "url_env": "SRC_URL"}
@@ -36,10 +38,10 @@ def run_key(name: str) -> str:
 
 def test_plan_and_a_task_without_a_state_directory_take_no_lock(tmp_path: Path) -> None:
     """`plan` only reads; no state directory means no lock."""
-    assert invocation._lock_paths(lock_session(tmp_path, "plan", "orders")) == []
+    assert lock_module._lock_paths(lock_session(tmp_path, "plan", "orders")) == []
     s = lock_session(tmp_path, "run", "orders")
     s.pf.state_dir = None
-    assert invocation._lock_paths(s) == []
+    assert lock_module._lock_paths(s) == []
 
 
 def test_each_command_locks_its_own_files_and_names_what_it_covers(tmp_path: Path) -> None:
@@ -59,7 +61,7 @@ def test_each_command_locks_its_own_files_and_names_what_it_covers(tmp_path: Pat
         },
     }
     for (command, export, tbl), want in cases.items():
-        got = set(invocation._lock_paths(lock_session(tmp_path, command, export, tbl)))
+        got = set(lock_module._lock_paths(lock_session(tmp_path, command, export, tbl)))
         assert got == want, (command, export, tbl)
 
 
@@ -69,7 +71,7 @@ def test_a_config_reached_through_a_symlink_locks_by_the_path_the_dag_gave(tmp_p
     (tmp_path / "repo").symlink_to(tmp_path)
     s.req.config = str(tmp_path / "repo" / "rivet.yaml")
     want = tmp_path / "state" / "airflow" / "locks" / "run" / f"{hashed_name('config', s.req.config)}.lock"
-    assert invocation._lock_paths(s) == [(want, "the config")]
+    assert lock_module._lock_paths(s) == [(want, "the config")]
 
 
 class Clock:
@@ -111,12 +113,12 @@ def test_a_lock_held_past_lock_wait_is_busy_after_polling_and_the_wait_is_record
     and the seconds waited."""
     path, fd = held
     clock = Clock()
-    monkeypatch.setattr(invocation, "time", clock)
+    monkeypatch.setattr(lock_module, "time", clock)
     s, events = wait_session(1)
     with pytest.raises(Busy) as busy:
-        invocation._wait_for_lock(s, fd, path, "export `orders`")
+        lock_module._wait_for_lock(s, fd, path, "export `orders`")
     assert events == [{"event": "rivet.lock.wait", "lock": str(path), "unit": "export `orders`", "lock_wait": 1}]
-    assert len(clock.sleeps) == 5 and set(clock.sleeps) == {invocation.LOCK_POLL}
+    assert len(clock.sleeps) == 5 and set(clock.sleeps) == {lock_module.LOCK_POLL}
     assert str(busy.value) == (
         f"[RIVET_AIRFLOW_EXPORT_BUSY] the lock {path} of export `orders` stayed held for 1 s: another try of this task, "
         "or a rivet process an earlier try left running, still works on it. rivet was not started; the task is retried"
@@ -127,18 +129,18 @@ def test_a_lock_wait_of_zero_is_busy_at_once(held, monkeypatch: pytest.MonkeyPat
     """_wait_for_lock 7/34: no poll when the deadline is now (`>=`, and no one-second floor)."""
     path, fd = held
     clock = Clock()
-    monkeypatch.setattr(invocation, "time", clock)
+    monkeypatch.setattr(lock_module, "time", clock)
     with pytest.raises(Busy):
-        invocation._wait_for_lock(wait_session(0)[0], fd, path, "u")
+        lock_module._wait_for_lock(wait_session(0)[0], fd, path, "u")
     assert clock.sleeps == []
 
 
 def test_a_stop_while_waiting_raises_stopped_naming_the_step(held, monkeypatch: pytest.MonkeyPatch) -> None:
     """_wait_for_lock 17/18 and Stopped 1."""
     path, fd = held
-    monkeypatch.setattr(invocation, "time", Clock())
+    monkeypatch.setattr(lock_module, "time", Clock())
     with pytest.raises(Stopped) as stopped:
-        invocation._wait_for_lock(wait_session(60, stopped=lambda: True)[0], fd, path, "u")
+        lock_module._wait_for_lock(wait_session(60, stopped=lambda: True)[0], fd, path, "u")
     assert stopped.value.step == "load"
     assert str(stopped.value) == "the task was stopped before rivet load started; rivet load was not run"
 
@@ -148,7 +150,7 @@ def test_releasing_the_lock_forgets_its_descriptor(tmp_path: Path) -> None:
     fd = os.open(tmp_path / "l", os.O_RDWR | os.O_CREAT)
     fcntl.flock(fd, fcntl.LOCK_EX)
     s = SimpleNamespace(lock_fds=(7, fd))
-    invocation._release_lock(s, fd)
+    lock_module._release_lock(s, fd)
     assert s.lock_fds == (7,)
     probe = os.open(tmp_path / "l", os.O_RDWR)
     fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)  # unlocked, not merely forgotten
@@ -202,10 +204,10 @@ def test_a_lock_taken_after_a_wait_records_how_long_the_wait_took(tmp_path: Path
             fcntl.flock(holder, fcntl.LOCK_UN)
 
     clock.sleep = sleep  # type: ignore[method-assign]
-    monkeypatch.setattr(invocation, "time", clock)
+    monkeypatch.setattr(lock_module, "time", clock)
     s, events = wait_session(60)
     try:
-        invocation._wait_for_lock(s, fd, path, "export `orders`")
+        lock_module._wait_for_lock(s, fd, path, "export `orders`")
     finally:
         os.close(fd)
         os.close(holder)
@@ -214,16 +216,16 @@ def test_a_lock_taken_after_a_wait_records_how_long_the_wait_took(tmp_path: Path
         {"event": "rivet.lock.wait", "lock": str(path), "unit": "export `orders`", "lock_wait": 60},
         {"event": "rivet.lock.acquired", "lock": str(path), "unit": "export `orders`", "waited": clock.now - 100.0},
     ]
-    assert events[1]["waited"] == pytest.approx(3 * invocation.LOCK_POLL)
+    assert events[1]["waited"] == pytest.approx(3 * lock_module.LOCK_POLL)
 
 
 def test_a_free_lock_is_taken_without_a_record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """_wait_for_lock: no wait, no record of one."""
-    monkeypatch.setattr(invocation, "time", Clock())
+    monkeypatch.setattr(lock_module, "time", Clock())
     fd = os.open(tmp_path / "free.lock", os.O_RDWR | os.O_CREAT)
     s, events = wait_session(60)
     try:
-        invocation._wait_for_lock(s, fd, tmp_path / "free.lock", "u")
+        lock_module._wait_for_lock(s, fd, tmp_path / "free.lock", "u")
     finally:
         os.close(fd)
     assert events == []
@@ -241,23 +243,23 @@ def test_a_run_of_the_whole_config_excludes_a_run_of_one_of_its_exports(tmp_path
     """Measured on 0.2.0: the whole config locked `run/<config>` and an export `run/<export>`, so a whole-config run and
     a run of one of its exports both started, side by side (rivet's own lease then refused one as busy). The whole
     config now takes the lock of every export it runs, sorted, and each export's own run waits for it."""
-    with invocation._export_lock(run_session(tmp_path, None)):
+    with lock_module._export_lock(run_session(tmp_path, None)):
         for export in ("a", "b"):
             with pytest.raises(Busy):
-                with invocation._export_lock(run_session(tmp_path, export)):
+                with lock_module._export_lock(run_session(tmp_path, export)):
                     pass
-    with invocation._export_lock(run_session(tmp_path, "b")):
+    with lock_module._export_lock(run_session(tmp_path, "b")):
         with pytest.raises(Busy):
-            with invocation._export_lock(run_session(tmp_path, None)):
+            with lock_module._export_lock(run_session(tmp_path, None)):
                 pass
 
 
 def test_a_whole_config_run_holds_every_lock_until_it_ends_and_rivet_inherits_them_all(tmp_path: Path) -> None:
     s = run_session(tmp_path, None)
-    with invocation._export_lock(s):
+    with lock_module._export_lock(s):
         assert len(s.lock_fds) == 2  # each step passes them to rivet (`pass_fds`)
     assert s.lock_fds == ()
-    with invocation._export_lock(run_session(tmp_path, "a")):
+    with lock_module._export_lock(run_session(tmp_path, "a")):
         pass  # released
 
 
@@ -284,9 +286,9 @@ def test_the_lock_wait_of_a_whole_config_run_is_per_lock_not_for_the_task(
             fcntl.flock(holders["b"], fcntl.LOCK_UN)
 
     clock.sleep = sleep  # type: ignore[method-assign]
-    monkeypatch.setattr(invocation, "time", clock)
+    monkeypatch.setattr(lock_module, "time", clock)
     try:
-        with invocation._export_lock(s):
+        with lock_module._export_lock(s):
             assert len(s.lock_fds) == 2
     finally:
         for fd in holders.values():

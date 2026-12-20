@@ -236,8 +236,9 @@ def test_a_cdc_run_stopped_while_waiting_for_its_lock_names_rivet_run(
     import fcntl
     import os
 
-    from airflow_provider_rivet import invocation
-    from airflow_provider_rivet.invocation import Stopped, keyed_name
+    from airflow_provider_rivet import locks as lock_module
+    from airflow_provider_rivet.locks import Stopped
+    from airflow_provider_rivet.names import keyed_name
     from airflow_provider_rivet.source_key import source_identity
 
     op = rig.operator(RivetCdcRunOperator, export="orders_cdc", lock_wait=5)
@@ -249,7 +250,7 @@ def test_a_cdc_run_stopped_while_waiting_for_its_lock_names_rivet_run(
     fcntl.flock(holder, fcntl.LOCK_EX)
     op._stop_requested = True
     waits: list[tuple[Path, bool]] = []
-    wait = invocation._wait_for_lock
+    wait = lock_module._wait_for_lock
 
     def spy(s, fd, path, unit):
         try:
@@ -259,7 +260,7 @@ def test_a_cdc_run_stopped_while_waiting_for_its_lock_names_rivet_run(
             raise
         waits.append((path, False))
 
-    monkeypatch.setattr(invocation, "_wait_for_lock", spy)
+    monkeypatch.setattr(lock_module, "_wait_for_lock", spy)
     try:
         exc, ti = rig.run(op)
     finally:

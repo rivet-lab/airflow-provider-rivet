@@ -42,21 +42,19 @@ from .connections import (
 )
 from .events import Event
 from .exports import checkpoints, entries_of, mode_of, name_of, server_id_of, slot_of, tables_of
+from .fsutil import _open_private, remove_stale
 from .invocation import (
     CLOUD_ENV,
-    Busy,
     Outcome,
     Request,
-    Stopped,
-    _open_private,
     crashed_ledger,
     crashed_retry_allowed,
     invoke,
-    remove_stale,
     spawn,
-    warehouse_table,
     worker_environment,
 )
+from .locks import Busy, Stopped
+from .names import warehouse_table
 from .preflight import STATE_URL_ENV, PreflightRefusal, _exists, _stat, read_config, resolve_binary
 from .reading import _json_of
 from .result import BUSY, REFUSED, STOPPED, ErrorObject, error_from_exit, error_text, redact, unstarted

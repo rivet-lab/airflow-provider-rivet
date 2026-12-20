@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from airflow_provider_rivet import invocation, operators
+from airflow_provider_rivet import fsutil, invocation, operators
 from airflow_provider_rivet.invocation import Request
 
 
@@ -156,7 +156,7 @@ def test_prune_takes_the_time_it_is_given_for_every_kind_of_file(tmp_path: Path)
     fresh = [work / "a.summary.json", work / "b.result.json"]
     for path in fresh:
         path.write_text("{}")
-    invocation._prune_stale(work, now=fresh[0].stat().st_mtime + invocation.STALE_AFTER + 10)
+    invocation._prune_stale(work, now=fresh[0].stat().st_mtime + fsutil.STALE_AFTER + 10)
     assert not any(p.exists() for p in fresh)
 
 
@@ -165,10 +165,10 @@ def test_remove_stale_keeps_a_file_exactly_as_old_as_the_limit_and_takes_the_tim
     for path in (edge, fresh):
         path.write_text("x")
     os.utime(edge, (1000, 1000))
-    invocation.remove_stale(tmp_path, "*.log", now=1000 + invocation.STALE_AFTER)
+    fsutil.remove_stale(tmp_path, "*.log", now=1000 + fsutil.STALE_AFTER)
     assert edge.exists()
     os.utime(fresh, (1000, 1000))
-    invocation.remove_stale(tmp_path, "*.log", now=1000 + invocation.STALE_AFTER + 1)
+    fsutil.remove_stale(tmp_path, "*.log", now=1000 + fsutil.STALE_AFTER + 1)
     assert not edge.exists() and not fresh.exists()
 
 
@@ -178,7 +178,7 @@ def test_remove_stale_does_not_fail_on_a_file_it_may_not_remove(tmp_path: Path) 
     os.utime(stuck, (0, 0))
     tmp_path.chmod(0o500)
     try:
-        invocation.remove_stale(tmp_path, "*.log")
+        fsutil.remove_stale(tmp_path, "*.log")
     finally:
         tmp_path.chmod(0o700)
     assert stuck.exists()
@@ -307,14 +307,14 @@ def test_a_config_copy_an_interrupt_cut_short_leaves_no_temp_file(tmp_path: Path
     folder.mkdir()
     monkeypatch.setattr(os, "replace", cut)
     with pytest.raises(Killed):
-        invocation._write_atomic(folder / "rivet.yaml", b"exports: []\n")
+        fsutil._write_atomic(folder / "rivet.yaml", b"exports: []\n")
     assert list(folder.iterdir()) == []
 
 
 def test_a_config_copy_leaves_only_the_copy(tmp_path: Path) -> None:
     folder = tmp_path / "copies"
     folder.mkdir()
-    invocation._write_atomic(folder / "rivet.yaml", b"exports: []\n")
+    fsutil._write_atomic(folder / "rivet.yaml", b"exports: []\n")
     assert [p.name for p in folder.iterdir()] == ["rivet.yaml"]
     assert (folder / "rivet.yaml").read_bytes() == b"exports: []\n"
 
@@ -325,8 +325,8 @@ def test_a_temp_file_a_killed_process_left_is_pruned_by_age_at_the_next_copy(tmp
     old, fresh, other = (folder / name for name in (".rivet.yaml.old1", ".rivet.yaml.new1", ".other.yaml.old1"))
     for path in (old, fresh, other):
         path.write_text("x")
-    past = old.stat().st_mtime - 2 * invocation.STALE_AFTER
+    past = old.stat().st_mtime - 2 * fsutil.STALE_AFTER
     os.utime(old, (past, past))
     os.utime(other, (past, past))
-    invocation._write_atomic(folder / "rivet.yaml", b"exports: []\n")
+    fsutil._write_atomic(folder / "rivet.yaml", b"exports: []\n")
     assert sorted(p.name for p in folder.iterdir()) == [".other.yaml.old1", ".rivet.yaml.new1", "rivet.yaml"]

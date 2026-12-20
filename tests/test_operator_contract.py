@@ -15,7 +15,7 @@ from airflow.exceptions import AirflowException, AirflowFailException, AirflowNo
 from conftest import FakeTI, Rig, fixture
 
 from airflow_provider_rivet import operators
-from airflow_provider_rivet.invocation import Busy, Stopped
+from airflow_provider_rivet.locks import Busy, Stopped
 from airflow_provider_rivet.operators import (
     RivetApplyOperator,
     RivetCdcRunOperator,

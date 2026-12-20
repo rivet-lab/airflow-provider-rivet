@@ -14,7 +14,7 @@ from airflow.exceptions import AirflowException, AirflowFailException, AirflowSk
 from conftest import DOCS, SECRET, FakeTI, Rig, fixture
 from rivet_shapes import load_row, run_entry
 
-from airflow_provider_rivet import invocation
+from airflow_provider_rivet import fsutil, invocation, names
 from airflow_provider_rivet.dags import read_plan_layout
 from airflow_provider_rivet.invocation import ENV_ALLOWLIST, crashed_retry_allowed
 from airflow_provider_rivet.operators import (
@@ -509,7 +509,7 @@ def test_without_a_state_directory_stderr_goes_to_a_private_file_and_never_to_th
     streams = capfd.readouterr()
     assert SECRET not in streams.err + streams.out, "raw stderr must not reach the worker process's own stderr"
     path = Path(payload["stderr_path"])
-    assert path.is_relative_to(own_temp_dir / f"rivet-airflow-{os.getuid()}" / "logs" / "dag" / invocation.hashed_name("task"))
+    assert path.is_relative_to(own_temp_dir / f"rivet-airflow-{os.getuid()}" / "logs" / "dag" / names.hashed_name("task"))
     assert SECRET in path.read_text() and mode(path) == 0o600
     assert all(mode(d) == 0o700 for d in (path.parent, own_temp_dir / f"rivet-airflow-{os.getuid()}"))
     assert "stderr_temp" in payload["degraded"]
@@ -530,7 +530,7 @@ def test_log_files_are_private_and_only_the_last_tries_of_a_task_are_kept(rig: R
     paths = [Path(rig.run(op, FakeTI(try_number=n, max_tries=n + 1))[0]["stderr_path"]) for n in (1, 2, 3)]
     assert [p.exists() for p in paths] == [False, True, True]
     folder = paths[0].parent
-    assert folder == rig.state_dir / "logs" / "dag" / invocation.hashed_name("task") and folder.name == "task-9aae63ebb719"
+    assert folder == rig.state_dir / "logs" / "dag" / names.hashed_name("task") and folder.name == "task-9aae63ebb719"
     assert not list(folder.glob("*try1.*")) and len(list(folder.glob("*try3.*"))) >= 3, "a try's files go together"
     assert all(mode(f) == 0o600 for f in folder.iterdir())
     assert all(
@@ -721,7 +721,7 @@ def test_an_older_wider_log_file_and_directory_are_made_private(rig: Rig) -> Non
 
 
 def test_a_path_name_is_readable_and_never_shared_by_two_different_names() -> None:
-    name = invocation.path_name
+    name = names.path_name
     assert [name(n) for n in ("orders", "apply.orders_cdc", "manual__2026-10-06", "9x")] == [
         "orders",
         "apply.orders_cdc",
@@ -733,7 +733,7 @@ def test_a_path_name_is_readable_and_never_shared_by_two_different_names() -> No
     hostile += [name(n) for n in ("a:b", *cyrillic)] + ["a/../../b", "a\x00b", "a\nb"]
     made = [name(n) for n in hostile]
     assert len({m.lower() for m in made}) == len(hostile), "also on a file system that ignores case"
-    assert all(invocation._SAFE.sub("_", m) == m and m not in (".", "..") and 0 < len(m.encode()) < 120 for m in made)
+    assert all(names._SAFE.sub("_", m) == m and m not in (".", "..") and 0 < len(m.encode()) < 120 for m in made)
     assert name("a:b").startswith("a_b-") and name("a_b") == "a_b"
     assert name("run", "task") != name("run__task") and name("a__b", "c") != name("a", "b__c")
     assert name("load", "1") != name("load-1") and name("orders") == name("orders")
@@ -1129,7 +1129,7 @@ def test_the_scratch_files_of_two_tries_tasks_or_runs_are_separate_files(rig: Ri
 def test_the_plan_scratch_file_is_not_shared_by_two_dags_refreshing_one_layout_file(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    opened, real = [], invocation._open_private
+    opened, real = [], fsutil._open_private
     monkeypatch.setattr(invocation, "_open_private", lambda path: (opened.append(Path(path)), real(path))[1])
     campaign = {"waves": [{"wave": 1, "exports": ["orders", "users"]}], "ordered_exports": []}
     rig.scenario(plan_list=[{"export_name": n, "prioritization": {"campaign": campaign}} for n in ("orders", "users")])
@@ -1172,11 +1172,11 @@ def test_pruning_removes_only_this_tasks_own_files_and_never_an_older_layouts(ri
 
 def test_an_unchanged_config_copy_is_not_replaced_while_another_task_may_read_it(tmp_path: Path) -> None:
     target = tmp_path / "copy.yaml"
-    invocation._write_atomic(target, b"a: 1\n")
+    fsutil._write_atomic(target, b"a: 1\n")
     inode = target.stat().st_ino
-    invocation._write_atomic(target, b"a: 1\n")
+    fsutil._write_atomic(target, b"a: 1\n")
     assert target.stat().st_ino == inode, "the same bytes were renamed over the file a parallel task reads"
-    invocation._write_atomic(target, b"a: 2\n")
+    fsutil._write_atomic(target, b"a: 2\n")
     assert target.read_bytes() == b"a: 2\n" and oct(target.stat().st_mode & 0o777) == "0o600"
 
 

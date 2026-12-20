@@ -11,8 +11,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from airflow_provider_rivet import invocation
-from airflow_provider_rivet.invocation import Request, hashed_name, path_name
+from airflow_provider_rivet import fsutil, invocation, locks
+from airflow_provider_rivet.invocation import Request
+from airflow_provider_rivet.names import hashed_name, path_name
 from airflow_provider_rivet.preflight import STATE_URL_ENV, PreflightRefusal
 from airflow_provider_rivet.reading import Reading
 
@@ -73,7 +74,7 @@ def test_the_ledger_an_operator_writes_is_one_a_session_prunes(tmp_path: Path) -
             None,
         )
         ledger = invocation.crashed_ledger(tmp_path / "state", dag, "run", "task[3]")
-        assert ledger.parent == s.work / invocation.CRASHED
+        assert ledger.parent == s.work / fsutil.CRASHED
         ledger.parent.mkdir(parents=True, exist_ok=True)
         ledger.write_text("[[1, 2]]")
         os.utime(ledger, (0, 0))
@@ -202,7 +203,7 @@ def test_the_preflight_is_told_whether_the_task_is_a_cdc_run_and_its_warnings_ar
 
 def test_every_dispatched_command_names_its_lock() -> None:
     """LOCK_SCOPE: a command added to the dispatch without a lock row is caught here, not by a run blocked for lock_wait."""
-    assert set(invocation.LOCK_SCOPE) == set(invocation._DISPATCH)
+    assert set(locks.LOCK_SCOPE) == set(invocation._DISPATCH)
 
 
 def test_a_failed_unit_without_its_own_error_takes_the_one_rivet_printed() -> None:
