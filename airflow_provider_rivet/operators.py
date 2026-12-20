@@ -6,6 +6,7 @@ import glob
 import logging
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
@@ -55,7 +56,7 @@ from .invocation import (
     warehouse_table,
     worker_environment,
 )
-from .preflight import STATE_URL_ENV, PreflightRefusal, read_config, resolve_binary
+from .preflight import STATE_URL_ENV, PreflightRefusal, _stat, read_config, resolve_binary
 from .reading import _json_of
 from .result import BUSY, REFUSED, STOPPED, ErrorObject, error_from_exit, error_text, redact, unstarted
 from .sources import drift, flag_of, skipped_by_init
@@ -508,7 +509,7 @@ class RivetCdcRunOperator(RivetBaseOperator):
             if not self._table_count(conn, "export_state"):
                 return
             evidence = f"the Connection's own database `{own}` holds rivet's state (`export_state`)"
-        elif checkpoint.is_file() and checkpoint.stat().st_size:
+        elif (held := _stat(checkpoint)) is not None and stat.S_ISREG(held.st_mode) and held.st_size:
             evidence = f"the stream's checkpoint {checkpoint} exists"
         else:
             return
@@ -946,9 +947,17 @@ class RivetPreflightOperator(_SourceTask):
         fix = f"pip install 'rivet-cli>={floor}' in the image every Airflow service runs"
         try:
             binary = resolve_binary(self.rivet_bin, env)
-            caps = probe(binary)
-        except (PreflightRefusal, ProbeFailed) as exc:
+        except PreflightRefusal as exc:
             return None, [Check("rivet binary", FAIL, str(exc), fix)]
+        try:
+            caps = probe(binary)
+        except ProbeFailed as exc:
+            broken = f"{binary} is installed but does not answer its probes ({exc})"
+            return None, [
+                Check(
+                    "rivet binary", FAIL, broken, f"reinstall it ({fix}), or point `rivet_bin` at a binary that runs `--version`"
+                )
+            ]
         if not caps.new_enough():
             return binary, [
                 Check("rivet binary", FAIL, f"rivet {caps.version_text} at {binary}; this provider needs {floor} or later", fix)

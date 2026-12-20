@@ -345,6 +345,41 @@ def test_an_empty_state_database_beside_a_slot_stream_that_ran_on_the_connection
     assert fresh[0] is None
 
 
+def test_a_checkpoint_the_worker_cannot_stat_is_a_coded_refusal_not_a_raw_os_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkpoint = tmp_path / "state" / "shop" / "cdc" / "shop_cdc.ckpt"
+    real = Path.stat
+
+    def denied(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self == checkpoint:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", denied)
+    refusal, _ = cdc_run(tmp_path, monkeypatch, own="rivet_state_aa", count=0, checkpoint=True)
+    assert refusal is not None and refusal.code == "RIVET_AIRFLOW_STATE_UNREADABLE"
+    assert f"cannot tell whether {checkpoint} exists: [Errno 13] Permission denied" in str(refusal)
+
+
+def test_a_checkpoint_that_is_a_directory_or_empty_is_no_evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    refusal, _ = cdc_run(tmp_path, monkeypatch, own="rivet_state_aa", count=0, checkpoint=True)
+    assert refusal is not None
+    checkpoint = tmp_path / "state" / "shop" / "cdc" / "shop_cdc.ckpt"
+    checkpoint.write_text("")
+    op = RivetCdcRunOperator(
+        task_id="run",
+        config=str(tmp_path / "cfg" / "shop.yaml"),
+        export="shop_cdc",
+        state_dir=str(tmp_path / "state" / "shop"),
+        env_from_connections={"RIVET_STATE_URL": {"conn_id": "rivet_state_aa", "database": "rivet_state_shop"}},
+    )
+    op._refuse_empty_state_of_a_started_stream()
+    checkpoint.unlink()
+    checkpoint.mkdir()
+    op._refuse_empty_state_of_a_started_stream()
+
+
 def test_without_psycopg2_the_state_database_is_not_checked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     refusal, _ = cdc_run(tmp_path, monkeypatch, own="rivet_state_aa", count=0, checkpoint=True)
     assert refusal is not None
