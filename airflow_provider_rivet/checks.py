@@ -83,7 +83,6 @@ def folder(name: str, path: Path, must_exist: bool = False) -> Check:
 
 
 CONNECT_TRIES = 3
-#: Seconds a Google call of the preflight waits for an answer, with no retry: a worker that cannot reach Google says so at once.
 GOOGLE_TIMEOUT = 15
 _DENIED = frozenset({"Forbidden", "Unauthorized", "Unauthenticated", "PermissionDenied", "PermissionError"})
 
