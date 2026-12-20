@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from airflow.exceptions import AirflowFailException
 from conftest import FakeTI, Rig
-from test_source_dags import Init, connection, lookup
+from test_source_dags import BATCH_CONFIG, CDC_CONFIG, Init, connection, lookup
 
 from airflow_provider_rivet import checks, invocation, stderr
 from airflow_provider_rivet.checks import FAIL, PASS, SKIP, WARN, Check
@@ -895,6 +896,32 @@ def test_a_config_that_differs_from_include_fails_before_the_stream_starts_and_w
     line = next(c for c in warned["checks"] if c.startswith("WARN include and exclude"))
     assert f"{init.config} captures customers" in line and line.endswith(" -> fix: edit the config at the places named")
     assert levels_of("WARN include and exclude", capfd.readouterr(), caplog.records) == {"warning"}
+
+
+def test_a_batch_source_s_drift_is_a_warning_that_never_advises_moving_a_loaded_config_aside(init: Init) -> None:
+    init.config.parent.mkdir(parents=True)
+    init.config.write_text(BATCH_CONFIG)
+    op = RivetPreflightOperator(
+        task_id="preflight",
+        mode="batch",
+        source_env="RIVET_SOURCE_URL",
+        config=str(init.config),
+        include=["orders"],
+        env_from_connections={"RIVET_SOURCE_URL": {"conn_id": "shop", "odbc_ini": str(init.tmp / "odbc.ini")}},
+    )
+    check = op._drift(yaml.safe_load(BATCH_CONFIG), started=False)
+    assert check.status == WARN and f"{init.config} captures customers" in check.detail
+    assert "cannot tell whether the source has loaded" in check.detail
+    assert check.fix.startswith("edit the config at the places named; move ") and "only if the source never loaded" in check.fix
+    cdc = RivetPreflightOperator(
+        task_id="preflight",
+        mode="cdc",
+        source_env="RIVET_SOURCE_URL",
+        config=str(init.config),
+        include=["orders"],
+        env_from_connections={"RIVET_SOURCE_URL": {"conn_id": "shop", "odbc_ini": str(init.tmp / "odbc.ini")}},
+    )
+    assert cdc._drift(yaml.safe_load(CDC_CONFIG.format(env="RIVET_SOURCE_URL")), started=False).status == FAIL
 
 
 def test_a_stream_whose_config_names_no_checkpoint_only_warns_of_drift(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:

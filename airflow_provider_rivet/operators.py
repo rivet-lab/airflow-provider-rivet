@@ -919,13 +919,24 @@ class RivetPreflightOperator(_SourceTask):
 
     def _drift(self, doc: Mapping[str, Any], started: bool) -> Check:
         """Whether the config captures the tables the include and exclude of the sources file name; `rivet init` applies
-        them only when it writes the config. A FAIL while the stream has not started (nothing to lose), else a WARN."""
+        them only when it writes the config. A FAIL while a stream has not started (nothing to lose), else a WARN; a
+        batch source's progress is in the state database, so its drift is a WARN that never advises moving the config
+        aside as the fix (#147)."""
         skipped = skipped_by_init(Path(self.config).read_text())
         found = drift(doc, self.mode, self.include, self.exclude, skipped)
         if not found:
             return Check("include and exclude", PASS, "the config captures what the sources file names")
         if started:
             return Check("include and exclude", WARN, found.text(Path(self.config)), "edit the config at the places named")
+        if self.mode != "cdc":
+            return Check(
+                "include and exclude",
+                WARN,
+                f"{found.text(Path(self.config))}; a batch source keeps its progress in the state database, which this "
+                "check does not read, so it cannot tell whether the source has loaded",
+                f"edit the config at the places named; move {self.config} aside only if the source never loaded (its "
+                "per-table settings go with it, and `init` writes it again)",
+            )
         fix = f"move {self.config} aside: the next run's `init` writes it again with the include and exclude"
         return Check("include and exclude", FAIL, found.text(Path(self.config)), fix)
 

@@ -109,6 +109,7 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ### Fixed
 
+- The preflight's `include and exclude` check no longer fails a batch source with the advice to move its config aside (#147). A batch config has no checkpoint, so the check read every batch source as not started: drift on a source that had loaded for months was a FAIL that halted the DAG, and its fix threw away the per-table settings with the config (rivet's cursors stay in the state database). Drift on a batch source is now a WARN that says the check cannot tell whether the source has loaded, and its fix advises moving the config aside only if the source never loaded. A CDC stream is judged as before. The state-database guard for batch sources (the other half of #147) is still open.
 - `preflight` no longer makes a state folder whose parent is missing (an unmounted volume): `rivet init --discover`
   and `rivet check` ran in `<state>/.init` and created the parents, so the next run passed with the state on the
   worker's own disk. They now run only when the state folder check passes.
