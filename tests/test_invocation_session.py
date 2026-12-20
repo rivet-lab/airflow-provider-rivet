@@ -16,7 +16,8 @@ from airflow_provider_rivet.invocation import Request, flow, process, workspace
 from airflow_provider_rivet.invocation import session as inv_session
 from airflow_provider_rivet.names import hashed_name, path_name
 from airflow_provider_rivet.preflight import STATE_URL_ENV, PreflightRefusal
-from airflow_provider_rivet.reading import Reading
+from airflow_provider_rivet.reading import Reading, _Step
+from airflow_provider_rivet.result import ErrorObject, UnitResult
 
 LABEL = ("dag", "run", "task", 2)
 
@@ -236,3 +237,22 @@ def test_a_task_folder_that_cannot_be_made_is_refused_coded_and_leaves_no_temp_f
     assert refused.value.code == "RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE"
     assert str(refused.value).startswith("[RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE] cannot create a task folder: ")
     assert len(made) == 1 and not Path(made[0]).exists()
+
+
+def test_a_new_session_holds_no_lock_descriptor(tmp_path: Path) -> None:
+    """LockSet.__init__: the descriptors start as an empty tuple, which every step passes to rivet."""
+    s = session(tmp_path)
+    assert s.lock_fds == () and s.locks.fds == ()
+    s.lock_fds = (7, 8)
+    assert s.locks.fds == (7, 8)
+    s.close()
+
+
+def test_an_error_on_a_unit_that_did_not_fail_leaves_the_task_without_an_error(tmp_path: Path) -> None:
+    """_Session.outcome: only a unit with status `failed` and an error makes the exit-zero task fail."""
+    s = session(tmp_path, marker=None, caps=SimpleNamespace(version_text="0.32.2"))
+    error = ErrorObject("RIVET_X", None, "generic", 1, False, None, "boom")
+    unit = UnitResult("orders", status="success", error=error)
+    out = s.outcome(_Step(0, None, None), [unit], None)
+    assert out.error is None and "exit_zero_failed_unit" not in out.degraded
+    s.close()
