@@ -308,16 +308,21 @@ def test_pruning_uses_the_given_now_and_keeps_a_file_exactly_at_the_cutoff(tmp_p
     assert at_cutoff.exists() and not older.exists()
 
 
-def test_pruning_reads_each_kind_by_its_own_rule_and_goes_on_past_a_kept_file(tmp_path: Path) -> None:
+def test_pruning_reads_each_kind_by_its_own_rule_and_goes_on_past_a_kept_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """_prune_stale 18/24: a crashed file that is not a ledger stays (not read as a plan); after an unexpired plan
     the next expired plan is still removed."""
+    real = Path.rglob
+    monkeypatch.setattr(Path, "rglob", lambda self, pattern: iter(sorted(real(self, pattern))))
     old = NOW - fsutil.STALE_AFTER - 10
     not_ledger = aged(tmp_path / "crashed" / "x", '{"not": "a ledger"}', old)
     live = aged(tmp_path / "plans" / "r1" / "a.json", json.dumps({"expires_at": "2999-01-01T00:00:00Z"}), old)
     dead = aged(tmp_path / "plans" / "r1" / "b.json", json.dumps({"expires_at": "2001-01-01T00:00:00Z"}), old)
     dead2 = aged(tmp_path / "plans" / "r1" / "c.json", json.dumps({"expires_at": "2001-01-01T00:00:00Z"}), old)
+    ledger = aged(tmp_path / "crashed" / "y", "[[1, 2]]", old)
     plans._prune_stale(tmp_path, now=NOW)
-    assert not_ledger.exists() and live.exists() and not dead.exists() and not dead2.exists()
+    assert not_ledger.exists() and live.exists() and not dead.exists() and not dead2.exists() and not ledger.exists()
 
 
 def test_a_run_folder_is_removed_only_when_it_was_idle_before_the_pass(tmp_path: Path) -> None:
