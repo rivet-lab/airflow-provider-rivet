@@ -9,11 +9,12 @@ task, the retry that will or will not happen.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Any
 
 import pytest
 from airflow.exceptions import AirflowException, AirflowFailException, AirflowSkipException
-from conftest import FakeTI, Rig, fixture
+from conftest import SECRET, FakeTI, Rig, fixture
 from rivet_shapes import load_row, run_entry, run_summary
 from test_task_log import Recorder, log  # noqa: F401  (the `log` fixture)
 
@@ -229,22 +230,41 @@ def test_the_success_headline_of_one_lock_is_unchanged() -> None:
 # --- a stop before rivet starts names a rivet subcommand ---------------------------------------------------------------
 
 
-def test_a_cdc_run_stopped_while_waiting_for_its_lock_names_rivet_run(rig: Rig, log: Recorder) -> None:
+def test_a_cdc_run_stopped_while_waiting_for_its_lock_names_rivet_run(
+    rig: Rig, log: Recorder, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import fcntl
     import os
 
-    from airflow_provider_rivet.invocation import path_name
+    from airflow_provider_rivet import invocation
+    from airflow_provider_rivet.invocation import Stopped, keyed_name
+    from airflow_provider_rivet.source_key import source_identity
 
     op = rig.operator(RivetCdcRunOperator, export="orders_cdc", lock_wait=5)
     locks = rig.state_dir / "airflow" / "locks" / "run"
     locks.mkdir(parents=True, exist_ok=True)
-    holder = os.open(locks / f"{path_name('orders_cdc')}.lock", os.O_RDWR | os.O_CREAT)
+    source = source_identity({"type": "postgres", "url_env": "RIVET_PG_URL"}, {"RIVET_PG_URL": SECRET})
+    held = locks / f"{keyed_name('orders_cdc', source)}.lock"
+    holder = os.open(held, os.O_RDWR | os.O_CREAT)
     fcntl.flock(holder, fcntl.LOCK_EX)
     op._stop_requested = True
+    waits: list[tuple[Path, bool]] = []
+    wait = invocation._wait_for_lock
+
+    def spy(s, fd, path, unit):
+        try:
+            wait(s, fd, path, unit)
+        except Stopped:
+            waits.append((path, True))
+            raise
+        waits.append((path, False))
+
+    monkeypatch.setattr(invocation, "_wait_for_lock", spy)
     try:
         exc, ti = rig.run(op)
     finally:
         os.close(holder)
+    assert waits == [(held, True)], "the stop was met while waiting for the held run lock"
     assert isinstance(exc, AirflowException)
     assert str(exc) == "the task was stopped before rivet run started; rivet run was not run"
     assert payload_of(ti)["stopped_before"] == "run"
@@ -260,6 +280,97 @@ def test_a_result_with_no_table_entry_is_not_read_as_done_without_a_note(rig: Ri
     rig.scenario(**{operator.command: {"summary": doc}})
     payload, _ = rig.run(rig.operator(operator, export="orders", table="t"))
     assert payload["decision"] == "success" and payload["degraded"] == ["result_malformed"]
+
+
+@pytest.mark.parametrize("operator", [RivetLoadOperator, RivetCompactOperator])
+def test_a_failed_row_of_another_table_fails_the_asked_unit_and_is_recorded(rig: Rig, operator: type) -> None:
+    """#148: a failed row of another table (`public_users`) is the only row for a task that asked `users`; it is no success."""
+    rig.scenario(**{operator.command: {"summary": {"run_id": "r1", "per_table": [load_row("orders", "public_users", "failed")]}}})
+    exc, ti = rig.run(rig.operator(operator, export="orders", table="users"))
+    payload = payload_of(ti)
+    assert isinstance(exc, AirflowFailException) and payload["decision"] == "fail"
+    assert [(u["table"], u["status"]) for u in payload["units"]] == [("users", "failed")]
+    assert "result_malformed" in payload["degraded"]
+
+
+OTHER_TABLE_ERROR = {"class": "refusal", "retryable": False, "exit_code": 5, "code": "RIVET_ROW_OWN", "message": "own"}
+
+
+@pytest.mark.parametrize("operator", [RivetLoadOperator, RivetCompactOperator])
+@pytest.mark.parametrize("where", ["row", "failures"])
+def test_the_error_of_a_failed_row_of_another_table_is_the_asked_units_error(rig: Rig, operator: type, where: str) -> None:
+    """#148: the unit carries the row's own error, else the `failures[]` entry of the asked export and table."""
+    entry = {**OTHER_TABLE_ERROR, "export": "orders", "table": "users", "code": "RIVET_ROW_FAILURES"}
+    row = load_row("orders", "public_users", "failed", error=OTHER_TABLE_ERROR if where == "row" else None)
+    rig.scenario(
+        **{operator.command: {"line": {"exit_class": 5, "failures": [entry]}, "summary": {"run_id": "r1", "per_table": [row]}}}
+    )
+    _, ti = rig.run(rig.operator(operator, export="orders", table="users"))
+    payload = payload_of(ti)
+    assert payload["units"][0]["error"]["code"] == ("RIVET_ROW_OWN" if where == "row" else "RIVET_ROW_FAILURES")
+    assert "per_unit_error" not in payload["degraded"]
+
+
+@pytest.mark.parametrize("operator", [RivetLoadOperator, RivetCompactOperator])
+def test_a_row_of_another_table_is_recorded_and_names_no_unit_of_the_asked_one(rig: Rig, operator: type) -> None:
+    """#148: a result whose only row is another table's is recorded, not read as an empty success."""
+    rig.scenario(
+        **{operator.command: {"summary": {"run_id": "r1", "per_table": [load_row("orders", "other", "loaded", rows=1)]}}}
+    )
+    payload, _ = rig.run(rig.operator(operator, export="orders", table="users"))
+    assert payload["decision"] == "success" and payload["degraded"] == ["result_malformed"]
+    assert [(u["table"], u["status"]) for u in payload["units"]] == [
+        ("users", "loaded" if operator is RivetLoadOperator else "compacted")
+    ]
+
+
+@pytest.mark.parametrize("operator", [RivetLoadOperator, RivetCompactOperator])
+def test_a_failed_row_of_another_table_with_no_error_after_exit_zero_is_one_failed_unit_not_several(
+    rig: Rig, operator: type
+) -> None:
+    """#148: the one failed unit has the process's error as its own, as with the asked table's own failed row."""
+    rig.scenario(**{operator.command: {"summary": {"run_id": "r1", "per_table": [load_row("orders", "public_users", "failed")]}}})
+    exc, ti = rig.run(rig.operator(operator, export="orders", table="users"))
+    payload = payload_of(ti)
+    assert isinstance(exc, AirflowFailException) and payload["decision"] == "fail"
+    assert payload["degraded"] == ["exit_zero_failed_unit", "result_malformed"]
+
+
+@pytest.mark.parametrize("operator", [RivetLoadOperator, RivetCompactOperator])
+def test_a_foreign_row_with_an_off_contract_status_is_not_read_as_success(rig: Rig, operator: type) -> None:
+    """#148: a status outside the contract's sets counts as failed on a row of another table too."""
+    rig.scenario(**{operator.command: {"summary": {"run_id": "r1", "per_table": [load_row("orders", "public_users", "FAILED")]}}})
+    exc, ti = rig.run(rig.operator(operator, export="orders", table="users"))
+    payload = payload_of(ti)
+    assert isinstance(exc, AirflowFailException) and payload["decision"] == "fail"
+    assert [(u["table"], u["status"]) for u in payload["units"]] == [("users", "failed")]
+    assert "result_malformed" in payload["degraded"]
+
+
+@pytest.mark.parametrize("operator", [RivetLoadOperator, RivetCompactOperator])
+def test_a_failed_row_of_another_table_beside_the_asked_row_is_ignored_as_the_contract_fixtures_carry_it(
+    rig: Rig, operator: type
+) -> None:
+    """Unchanged neighbour of #148: rivet's pinned fixtures hold a failed row of another table beside the asked row."""
+    done = "loaded" if operator is RivetLoadOperator else "compacted"
+    rows = [load_row("orders", "users", done, rows=3), load_row("orders", "public_users", "failed")]
+    rig.scenario(**{operator.command: {"summary": {"run_id": "r1", "per_table": rows}}})
+    payload, _ = rig.run(rig.operator(operator, export="orders", table="users"))
+    assert payload["decision"] == "success" and payload["degraded"] == []
+    assert [(u["table"], u["status"]) for u in payload["units"]] == [("users", done)]
+
+
+@pytest.mark.parametrize("operator", [RivetLoadOperator, RivetCompactOperator])
+def test_a_row_of_another_table_that_did_not_fail_beside_the_asked_row_is_ignored_without_a_note(
+    rig: Rig, operator: type
+) -> None:
+    """Unchanged neighbour of #148: the asked row plus another table's non-failed row is the pinned contract shape."""
+    done = "loaded" if operator is RivetLoadOperator else "compacted"
+    rows = [load_row("orders", "users", done, rows=3), load_row("orders", "other", done, rows=1)]
+    rig.scenario(**{operator.command: {"summary": {"run_id": "r1", "per_table": rows}}})
+    payload, _ = rig.run(rig.operator(operator, export="orders", table="users"))
+    assert payload["decision"] == "success" and payload["degraded"] == []
+    assert [(u["table"], u["status"]) for u in payload["units"]] == [("users", done)]
 
 
 @pytest.mark.parametrize("operator", [RivetLoadOperator, RivetCompactOperator])
