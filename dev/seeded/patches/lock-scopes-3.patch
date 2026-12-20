@@ -1,5 +1,5 @@
 diff --git a/airflow_provider_rivet/exports.py b/airflow_provider_rivet/exports.py
-index aa7d250..23d0d6e 100644
+index f5fee4a..df86ccd 100644
 --- a/airflow_provider_rivet/exports.py
 +++ b/airflow_provider_rivet/exports.py
 @@ -39,7 +39,7 @@ def tables_of(entry: Mapping[str, Any]) -> list[str]:
@@ -10,4 +10,4 @@ index aa7d250..23d0d6e 100644
 +    return [(name_of(e), tables_of(e) or [name_of(e)]) for e in entries_of(config)]
  
  
- def entry_named(config: Mapping[str, Any], export: str | None) -> Mapping[str, Any] | None:
+ def lists_tables(entry: Mapping[str, Any]) -> bool:
