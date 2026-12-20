@@ -138,6 +138,28 @@ def test_preflight_carries_the_include_and_exclude_it_compares_the_config_with(t
     assert (check.include, check.exclude) == ([], ["clicks"])
 
 
+def test_a_source_s_schedule_catchup_and_tags_reach_its_dag(tmp_path: Path) -> None:
+    spec = SOURCES_FILE.replace("  billing: {}\n", '  billing:\n    catchup: true\n    schedule: "@daily"\n    tags: [pilot]\n')
+    dags = parse(dags_folder(tmp_path, spec, shop="a", billing="b", analytics="pageviews, visitors"))
+    billing, shop = dags["rivet_billing_cdc"], dags["rivet_shop_cdc"]
+    assert billing.catchup is True and shop.catchup is False
+    assert str(billing.schedule) == "@daily" and str(shop.schedule) == "0 4-18/2 * * *"
+    assert set(billing.tags) == {"rivet", "cdc", "pilot"} and "pilot" not in shop.tags
+
+
+def test_a_sources_file_names_the_odbc_ini_its_dags_read(tmp_path: Path) -> None:
+    spec = SOURCES_FILE.replace("state_connection:", "odbc_ini: /opt/odbc/x.ini\nstate_connection:", 1)
+    init = parse(dags_folder(tmp_path, spec, shop="a"))["rivet_billing_cdc"].get_task("init")
+    assert init.env_from_connections["RIVET_SOURCE_URL"]["odbc_ini"] == "/opt/odbc/x.ini"
+
+
+def test_a_config_that_cannot_be_built_leaves_a_dag_whose_one_task_names_why(tmp_path: Path) -> None:
+    folder = dags_folder(tmp_path, shop="a")
+    (folder / "rivet" / "shop.yaml").write_text("source: [\n")
+    task = parse(folder)["rivet_shop_cdc"].get_task("config")
+    assert task.code and "shop" in task.refusal
+
+
 def test_a_relative_sources_file_is_refused_naming_the_absolute_form(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r"rivet_sources.yaml is relative; .*Path\(__file__\).with_name\('rivet_sources.yaml'\)"):
         build_dags_from_file("rivet_sources.yaml")
@@ -224,12 +246,20 @@ def test_init_refuses_a_config_folder_it_cannot_write_before_anything_runs(init:
     def denied(*args: Any, **kwargs: Any) -> Any:
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr("airflow_provider_rivet.operators.tempfile.mkstemp", denied)
+    probed: list[Any] = []
+
+    def denied_in(*args: Any, **kwargs: Any) -> Any:
+        probed.append(kwargs.get("dir"))
+        return denied()
+
+    monkeypatch.setattr("airflow_provider_rivet.operators.tempfile.mkstemp", denied_in)
     out = init.run()
+    assert probed == [init.config.parent]
     assert isinstance(out, AirflowFailException), out
     text = str(out)
     assert f"{init.config.parent} is not writable by this worker" in text and "Permission denied" in text
     assert "sudo chown -R" in text and "chmod -R g+w" in text and "777" not in text
+    assert "(the official Airflow image runs as AIRFLOW_UID, 50000 by default, in group 0)" in text
     assert init.calls() == [] and not init.config.exists()
 
 
