@@ -167,6 +167,7 @@ def test_a_source_with_no_config_waits_for_the_template_s_config(tmp_path: Path)
     refused = dags["rivet_analytics_cdc"].get_task("config")
     assert refused.code == "RIVET_AIRFLOW_SOURCES_FILE_REFUSED"
     assert "template `shop`" in refused.refusal and "run the DAG of `shop` first" in refused.refusal
+    assert getattr(dags["rivet_analytics_cdc"], "is_paused_upon_creation", None) is True
 
 
 def test_a_file_this_reader_refuses_is_an_import_error_naming_the_line(tmp_path: Path) -> None:
@@ -265,10 +266,9 @@ class Drift(Init):
             include=["orders", "customers"],
             init_args=["--include", "orders", "customers"],
             config=str(self.config),
-            state_dir=str(self.tmp / "state" / "shop"),
             rivet_bin=str(self.tmp / "bin" / "rivet"),
             env_from_connections={"RIVET_SOURCE_URL": {"conn_id": "shop", "odbc_ini": str(self.tmp / "odbc.ini")}},
-            **kwargs,
+            **{"state_dir": str(self.tmp / "state" / "shop"), **kwargs},
         )
         self.ti = FakeTI(task_id=DRIFT_ID)
         try:
@@ -306,7 +306,7 @@ def test_a_stream_that_has_not_started_is_written_again_and_the_run_skipped(drif
     [
         ("checkpoint", "the checkpoint"),
         ("runs", "rivet's run ledger has a run (r-1)"),
-        ("state_exit", "rivet's run ledger could not be read"),
+        ("state_exit", "rivet's run ledger could not be read (`rivet state runs`; its output is above)), so the config"),
     ],
 )
 def test_a_stream_that_has_started_is_not_written_and_the_task_names_each_place(drifted: Drift, setup: str, said: str) -> None:
@@ -317,9 +317,21 @@ def test_a_stream_that_has_started_is_not_written_and_the_task_names_each_place(
         drifted.spec(**({"runs": [{"run_id": "r-1"}]} if setup == "runs" else {"state_exit": 2}))
     out = drifted.run()
     assert isinstance(out, AirflowFailException), out
-    assert said in str(out) and "captures payments" in str(out) and "`tables:` of export `shop_cdc`" in str(out)
+    assert (
+        f"the stream has started ({said}" in str(out)
+        and "captures payments" in str(out)
+        and "`tables:` of export `shop_cdc`" in str(out)
+    )
     assert drifted.config.read_text() == OLD and not drifted.aside()
     assert [c["argv"][0] for c in drifted.calls()] == ["state"]
+
+
+def test_a_checkpoint_beside_the_config_counts_when_the_task_has_no_state_folder(drifted: Drift) -> None:
+    (drifted.config.parent / "cdc").mkdir()
+    (drifted.config.parent / "cdc" / "shop_cdc.ckpt").write_text("pos")
+    out = drifted.run(state_dir=None)
+    assert isinstance(out, AirflowFailException), out
+    assert f"the checkpoint {drifted.config.parent / 'cdc' / 'shop_cdc.ckpt'} exists" in str(out)
 
 
 def test_a_stream_that_shows_two_signs_of_having_started_names_both(drifted: Drift) -> None:
