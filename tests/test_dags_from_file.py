@@ -143,7 +143,10 @@ def test_a_source_s_schedule_catchup_and_tags_reach_its_dag(tmp_path: Path) -> N
     dags = parse(dags_folder(tmp_path, spec, shop="a", billing="b", analytics="pageviews, visitors"))
     billing, shop = dags["rivet_billing_cdc"], dags["rivet_shop_cdc"]
     assert billing.catchup is True and shop.catchup is False
-    assert str(billing.schedule) == "@daily" and str(shop.schedule) == "0 4-18/2 * * *"
+    schedule = {
+        name: str(getattr(dag, "schedule", None) or dag.schedule_interval) for name, dag in (("billing", billing), ("shop", shop))
+    }
+    assert schedule == {"billing": "@daily", "shop": "0 4-18/2 * * *"}
     assert set(billing.tags) == {"rivet", "cdc", "pilot"} and "pilot" not in shop.tags
 
 
@@ -172,6 +175,7 @@ def test_a_source_with_no_config_waits_for_the_template_s_config(tmp_path: Path)
     refused = dags["rivet_analytics_cdc"].get_task("config")
     assert refused.code == "RIVET_AIRFLOW_SOURCES_FILE_REFUSED"
     assert "template `shop`" in refused.refusal and "run the DAG of `shop` first" in refused.refusal
+    assert getattr(dags["rivet_analytics_cdc"], "is_paused_upon_creation", None) is True
     built = parse(dags_folder(tmp_path / "own", billing="a"))
     assert "run" in built["rivet_billing_cdc"].task_ids and "config" in built["rivet_analytics_cdc"].task_ids
 
