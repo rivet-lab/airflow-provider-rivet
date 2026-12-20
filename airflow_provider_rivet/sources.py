@@ -223,9 +223,8 @@ def _composed(path: Path, text: str) -> tuple[Any, dict[tuple[Any, ...], yaml.Ma
 
 def schema() -> dict[str, Any]:
     """The JSON Schema of a sources file."""
-    return dict(
-        yaml.safe_load(SCHEMA_FILE.read_text(encoding="utf-8"))
-    )  # pragma: no mutate - UTF-8 by default; names are case-insensitive
+    text = SCHEMA_FILE.read_text(encoding="utf-8")  # pragma: no mutate - UTF-8 is the default; the schema is ASCII
+    return dict(yaml.safe_load(text))
 
 
 def _keys_of(schema_doc: Mapping[str, Any], path: Sequence[Any]) -> list[str]:
