@@ -16,7 +16,7 @@ def postgres_source(source: Any, slot: str | None = None, connect: Callable[[Any
         psycopg2 = base._optional("psycopg2")
         if psycopg2 is None:
             return [Check(name, SKIP, "psycopg2 is not installed, so the source was not reached", "run by hand: SHOW wal_level;")]
-        from .connections import connection_url
+        from ..connections import connection_url
 
         def _connect(c: Any) -> Any:
             return psycopg2.connect(connection_url(c, "postgresql"))

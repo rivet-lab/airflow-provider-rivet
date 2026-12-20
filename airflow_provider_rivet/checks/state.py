@@ -32,7 +32,7 @@ def state(
             return [
                 Check(name, SKIP, f"{where}; psycopg2 is not installed, so it was not reached", "pip install psycopg2-binary")
             ]
-        from .connections import connection_url, with_database
+        from ..connections import connection_url, with_database
 
         def _connect(c: Any) -> Any:
             return psycopg2.connect(connection_url(with_database(c, c.schema or "postgres")))
