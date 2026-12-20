@@ -241,7 +241,7 @@ def _mark_of(marks: Mapping[tuple[Any, ...], yaml.Mark], path: Sequence[Any]) ->
     """The mark of the deepest value of `path` the file has."""
     at = tuple(path)
     while at not in marks and at:
-        at = at[:-1]
+        at = at[:-1]  # pragma: no mutate - a mutated slice never shortens the path, so the loop only times out
     return marks.get(at)
 
 
