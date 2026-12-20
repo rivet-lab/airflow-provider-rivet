@@ -14,13 +14,26 @@ Set before the scheduler parses this file (the defaults are the recipe's paths i
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime
+from importlib.metadata import version
 from pathlib import Path
 
 import yaml
 
-from airflow_provider_rivet.dags import build_cdc_dag
-from airflow_provider_rivet.exports import entries_of, mode_of, name_of, tables_of
+#: The oldest provider this file's imports exist in. Checked before them, so an older provider in the image fails the
+#: parse with the version to install instead of an ImportError of a name it lacks.
+NEEDS_PROVIDER = "0.4.0"
+_have = version("airflow-provider-rivet")
+if tuple(int(n) for n in re.findall(r"\d+", _have)[:3]) < tuple(int(n) for n in NEEDS_PROVIDER.split(".")):
+    raise ImportError(
+        f"{__file__} needs airflow-provider-rivet>={NEEDS_PROVIDER}, and this Airflow has {_have}: pip install "
+        f"'airflow-provider-rivet>={NEEDS_PROVIDER}' in the image every Airflow service runs (scheduler, DAG processor, "
+        "workers), then let the DAG processor parse this file again"
+    )
+
+from airflow_provider_rivet.dags import build_cdc_dag  # noqa: E402
+from airflow_provider_rivet.exports import entries_of, mode_of, name_of, tables_of  # noqa: E402
 
 SOURCES = [s.strip() for s in os.environ.get("RIVET_EXAMPLE_SOURCES", "").split(",") if s.strip()]
 CONFIG_DIR = Path(os.environ.get("RIVET_EXAMPLE_CONFIG_DIR", "/opt/airflow/dags/rivet"))
