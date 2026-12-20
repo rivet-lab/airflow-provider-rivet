@@ -869,8 +869,7 @@ class RivetSpecDriftOperator(RivetInitOperator):
             cdc = entry.get("cdc")
             ref = cdc.get("checkpoint") if isinstance(cdc, Mapping) else None
             if ref:
-                path = Path(str(ref))
-                path = path if path.is_absolute() else Path(self.state_dir or Path(self.config).parent) / path
+                path = Path(self.state_dir or Path(self.config).parent) / str(ref)
                 if path.exists():
                     out.append(f"the checkpoint {path} exists")
         runs = self._runs(env, binary)
