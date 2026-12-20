@@ -1,17 +1,18 @@
 diff --git a/airflow_provider_rivet/dags.py b/airflow_provider_rivet/dags.py
+index 18f63e8..2875c0f 100644
 --- a/airflow_provider_rivet/dags.py
 +++ b/airflow_provider_rivet/dags.py
-@@ -462,9 +462,6 @@
+@@ -556,9 +556,6 @@ def _dag_of_config(dag_id: str, as_cdc: bool, doc: Mapping[str, Any], unit: _Uni
                  f"{config} has an export named `{WATCHER_ID}` beside other CDC streams: its group would take the id of the "
                  "DAG's watcher task; rename the export",
              )
 -        unresolved = [name_of(e) for e in cdc if any(placeholder_decides_compaction(doc, e, t) for t in tables_of(e))]
 -        if unresolved:
 -            raise ConfigRefusal(*_unresolved_compaction(config, unresolved))
-         task_common = _common(common["config"], common["state_dir"], common["operator_kwargs"])
-         return _cdc_dag(dag_id, streams, bool(doc.get("load")), task_common, _settings(common))
+         return _cdc_dag(dag_id, streams, bool(doc.get("load")), unit)
      maybe = [
-@@ -480,9 +477,6 @@
+         name_of(e) if mode_of(e) == "cdc" else f"{name_of(e)}: `{mode_of(e)}` may be cdc"
+@@ -573,9 +570,6 @@ def _dag_of_config(dag_id: str, as_cdc: bool, doc: Mapping[str, Any], unit: _Uni
              "CDC and a batch DAG needs two names, or a `config_dir` and a `state_root` per mode: build the batch DAG "
              "from its own",
          )
