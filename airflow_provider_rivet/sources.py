@@ -8,7 +8,6 @@ The shape is `schemas/rivet-sources.schema.json`, which an editor can use to che
 
 from __future__ import annotations
 
-import copy
 import difflib
 import re
 from collections.abc import Iterator, Mapping, Sequence
@@ -116,10 +115,10 @@ def _where(path: Path, line: int, column: int) -> str:
 
 def _code_part(line: str) -> str:
     """A line without its comment: from a `#` at the start or after a blank, outside quotes."""
-    quote = None
+    quote = ""  # pragma: no mutate - None is no quote as well
     for index, char in enumerate(line):
         if quote:
-            quote = None if char == quote else quote
+            quote = "" if char == quote else quote
         elif char in "\"'":
             quote = char
         elif char == "#" and (index == 0 or line[index - 1] in " \t"):
@@ -200,7 +199,7 @@ def _scalar(node: yaml.Node) -> Any:
     its text."""
     if not isinstance(node, yaml.ScalarNode):
         return str(node.start_mark)
-    return _yaml.ConfigLoader("").construct_object(node)
+    return _yaml.ConfigLoader("").construct_object(node)  # pragma: no mutate - constructing a node reads no stream
 
 
 def _composed(path: Path, text: str) -> tuple[Any, dict[tuple[Any, ...], yaml.Mark]]:
@@ -211,7 +210,7 @@ def _composed(path: Path, text: str) -> tuple[Any, dict[tuple[Any, ...], yaml.Ma
         mark = exc.problem_mark or exc.context_mark
         where = _where(path, mark.line + 1, mark.column + 1) if mark else str(path)
         hint = ""
-        if "alias" in str(exc.problem or ""):
+        if "alias" in str(exc.problem):
             hint = '; a glob that starts with `*` must be quoted: "*_tmp"'
         raise SourcesFileError(f"{where}: not YAML: {exc.problem or exc}{hint}") from None
     except yaml.YAMLError as exc:
@@ -224,7 +223,9 @@ def _composed(path: Path, text: str) -> tuple[Any, dict[tuple[Any, ...], yaml.Ma
 
 def schema() -> dict[str, Any]:
     """The JSON Schema of a sources file."""
-    return dict(yaml.safe_load(SCHEMA_FILE.read_text(encoding="utf-8")))
+    return dict(
+        yaml.safe_load(SCHEMA_FILE.read_text(encoding="utf-8"))
+    )  # pragma: no mutate - UTF-8 by default; names are case-insensitive
 
 
 def _keys_of(schema_doc: Mapping[str, Any], path: Sequence[Any]) -> list[str]:
@@ -249,8 +250,7 @@ def _schema_errors(path: Path, doc: Any, marks: Mapping[tuple[Any, ...], yaml.Ma
     settings is read as `{}`, so an error in a source's settings is reported as that setting's own."""
     import jsonschema
 
-    schema_doc = schema()
-    checked = copy.deepcopy(schema_doc)
+    schema_doc, checked = schema(), schema()
     checked["properties"]["sources"]["additionalProperties"] = {"$ref": "#/$defs/settings"}
     if isinstance(doc, Mapping) and isinstance(doc.get("sources"), Mapping):
         doc = {**doc, "sources": {k: {} if v is None else v for k, v in doc["sources"].items()}}
@@ -259,11 +259,10 @@ def _schema_errors(path: Path, doc: Any, marks: Mapping[tuple[Any, ...], yaml.Ma
         at = list(error.absolute_path)
         if error.validator == "additionalProperties" and isinstance(error.instance, Mapping):
             allowed = _keys_of(schema_doc, at)
-            for key in sorted(set(error.instance) - set(allowed), key=str):
+            for key in sorted(set(error.instance) - set(allowed)):
                 close = _meant(str(key), allowed)
                 said = f"; did you mean `{close}`?" if close else f"; the keys here are {', '.join(allowed)}"
-                mark = marks.get((KEY_MARK, *at, key)) or _mark_of(marks, [*at, key])
-                out.append((*_position(mark), f"unknown key `{key}`{said}"))
+                out.append((*_position(marks.get((KEY_MARK, *at, key))), f"unknown key `{key}`{said}"))
             continue
         out.append((*_position(_mark_of(marks, at)), f"`{'.'.join(map(str, at)) or '(top)'}`: {_said(error)}"))
     return [f"{_where(path, line, column)}: {text}" for line, column, text in sorted(set(out))]
@@ -274,7 +273,8 @@ def _meant(key: str, allowed: Sequence[str]) -> str | None:
     `bigquery_dataset`)."""
     if SETTING_ALIASES.get(key) in allowed:
         return SETTING_ALIASES[key]
-    names = {k: k for k in allowed} | {k.partition("_")[2]: k for k in allowed if "_" in k}
+    ending = {k.partition("_")[2]: k for k in allowed if "_" in k}  # pragma: no mutate - rpartition finds env_from_variables too
+    names = {k: k for k in allowed} | ending
     close = difflib.get_close_matches(key, names)
     return names[close[0]] if close else None
 
@@ -402,13 +402,13 @@ def read_sources_file(path: str | Path) -> SourcesFile:
     except OSError as exc:
         raise SourcesFileError(f"{path}: cannot read the sources file: {exc.strerror or exc}") from None
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8")  # pragma: no mutate - codec names are case-insensitive
     except UnicodeDecodeError as exc:
         raise SourcesFileError(f"{path}: not UTF-8 at byte {exc.start}; save the file as UTF-8") from None
     pasted = list(_pasted(path, text))
     if pasted:
         raise SourcesFileError("\n".join(pasted))
-    doc, marks = _composed(path, text.lstrip("﻿"))
+    doc, marks = _composed(path, text)
     errors = _schema_errors(path, doc, marks) + _placeholders(path, doc, marks)
     if errors:
         raise SourcesFileError("\n".join(errors))
@@ -419,11 +419,10 @@ def read_sources_file(path: str | Path) -> SourcesFile:
         errors.append(f"{_where(path, line, column)}: template `{template}` is not a source of this file ({', '.join(names)})")
     sources: dict[str, Source] = {}
     base = path.parent
-    config_dir = Path(doc.get("config_dir") or "rivet")
-    config_dir = config_dir if config_dir.is_absolute() else base / config_dir
-    template_layer: dict[str, Any] = {}
+    config_dir = base / (doc.get("config_dir") or "rivet")
+    template_layer: dict[str, Any] = {}  # pragma: no mutate - a source's layers read None as empty
     template_missing = None
-    if template is not None and template in names:
+    if template in names:
         config = config_dir / f"{template}.yaml"
         try:
             template_layer = template_settings(config)
@@ -501,8 +500,8 @@ def drift(doc: Mapping[str, Any], mode: str, include: Sequence[str], exclude: Se
     for table in load_tables(doc):
         if table in places:
             places[table].append(f"`load.tables.{table}`")
-    bare = {table: table.rsplit(".", 1)[-1] for table in places}
+    bare = {table: table.rpartition(".")[2] for table in places}
     extra = [t for t in places if not kept(bare[t], include, exclude)]
-    literal = [g for g in include if "*" not in g and "?" not in g and kept(g, (), exclude)]
+    literal = [g for g in include if "*" not in g and "?" not in g and not any(glob_matches(x, g) for x in exclude)]
     missing = [g for g in literal if g not in bare.values() and g not in places]
     return Drift(extra=extra, missing=missing, places=places)

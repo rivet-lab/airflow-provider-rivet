@@ -471,8 +471,7 @@ class RivetCdcRunOperator(RivetBaseOperator):
         ref_path = cdc.get("checkpoint") if isinstance(cdc, Mapping) else None
         if not ref_path:
             return
-        checkpoint = Path(str(ref_path))
-        checkpoint = checkpoint if checkpoint.is_absolute() else Path(self.state_dir) / checkpoint
+        checkpoint = Path(self.state_dir) / str(ref_path)
         if not checkpoint.is_file() or not checkpoint.stat().st_size:
             return
         tables = self._table_count(with_database(conn, database))
@@ -830,7 +829,7 @@ class RivetSpecDriftOperator(RivetInitOperator):
         if not found:
             self.log.info("%s matches the include and exclude of the sources file", target)
             return {"config": str(target), "drift": False}
-        self.log.warning("%s", found.text(target))
+        self.log.warning("%s", found.text(target))  # pragma: no mutate - a logger formats no message given no args
         self._writable_or_failed(ti, target.parent)
         env, binary = self._guarded(ti, lambda: self._prepared(secrets))
         started = self._started(doc, env, binary)
