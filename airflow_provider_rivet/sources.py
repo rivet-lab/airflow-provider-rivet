@@ -148,7 +148,7 @@ def _pasted(path: Path, text: str) -> Iterator[str]:
                     "processor); YAML quotes with a straight \" or '"
                 )
                 break
-        if not stripped.startswith("#") and (SHELL_LINE.search(line) or HEREDOC.search(code)):
+        if SHELL_LINE.search(line) or HEREDOC.search(code):
             yield (
                 f"{_where(path, number, 1)}: this line looks like a shell command, not YAML: `{line.strip()[:60]}`. A "
                 "heredoc (`cat <<EOF`) pasted together with the commands after it writes them into the file; keep only "
@@ -238,11 +238,10 @@ def _keys_of(schema_doc: Mapping[str, Any], path: Sequence[Any]) -> list[str]:
 
 def _mark_of(marks: Mapping[tuple[Any, ...], yaml.Mark], path: Sequence[Any]) -> yaml.Mark | None:
     """The mark of the deepest value of `path` the file has."""
-    for end in range(len(path), -1, -1):
-        mark = marks.get(tuple(path[:end]))
-        if mark is not None:
-            return mark
-    return None
+    at = tuple(path)
+    while at not in marks and at:
+        at = at[:-1]
+    return marks.get(at)
 
 
 def _schema_errors(path: Path, doc: Any, marks: Mapping[tuple[Any, ...], yaml.Mark]) -> list[str]:
@@ -275,8 +274,8 @@ def _meant(key: str, allowed: Sequence[str]) -> str | None:
     `bigquery_dataset`)."""
     if SETTING_ALIASES.get(key) in allowed:
         return SETTING_ALIASES[key]
-    names = {k: k for k in allowed} | {k.split("_", 1)[-1]: k for k in allowed if "_" in k}
-    close = difflib.get_close_matches(key, list(names), n=1, cutoff=0.6)
+    names = {k: k for k in allowed} | {k.partition("_")[2]: k for k in allowed if "_" in k}
+    close = difflib.get_close_matches(key, names)
     return names[close[0]] if close else None
 
 
@@ -289,7 +288,7 @@ def _said(error: Any) -> str:
     """A schema error in words an operator reads."""
     kind = error.validator
     if kind == "required":
-        missing = str(error.message).split("'")[1] if "'" in str(error.message) else str(error.message)
+        missing = str(error.message).split("'")[1]
         return f"`{missing}` is required"
     if kind == "enum":
         return f"`{error.instance}` is not one of {', '.join(map(str, error.validator_value))}"
