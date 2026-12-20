@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ._compat import DAG, TaskGroup
 from .codes import Code
@@ -433,7 +433,8 @@ def build_source_dags(
 
 def _config_dag(dag_id: str, mode: str, unit: _Unit, wiring: _Wiring) -> DAG:
     """The DAG built from a source's config; with `wiring.globs` (include, exclude), `preflight` first, comparing them."""
-    kwargs, state, source, globs = unit.operator_kwargs, wiring.state, wiring.source, wiring.globs
+    kwargs = cast(dict[str, Any], unit.operator_kwargs)
+    state, source, globs = wiring.state, wiring.source, wiring.globs
     doc = read_config(unit.config)
     source_block = doc.get("source") or {}
     url_env = source_block.get("url_env")
