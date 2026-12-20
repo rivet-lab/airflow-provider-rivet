@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import FakeTI
+from conftest import FakeTI, install_fake
 from test_slack_alerts import posted_for
 
 from airflow_provider_rivet._compat import AirflowFailException, AirflowNotFoundException
@@ -79,36 +79,6 @@ exports:
   - name: customers
     table: customers
     mode: full
-"""
-FAKE_RIVET = """\
-import json, os, sys
-from pathlib import Path
-here = Path(__file__).resolve().parent
-argv = sys.argv[1:]
-with open(here / "calls.jsonl", "a") as log:
-    log.write(json.dumps({"argv": argv, "url": os.environ.get("RIVET_SOURCE_URL"),
-                          "state": os.environ.get("RIVET_STATE_URL"), "cwd": os.getcwd()}) + "\\n")
-spec = json.loads((here / "spec.json").read_text())
-if argv[0] == "init":
-    if spec.get("sleep"):
-        import time
-        time.sleep(spec["sleep"])
-    if spec.get("raw"):
-        sys.stdout.buffer.write(b"caf\\xe9 table\\n")
-    if spec.get("init_exit"):
-        print("error: cannot connect", file=sys.stderr)
-        sys.exit(spec["init_exit"])
-    if "--discover" in argv:
-        if spec.get("discover_exit"):
-            print("error: access denied", file=sys.stderr)
-            sys.exit(spec["discover_exit"])
-        print(json.dumps(spec.get("discover", {"source_type": "mysql", "tables": [{"table": "orders"}, {"table": "customers"}]})))
-        sys.exit(0)
-    Path(argv[argv.index("-o") + 1]).write_text(spec["yaml"])
-    print("wrote config, 100% %s of it")
-elif argv[0] == "check":
-    print("check ok" if not spec.get("check_exit") else "error: binlog_format is STATEMENT", file=sys.stderr)
-    sys.exit(spec.get("check_exit", 0))
 """
 
 
@@ -291,9 +261,7 @@ class Init:
     def __init__(self, tmp: Path, monkeypatch: pytest.MonkeyPatch, **spec: Any) -> None:
         self.tmp = tmp
         (tmp / "bin").mkdir()
-        script = tmp / "bin" / "rivet"
-        script.write_text(f"#!{sys.executable}\n{FAKE_RIVET}")
-        script.chmod(0o755)
+        install_fake(tmp / "bin")
         (tmp / "odbc.ini").write_text(ODBC)
         self.spec(**spec)
         lookup(monkeypatch, {})
@@ -301,11 +269,40 @@ class Init:
         (tmp / "state").mkdir()  # the state root, a mounted volume in a deployment
 
     def spec(self, **spec: Any) -> None:
-        (self.tmp / "bin" / "spec.json").write_text(json.dumps({"yaml": CDC_CONFIG.format(env="RIVET_SOURCE_URL"), **spec}))
+        """The scenario of the next calls: the config `init` writes, its failure, and the check's exit."""
+        init: dict[str, Any] = {"yaml": spec.get("yaml", CDC_CONFIG.format(env="RIVET_SOURCE_URL"))}
+        if spec.get("sleep"):
+            init["sleep"] = spec["sleep"]
+        if spec.get("raw"):
+            init["stdout_raw"] = "café table\n"
+        if spec.get("init_exit"):
+            init.update(exit=spec["init_exit"], stderr="error: cannot connect")
+        check = (
+            {"exit": spec["check_exit"], "stderr": "error: binlog_format is STATEMENT"}
+            if spec.get("check_exit")
+            else {"stdout": "check ok"}
+        )
+        discovered = spec.get("discover", {"source_type": "mysql", "tables": [{"table": "orders"}, {"table": "customers"}]})
+        discover: dict[str, Any] = {"stdout": json.dumps(discovered)}
+        if spec.get("init_exit"):
+            discover = init
+        elif spec.get("discover_exit"):
+            discover = {"exit": spec["discover_exit"], "stderr": "error: access denied"}
+        scenario = {
+            "record_env": ["RIVET_SOURCE_URL", "RIVET_STATE_URL"],
+            "init": init,
+            "init --discover": discover,
+            "check": check,
+        }
+        (self.tmp / "bin" / "scenario.json").write_text(json.dumps(scenario))
 
     def calls(self) -> list[dict]:
         log = self.tmp / "bin" / "calls.jsonl"
-        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        records = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [
+            {"argv": r["argv"], "url": r["env"]["RIVET_SOURCE_URL"], "state": r["env"]["RIVET_STATE_URL"], "cwd": r["cwd"]}
+            for r in records
+        ]
 
     def run(self, **kwargs: Any) -> Any:
         try:
@@ -1114,6 +1111,53 @@ def test_without_psycopg2_the_state_database_is_refused(init: Init, monkeypatch:
     assert str(out) == "[RIVET_AIRFLOW_STATE_DATABASE] creating state database `rivet_state_shop` needs psycopg2 on the worker"
 
 
+@pytest.mark.parametrize("stage", ["connect", "create", "silent"])
+def test_a_state_server_the_package_cannot_use_is_a_coded_refusal_with_the_password_masked(
+    init: Init, monkeypatch: pytest.MonkeyPatch, stage: str
+) -> None:
+    """#150: a driver error at connect or at CREATE DATABASE is `STATE_DATABASE` with its text, and no password in it."""
+
+    class Denied:
+        def __enter__(self) -> Denied:
+            return self
+
+        def __exit__(self, *exc: Any) -> None:
+            return None
+
+        def execute(self, sql: str, args: tuple = ()) -> None:
+            if sql.startswith("CREATE"):
+                raise RuntimeError("permission denied to create database")
+
+        def fetchone(self) -> None:
+            return None
+
+    def refuse(dsn: str) -> Any:
+        if stage == "connect":
+            raise RuntimeError(f"could not connect using {dsn}: connection refused")
+        if stage == "silent":
+            raise RuntimeError("")
+        return types.SimpleNamespace(cursor=lambda: Denied(), close=lambda: None, autocommit=False)
+
+    monkeypatch.setitem(sys.modules, "psycopg2", types.SimpleNamespace(connect=refuse))
+    state = connection("rivet_state", "postgres")
+    state.password = "a-long-state-secret"
+    lookup(monkeypatch, {"rivet_state": state})
+    out = init.run(env_from_connections=state_refs(init, "rivet_state_shop"))
+    text = str(out)
+    assert text.startswith(
+        "[RIVET_AIRFLOW_STATE_DATABASE] creating state database `rivet_state_shop` on rivet_state.host failed: "
+    )
+    assert "a-long-state-secret" not in text, "the state server's password reached the refusal"
+    expected = {
+        "create": "RuntimeError: permission denied to create database",
+        "connect": "RuntimeError: could not connect using ",
+        "silent": "RuntimeError: RuntimeError",
+    }[stage]
+    assert text.split(" failed: ", 1)[1].startswith(expected)
+    assert stage != "connect" or text.endswith(": connection refused")
+    assert init.calls() == [], "no rivet process starts after a refused state database"
+
+
 # --- the builder's decisions ---
 
 
@@ -1232,6 +1276,32 @@ def test_rivet_s_stderr_and_bytes_that_are_not_utf8_reach_the_log(init: Init, lo
     text = logged()
     assert said(text, "caf\ufffd table") and said(text, "error: cannot connect")
     assert sorted(p.name for p in (init.tmp / "state" / "shop" / ".init").glob("*.log")) == ["init.log"]
+
+
+def test_a_successful_init_leaves_no_log_or_draft_in_its_work_folder(init: Init) -> None:
+    """Issue #151 review F6: `.init` kept `check.log` and `init.log` forever after a success."""
+    assert init.run()["written"] is True
+    assert list((init.tmp / "state" / "shop" / ".init").iterdir()) == []
+
+
+def test_an_init_whose_config_was_written_meanwhile_leaves_no_log_either(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = RivetInitOperator._rivet
+
+    def racing(self: RivetInitOperator, binary: str, argv: list[str], env: Any, cwd: Path) -> None:
+        real(self, binary, argv, env, cwd)
+        if argv[0] == "check":
+            init.config.parent.mkdir(exist_ok=True)
+            init.config.write_text("# written by another try\n")
+
+    monkeypatch.setattr(RivetInitOperator, "_rivet", racing)
+    assert init.run() == {"config": str(init.config), "written": False}
+    assert list((init.tmp / "state" / "shop" / ".init").iterdir()) == []
+
+
+def test_a_failed_check_keeps_both_logs_as_evidence(init: Init) -> None:
+    init.spec(check_exit=5)
+    assert isinstance(init.run(), AirflowFailException)
+    assert sorted(p.name for p in (init.tmp / "state" / "shop" / ".init").iterdir()) == ["check.log", "init.log"]
 
 
 def test_a_key_file_connection_gets_the_task_s_private_folder(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
