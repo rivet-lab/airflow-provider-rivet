@@ -16,10 +16,11 @@ import pytest
 from airflow.exceptions import AirflowFailException
 from conftest import Rig
 
-from airflow_provider_rivet import fsutil, invocation
+from airflow_provider_rivet import fsutil
+from airflow_provider_rivet.invocation import queryfiles
 from airflow_provider_rivet.operators import RivetRunOperator
 
-OWNERS = invocation.QUERY_OWNERS
+OWNERS = queryfiles.QUERY_OWNERS
 
 
 def with_query_file(config: Path, export: str, ref: str = "q.sql") -> None:
@@ -78,7 +79,7 @@ def interleave(rig: Rig, monkeypatch: pytest.MonkeyPatch, second: Any, at: Any) 
                 time.sleep(0.01)
         return real(path, data)
 
-    monkeypatch.setattr(invocation, "_write_atomic", hooked)
+    monkeypatch.setattr(queryfiles, "_write_atomic", hooked)
     ended["join"] = lambda: thread.join(60) if fired else None
     return ended
 

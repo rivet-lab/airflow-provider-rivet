@@ -14,6 +14,7 @@ import pytest
 
 from airflow_provider_rivet import invocation
 from airflow_provider_rivet import locks as lock_module
+from airflow_provider_rivet.invocation import process
 from airflow_provider_rivet.locks import Busy, Stopped
 from airflow_provider_rivet.names import hashed_name, keyed_name, path_name
 from airflow_provider_rivet.source_key import source_identity
@@ -181,12 +182,12 @@ def test_a_stopped_process_is_killed_once_it_outlives_the_grace_exactly(monkeypa
     the third 10-second poll), not before."""
     clock = Clock()
     clock.now = 1000.0
-    monkeypatch.setattr(invocation, "time", clock)
+    monkeypatch.setattr(process, "time", clock)
     proc = SlowProc(clock, waits=3)
     running = invocation.Running(proc)  # type: ignore[arg-type]
     running.stop_at = 1000.0
     assert running.wait() == -9
-    assert proc.kills == [1000.0 + invocation.STOP_GRACE] and set(proc.timeouts) == {0.2}
+    assert proc.kills == [1000.0 + process.STOP_GRACE] and set(proc.timeouts) == {0.2}
 
 
 def test_a_lock_taken_after_a_wait_records_how_long_the_wait_took(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

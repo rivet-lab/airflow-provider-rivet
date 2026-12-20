@@ -12,7 +12,8 @@ from types import SimpleNamespace
 import pytest
 
 from airflow_provider_rivet import fsutil, invocation, locks
-from airflow_provider_rivet.invocation import Request
+from airflow_provider_rivet.invocation import Request, flow, process, workspace
+from airflow_provider_rivet.invocation import session as inv_session
 from airflow_provider_rivet.names import hashed_name, path_name
 from airflow_provider_rivet.preflight import STATE_URL_ENV, PreflightRefusal
 from airflow_provider_rivet.reading import Reading
@@ -20,7 +21,7 @@ from airflow_provider_rivet.reading import Reading
 LABEL = ("dag", "run", "task", 2)
 
 
-def session(tmp_path: Path, state: bool = True, stderr_dir: str | None = None, **pf: object) -> invocation._Session:
+def session(tmp_path: Path, state: bool = True, stderr_dir: str | None = None, **pf: object) -> inv_session._Session:
     config = tmp_path / "src" / "rivet.yaml"
     config.parent.mkdir(exist_ok=True)
     config.write_text(pf.pop("text", "exports: []\n"))  # type: ignore[arg-type]
@@ -29,7 +30,7 @@ def session(tmp_path: Path, state: bool = True, stderr_dir: str | None = None, *
         state_dir.mkdir(exist_ok=True)
     fields = {"state_dir": state_dir, "state_kind": "postgres", "config": {"exports": []}}
     req = Request("load", str(config), {}, stderr_dir=stderr_dir, label=LABEL, log_keep=None)
-    return invocation._Session(req, SimpleNamespace(**{**fields, **pf}), lambda e: None, None)  # type: ignore[arg-type]
+    return inv_session._Session(req, SimpleNamespace(**{**fields, **pf}), lambda e: None, None)  # type: ignore[arg-type]
 
 
 def test_a_session_names_its_files_by_run_task_and_try(tmp_path: Path) -> None:
@@ -67,7 +68,7 @@ def test_the_ledger_an_operator_writes_is_one_a_session_prunes(tmp_path: Path) -
     """crashed_ledger and _Session.work name one folder: a ledger the operator keeps is pruned by the session's close,
     whatever the DAG id's spelling (path_name hashes an upper-case one in both)."""
     for dag in ("dag", "Daily Orders"):
-        s = invocation._Session(
+        s = inv_session._Session(
             Request("load", str(session(tmp_path).req.config), {}, label=(dag, "run", "task[3]", 1), log_keep=None),
             session(tmp_path).pf,
             lambda e: None,
@@ -157,10 +158,10 @@ def test_an_undeclared_postgres_state_variable_is_read_from_the_process_or_the_g
 def test_the_parent_death_signal_asks_prctl_for_sigterm_with_zero_padding(monkeypatch: pytest.MonkeyPatch) -> None:
     """_parent_death_signal 6-8/11-13/15-17: `prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0)`, five arguments."""
     calls = []
-    monkeypatch.setattr(invocation, "_prctl", lambda: lambda *args: calls.append(args))
-    arm = invocation._parent_death_signal()
+    monkeypatch.setattr(process, "_prctl", lambda: lambda *args: calls.append(args))
+    arm = process._parent_death_signal()
     assert arm is not None
-    monkeypatch.setattr(invocation.os, "getppid", lambda: os.getpid())  # the parent is alive
+    monkeypatch.setattr(flow.os, "getppid", lambda: os.getpid())
     arm()
     assert calls == [(1, 15, 0, 0, 0)]
 
@@ -192,18 +193,18 @@ def test_the_preflight_is_told_whether_the_task_is_a_cdc_run_and_its_warnings_ar
     def no_session(*args: object) -> None:
         raise Stop
 
-    monkeypatch.setattr(invocation, "run_preflight", preflight)
-    monkeypatch.setattr(invocation, "_Session", no_session)
+    monkeypatch.setattr(flow, "run_preflight", preflight)
+    monkeypatch.setattr(flow, "_Session", no_session)
     events: list[dict] = []
     with pytest.raises(Stop):
-        invocation._invoke(Request(command, "c", {}), events.append, None, None)
+        flow._invoke(Request(command, "c", {}), events.append, None, None)
     assert seen["cdc"] is cdc
     assert events == [{"event": "rivet.warning", "warning": "sqlite_single_host", "text": "state is single-host"}]
 
 
 def test_every_dispatched_command_names_its_lock() -> None:
     """LOCK_SCOPE: a command added to the dispatch without a lock row is caught here, not by a run blocked for lock_wait."""
-    assert set(locks.LOCK_SCOPE) == set(invocation._DISPATCH)
+    assert set(locks.LOCK_SCOPE) == set(flow._DISPATCH)
 
 
 def test_a_failed_unit_without_its_own_error_takes_the_one_rivet_printed() -> None:
@@ -227,8 +228,8 @@ def test_a_task_folder_that_cannot_be_made_is_refused_coded_and_leaves_no_temp_f
 ) -> None:
     """A diskless session whose stderr folder is a file: refused STATE_DIR_NOT_WRITABLE, its temp work folder removed."""
     made: list[str] = []
-    real = invocation.tempfile.mkdtemp
-    monkeypatch.setattr(invocation.tempfile, "mkdtemp", lambda **kw: made.append(real(dir=tmp_path, **kw)) or made[-1])
+    real = workspace.tempfile.mkdtemp
+    monkeypatch.setattr(workspace.tempfile, "mkdtemp", lambda **kw: made.append(real(dir=tmp_path, **kw)) or made[-1])
     (tmp_path / "file").write_text("")
     with pytest.raises(PreflightRefusal) as refused:
         session(tmp_path, state=False, stderr_dir=str(tmp_path / "file" / "logs"))

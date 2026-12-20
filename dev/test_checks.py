@@ -43,7 +43,7 @@ def _is_none(node: ast.AST) -> bool:
 def refusals() -> set[str]:
     """Our exception classes (the package's Exception, Error or Refusal subclasses) and the broad bases."""
     names = set(BROAD)
-    for path in (ROOT / "airflow_provider_rivet").glob("*.py"):
+    for path in (ROOT / "airflow_provider_rivet").rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.ClassDef) and any(
                 _name(base).endswith(("Exception", "Error", "Refusal")) for base in node.bases

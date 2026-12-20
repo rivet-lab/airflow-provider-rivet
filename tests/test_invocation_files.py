@@ -15,7 +15,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from airflow_provider_rivet import fsutil, invocation, names, stderr
+from airflow_provider_rivet import fsutil, names, stderr
+from airflow_provider_rivet.invocation import flow, plans, queryfiles, workspace
 from airflow_provider_rivet.preflight import PreflightRefusal
 from airflow_provider_rivet.reading import Reading
 
@@ -56,7 +57,7 @@ def test_a_private_directory_that_cannot_be_tightened_is_refused_with_its_code_a
     def chmod(path: object, mode: int) -> None:
         raise PermissionError(1, "Operation not permitted")
 
-    monkeypatch.setattr(invocation.os, "chmod", chmod)
+    monkeypatch.setattr(flow.os, "chmod", chmod)
     with pytest.raises(PreflightRefusal) as refused:
         fsutil._private_dir(tmp_path, "theirs")
     assert (
@@ -82,7 +83,7 @@ def test_an_atomic_write_renames_a_hidden_temp_file_from_the_target_directory(
     takes a partial copy for the file and the rename never crosses a file system."""
     renamed = []
     replace = os.replace
-    monkeypatch.setattr(invocation.os, "replace", lambda src, dst: (renamed.append(Path(src)), replace(src, dst)))
+    monkeypatch.setattr(flow.os, "replace", lambda src, dst: (renamed.append(Path(src)), replace(src, dst)))
     target = tmp_path / "cfg.yaml"
     assert fsutil._write_atomic(target, b"x") == str(target)
     [src] = renamed
@@ -155,7 +156,7 @@ def test_an_undecodable_byte_in_the_tail_is_replaced_not_raised(tmp_path: Path) 
 
 @pytest.fixture
 def temp_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setattr(invocation.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(workspace.tempfile, "gettempdir", lambda: str(tmp_path))
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     return tmp_path / f"rivet-airflow-{os.getuid()}"
 
@@ -181,7 +182,7 @@ def test_a_temp_base_name_that_is_not_safely_ours_gives_a_fresh_random_directory
     if shape == "other_owner":
         real = os.lstat
         monkeypatch.setattr(
-            invocation.os,
+            flow.os,
             "lstat",
             lambda p: SimpleNamespace(st_mode=real(p).st_mode, st_uid=os.getuid() + 1) if Path(p) == temp_root else real(p),
         )
@@ -202,8 +203,8 @@ def test_a_naive_expiry_is_read_as_utc(tmp_path: Path) -> None:
     """_unexpired 16/17/18: a time without a zone is UTC, an hour ahead is unexpired, an hour ago expired."""
     ahead = (datetime.now(UTC) + timedelta(hours=1)).replace(tzinfo=None).isoformat()
     ago = (datetime.now(UTC) - timedelta(hours=1)).replace(tzinfo=None).isoformat()
-    assert invocation._unexpired(write_plan(tmp_path / "a.json", ahead)) is True
-    assert invocation._unexpired(write_plan(tmp_path / "b.json", ago)) is False
+    assert plans._unexpired(write_plan(tmp_path / "a.json", ahead)) is True
+    assert plans._unexpired(write_plan(tmp_path / "b.json", ago)) is False
 
 
 def test_a_plan_expiring_this_instant_is_expired(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -215,9 +216,9 @@ def test_a_plan_expiring_this_instant_is_expired(tmp_path: Path, monkeypatch: py
         def now(cls, tz: object = None) -> datetime:  # type: ignore[override]
             return instant
 
-    monkeypatch.setattr(invocation, "datetime", Frozen)
-    assert invocation._unexpired(write_plan(tmp_path / "p.json", "2026-10-17T12:00:00Z")) is False
-    assert invocation._unexpired(write_plan(tmp_path / "q.json", "2026-10-17T12:00:00.000001Z")) is True
+    monkeypatch.setattr(plans, "datetime", Frozen)
+    assert plans._unexpired(write_plan(tmp_path / "p.json", "2026-10-17T12:00:00Z")) is False
+    assert plans._unexpired(write_plan(tmp_path / "q.json", "2026-10-17T12:00:00.000001Z")) is True
 
 
 # --- names ----------------------------------------------------------------------------------------------------------
@@ -227,26 +228,26 @@ def test_a_copy_of_a_config_without_a_suffix_is_named_yaml(tmp_path: Path) -> No
     """copy_name 11/12/13."""
     source = tmp_path / "rivet"
     digest = hashlib.sha256(str(source).encode()).hexdigest()[:8]
-    assert invocation.copy_name(source) == f"rivet.{digest}.yaml"
-    assert invocation.copy_name(tmp_path / "r.yml") == f"r.{hashlib.sha256(str(tmp_path / 'r.yml').encode()).hexdigest()[:8]}.yml"
+    assert queryfiles.copy_name(source) == f"rivet.{digest}.yaml"
+    assert queryfiles.copy_name(tmp_path / "r.yml") == f"r.{hashlib.sha256(str(tmp_path / 'r.yml').encode()).hexdigest()[:8]}.yml"
 
 
 def test_a_long_config_name_is_cut_by_bytes_so_the_copy_and_its_temp_file_fit_the_file_system(tmp_path: Path) -> None:
     """A name over 255 bytes is refused by the file system (ENAMETOOLONG); the hash keeps two long names apart."""
     for stem in ("a" * 300, "é" * 130, "日本" * 60, "a" + "é" * 130, "a" + "日本" * 60):
         source = tmp_path / f"{stem}.yaml"
-        name = invocation.copy_name(source)
-        assert len(name.encode()) <= invocation.COPY_NAME_BYTES, stem[:3]
+        name = queryfiles.copy_name(source)
+        assert len(name.encode()) <= queryfiles.COPY_NAME_BYTES, stem[:3]
         assert name.endswith(f".{hashlib.sha256(str(source).encode()).hexdigest()[:8]}.yaml")
         name.encode().decode()  # whole characters only
     first, second = tmp_path / ("a" * 300 + "1.yaml"), tmp_path / ("a" * 300 + "2.yaml")
-    assert invocation.copy_name(first) != invocation.copy_name(second)
-    assert invocation.copy_name(tmp_path / ("c" + "." + "x" * 40)).endswith(".yaml"), "an extension this long is none"
+    assert queryfiles.copy_name(first) != queryfiles.copy_name(second)
+    assert queryfiles.copy_name(tmp_path / ("c" + "." + "x" * 40)).endswith(".yaml"), "an extension this long is none"
     for length, kept in ((15, True), (16, False)):  # the extension with its dot is 16 bytes, then 17
         extension = "." + "x" * length
-        assert invocation.copy_name(tmp_path / f"c{extension}").endswith(extension if kept else ".yaml"), length
+        assert queryfiles.copy_name(tmp_path / f"c{extension}").endswith(extension if kept else ".yaml"), length
     short = tmp_path / "rivet.yaml"
-    assert invocation.copy_name(short) == f"rivet.{hashlib.sha256(str(short).encode()).hexdigest()[:8]}.yaml", "unchanged"
+    assert queryfiles.copy_name(short) == f"rivet.{hashlib.sha256(str(short).encode()).hexdigest()[:8]}.yaml", "unchanged"
 
 
 def test_a_hashed_name_joins_its_parts_with_two_underscores_and_keeps_80_readable_characters() -> None:
@@ -273,7 +274,7 @@ def test_the_plan_inputs_digest_is_16_hex_of_length_prefixed_parts(tmp_path: Pat
     digest = hashlib.sha256()
     for part in (str(config.resolve()).encode(), b"exports: []\n", b"select 1"):
         digest.update(len(part).to_bytes(8, "big") + part)
-    assert invocation._plan_inputs(plan_session(config, exports), "orders") == digest.hexdigest()[:16]
+    assert plans._plan_inputs(plan_session(config, exports), "orders") == digest.hexdigest()[:16]
 
 
 def test_an_unreadable_query_file_counts_as_an_empty_one(tmp_path: Path) -> None:
@@ -281,9 +282,9 @@ def test_an_unreadable_query_file_counts_as_an_empty_one(tmp_path: Path) -> None
     config = tmp_path / "rivet.yaml"
     config.write_bytes(b"x")
     exports = [{"name": "orders", "query_file": "q.sql"}]
-    missing = invocation._plan_inputs(plan_session(config, exports), "orders")
+    missing = plans._plan_inputs(plan_session(config, exports), "orders")
     (tmp_path / "q.sql").write_bytes(b"")
-    assert invocation._plan_inputs(plan_session(config, exports), "orders") == missing
+    assert plans._plan_inputs(plan_session(config, exports), "orders") == missing
 
 
 # --- pruning --------------------------------------------------------------------------------------------------------
@@ -303,7 +304,7 @@ def test_pruning_uses_the_given_now_and_keeps_a_file_exactly_at_the_cutoff(tmp_p
     cutoff = NOW - fsutil.STALE_AFTER
     at_cutoff = aged(tmp_path / "crashed" / "a", "[[1, 2]]", cutoff)
     older = aged(tmp_path / "crashed" / "b", "[[1, 2]]", cutoff - 1)
-    invocation._prune_stale(tmp_path, now=NOW)
+    plans._prune_stale(tmp_path, now=NOW)
     assert at_cutoff.exists() and not older.exists()
 
 
@@ -315,7 +316,7 @@ def test_pruning_reads_each_kind_by_its_own_rule_and_goes_on_past_a_kept_file(tm
     live = aged(tmp_path / "plans" / "r1" / "a.json", json.dumps({"expires_at": "2999-01-01T00:00:00Z"}), old)
     dead = aged(tmp_path / "plans" / "r1" / "b.json", json.dumps({"expires_at": "2001-01-01T00:00:00Z"}), old)
     dead2 = aged(tmp_path / "plans" / "r1" / "c.json", json.dumps({"expires_at": "2001-01-01T00:00:00Z"}), old)
-    invocation._prune_stale(tmp_path, now=NOW)
+    plans._prune_stale(tmp_path, now=NOW)
     assert not_ledger.exists() and live.exists() and not dead.exists() and not dead2.exists()
 
 
@@ -323,19 +324,19 @@ def test_a_run_folder_is_removed_only_when_it_was_idle_before_the_pass(tmp_path:
     """_prune_stale / _idle_folders: an empty folder touched within STALE_AFTER is a live run's (a task made it and plans
     into it next); an idle one, and one whose last expired artifact this pass removes, go; a file among them stays."""
     old = NOW - fsutil.STALE_AFTER - 10
-    plans = tmp_path / "plans"
-    fresh, idle, emptied = plans / "fresh", plans / "idle", plans / "emptied"
+    plan_dir = tmp_path / "plans"
+    fresh, idle, emptied = plan_dir / "fresh", plan_dir / "idle", plan_dir / "emptied"
     for folder in (fresh, idle):
         folder.mkdir(parents=True)
     aged(emptied / "a.json", json.dumps({"expires_at": "2001-01-01T00:00:00Z"}), old)
-    aged(plans / "stray", "x", NOW)
+    aged(plan_dir / "stray", "x", NOW)
     crashed_dir = tmp_path / "crashed" / "idle"  # only plan run folders are removed, never a folder of the crashed ledgers
     crashed_dir.mkdir(parents=True)
     for folder in (idle, emptied, crashed_dir):
         os.utime(folder, (old, old))
     os.utime(fresh, (NOW, NOW))
-    invocation._prune_stale(tmp_path, now=NOW)
-    assert fresh.is_dir() and not idle.exists() and not emptied.exists() and (plans / "stray").exists()
+    plans._prune_stale(tmp_path, now=NOW)
+    assert fresh.is_dir() and not idle.exists() and not emptied.exists() and (plan_dir / "stray").exists()
     assert crashed_dir.is_dir()
 
 
@@ -345,10 +346,10 @@ def test_a_folder_exactly_at_the_cutoff_is_still_live(tmp_path: Path) -> None:
     folder.mkdir(parents=True)
     cutoff = NOW - fsutil.STALE_AFTER
     os.utime(folder, (cutoff, cutoff))
-    invocation._prune_stale(tmp_path, now=NOW)
+    plans._prune_stale(tmp_path, now=NOW)
     assert folder.is_dir()
     os.utime(folder, (cutoff - 1, cutoff - 1))
-    invocation._prune_stale(tmp_path, now=NOW)
+    plans._prune_stale(tmp_path, now=NOW)
     assert not folder.exists()
 
 
@@ -367,7 +368,7 @@ def test_a_kind_that_cannot_be_listed_does_not_stop_the_other_kind_from_being_pr
             return super().rglob(pattern, **kwargs)
 
     ledger = aged(tmp_path / "crashed" / "l", "[[1, 2]]", NOW - fsutil.STALE_AFTER - 10)
-    invocation._prune_stale(Unlistable(tmp_path), now=NOW)
+    plans._prune_stale(Unlistable(tmp_path), now=NOW)
     assert not ledger.exists()
 
 
