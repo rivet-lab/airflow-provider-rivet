@@ -20,6 +20,7 @@ from airflow_provider_rivet.sources import (
     _pasted,
     _position,
     _quoted_at,
+    _said,
     drift,
     glob_matches,
     kept,
@@ -363,3 +364,15 @@ def test_a_file_that_starts_with_the_letter_of_a_mark_is_read_whole(tmp_path: Pa
 
 def test_the_config_folder_is_the_one_the_file_names(tmp_path: Path) -> None:
     assert read_sources_file(write(tmp_path, HEAD + "config_dir: confs\nsources:\n  a: {}\n")).config_dir == tmp_path / "confs"
+
+
+def test_a_quote_left_open_is_refused_where_yaml_found_the_end(tmp_path: Path) -> None:
+    assert refusal(tmp_path, HEAD + "sources:\n  a: 'x\n") == "F:6:1: not YAML: found unexpected end of stream"
+
+
+def test_a_schema_error_of_a_kind_no_one_worded_is_told_as_the_validator_said_it() -> None:
+    from types import SimpleNamespace
+
+    assert _said(SimpleNamespace(validator="uniqueItems", message="['a', 'a'] has non-unique elements")) == (
+        "['a', 'a'] has non-unique elements"
+    )

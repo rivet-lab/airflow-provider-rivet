@@ -167,6 +167,7 @@ def test_a_source_with_no_config_waits_for_the_template_s_config(tmp_path: Path)
     refused = dags["rivet_analytics_cdc"].get_task("config")
     assert refused.code == "RIVET_AIRFLOW_SOURCES_FILE_REFUSED"
     assert "template `shop`" in refused.refusal and "run the DAG of `shop` first" in refused.refusal
+    assert getattr(dags["rivet_analytics_cdc"], "is_paused_upon_creation", None) is True
 
 
 def test_a_file_this_reader_refuses_is_an_import_error_naming_the_line(tmp_path: Path) -> None:
