@@ -30,7 +30,7 @@ from . import _yaml
 from .codes import Code
 from .events import Event
 from .exports import named_exports
-from .preflight import STATE_URL_ENV, Preflight, PreflightRefusal, run_preflight, selects_state
+from .preflight import STATE_URL_ENV, Preflight, PreflightRefusal, _exists, _stat, run_preflight, selects_state
 from .reading import Reading, _json_of, _Step, config_target  # noqa: F401  (config_target is re-exported)
 from .result import SUBCOMMAND, ErrorObject, UnitResult, worst
 from .source_key import source_identity
@@ -603,7 +603,8 @@ def _copy_query_files(config: Mapping[str, Any], source: Path, given: Path, fold
 
         if os.path.isabs(ref) or ".." in Path(ref).parts:
             refuse("must be a relative path with no `..`: rivet reads it only inside the config's directory")
-        if not origin.is_file():
+        found = _stat(origin, Code.QUERY_FILE)
+        if found is None or not stat.S_ISREG(found.st_mode):
             if touched in (None, name):
                 refuse("is not a file beside the config")
             continue
@@ -969,7 +970,8 @@ def _plan(s: _Session) -> Outcome:
     if error is None:
         try:
             plan_layout(_read_json(scratch))
-            os.chmod(scratch, stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o644)
+            held = _stat(target, Code.PLAN_FILE)
+            os.chmod(scratch, stat.S_IMODE(held.st_mode) if held else 0o644)
             os.replace(scratch, target)
         except PLAN_ERRORS:
             error = ErrorObject(None, None, "internal", 6, False, None, "rivet plan printed no plan layout")
@@ -1053,7 +1055,7 @@ def crashed_retry_allowed(ledger: Path | None, try_number: int, max_tries: int, 
         return try_number <= budget, None
     try:
         _private_dir(ledger.parent.parent, ledger.parent.name)
-        seen = json.loads(ledger.read_text()) if ledger.exists() else []
+        seen = json.loads(ledger.read_text()) if _exists(ledger) else []
     except (OSError, PreflightRefusal) as exc:
         return False, f"crashed ledger {ledger} cannot be written ({type(exc).__name__}): no crash retry is granted"
     except ValueError:

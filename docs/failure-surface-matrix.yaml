@@ -139,6 +139,12 @@ RIVET_AIRFLOW_PLAN_ARTIFACT_FOREIGN:
   slack: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
   xcom: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
   retry: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+RIVET_AIRFLOW_PLAN_FILE:
+  exception: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+  task_log: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+  slack: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+  xcom: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
+  retry: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
 RIVET_AIRFLOW_QUERY_FILE:
   exception: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
   task_log: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'

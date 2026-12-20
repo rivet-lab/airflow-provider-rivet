@@ -62,6 +62,8 @@ plan ──> apply: [a] [b] ─> wave_2_done ─> [big] ─> after_big ─> [hug
 - `plan_file` is read at parse time (no database access); without one, pass `exports=[...]`.
 - With `plan_file`, a `plan` task rewrites that file from `rivet plan` at the start of every run;
   `refresh_plan=False` drops the task and keeps the file as it is.
+  A `plan_file` whose mode the worker cannot read (a folder it may not search) is refused after `rivet plan`
+  (`RIVET_AIRFLOW_PLAN_FILE`, naming the path and the errno) and the file is left as it was.
 - `extract="run"` uses `rivet run -e X` instead of plan + apply.
 - **Compact tasks are created only for the exports named in `compact_exports`.** Whether a table
   compacts depends on the load mode, `load.layout` and the warehouse, which only rivet resolves
