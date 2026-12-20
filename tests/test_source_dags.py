@@ -1521,3 +1521,32 @@ def test_a_config_or_state_dir_key_of_the_dag_kwargs_still_overrides_the_tasks_a
     )
     task = dags["rivet_shop_cdc"].get_task("init")
     assert (task.config, task.state_dir) == ("/c/x.yaml", "/s/y")
+
+
+def test_include_and_exclude_are_lists_of_names_and_reach_init_and_preflight_as_flags(tmp_path: Path) -> None:
+    """The init DAG's `init` and `preflight` tasks get the same init_args and globs; the config DAG's preflight gets the globs."""
+    for field in ("include", "exclude"):
+        with pytest.raises(ValueError, match=f"`{field}` is a list of names"):
+            build(tmp_path, **{field: "orders"})
+    dag = build(tmp_path, preflight=True, include=["a*"], exclude=["b*"])["rivet_shop_cdc"]
+    init, check = dag.get_task("init"), dag.get_task("preflight")
+    assert init.init_args[-4:] == ["--include", "a*", "--exclude", "b*"]
+    assert (init.source_env, check.source_env) == ("RIVET_SOURCE_URL", "RIVET_SOURCE_URL")
+    assert check.init_args == init.init_args
+    assert (check.config, check.state_dir) == (init.config, init.state_dir) == (str(tmp_path / "shop.yaml"), "/srv/state/shop")
+    (tmp_path / "shop.yaml").write_text(CDC_CONFIG.format(env="RIVET_SOURCE_URL"))
+    check = build(tmp_path, preflight=True, include=["a*"], exclude=["b*"])["rivet_shop_cdc"].get_task("preflight")
+    assert (check.include, check.exclude) == (["a*"], ["b*"])
+    assert (check.config, check.state_dir, check.source_env, check.init_args) == (
+        str(tmp_path / "shop.yaml"),
+        "/srv/state/shop",
+        None,
+        [],
+    )
+
+
+def test_a_batch_dag_built_from_a_config_gets_the_dag_arguments_of_its_source(tmp_path: Path) -> None:
+    (tmp_path / "shop.yaml").write_text(BATCH_CONFIG)
+    dag = build(tmp_path, mode="batch", tags=["x"])["rivet_shop_batch"]
+    assert dag.is_paused_upon_creation is True
+    assert "x" in dag.tags

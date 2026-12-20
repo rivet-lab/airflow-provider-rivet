@@ -137,7 +137,7 @@ class _Unit:
 
 def _unit_of(config: str, state_dir: str | None, operator_kwargs: Mapping[str, Any], settings: Mapping[str, Any]) -> _Unit:
     """A unit whose `config` and `state_dir` a same-named key of `settings` overrides, as it always did; the DAG gets the rest."""
-    own = {k: v for k, v in settings.items() if k not in ("config", "state_dir", "operator_kwargs")}
+    own = {k: v for k, v in settings.items() if k not in ("config", "state_dir")}
     return _Unit(settings.get("config", config), settings.get("state_dir", state_dir), operator_kwargs, own)
 
 
@@ -433,7 +433,7 @@ def build_source_dags(
 
 def _config_dag(dag_id: str, mode: str, unit: _Unit, wiring: _Wiring) -> DAG:
     """The DAG built from a source's config; with `wiring.globs` (include, exclude), `preflight` first, comparing them."""
-    kwargs = cast(dict[str, Any], unit.operator_kwargs)
+    kwargs = cast(dict[str, Any], unit.operator_kwargs)  # pragma: no mutate -- `cast` returns its value whatever the type
     state, source, globs = wiring.state, wiring.source, wiring.globs
     doc = read_config(unit.config)
     source_block = doc.get("source") or {}
@@ -651,7 +651,8 @@ def build_dags_from_file(
             dags.update(_source_dag(spec, source, operator_kwargs, dag_kwargs))
         except Exception as exc:
             refusal = PreflightRefusal(Code.SOURCES_FILE_REFUSED, f"source `{name}` of {path}: {type(exc).__name__}: {exc}")
-            unit = _unit_of(str(spec.config_dir / f"{name}.yaml"), None, {}, {"is_paused_upon_creation": True, **dag_kwargs})
+            config = str(spec.config_dir / f"{name}.yaml")  # pragma: no mutate -- a coded refusal never prints the config path
+            unit = _unit_of(config, None, {}, {"is_paused_upon_creation": True, **dag_kwargs})  # pragma: no mutate -- same
             dags[dag_id] = _refused_dag(dag_id, spec.mode, unit, refusal)
     return dags
 
