@@ -1,6 +1,6 @@
 """A live run's plan folder, with the losing order forced: a sibling task of the same DAG run closes (and prunes) while
 an apply has made `plans/<run>/` and is about to run `rivet plan --output` into it. Mutant ids are the mutmut names of
-airflow_provider_rivet/invocation.py."""
+airflow_provider_rivet/invocation/."""
 
 from __future__ import annotations
 

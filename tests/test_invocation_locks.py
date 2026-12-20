@@ -1,6 +1,6 @@
 """The export lock at its edges: which file a command locks and what it says it covers, the wait for a held lock (its
 record, its deadline, a stop while waiting), its release, and the reaping of a stopped rivet process. Mutant ids are
-the mutmut names of airflow_provider_rivet/invocation.py."""
+the mutmut names of airflow_provider_rivet/invocation/."""
 
 from __future__ import annotations
 

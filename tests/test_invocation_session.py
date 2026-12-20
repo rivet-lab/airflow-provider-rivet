@@ -1,6 +1,6 @@
 """One task's session and the invoke entry at their edges: the names and folders a session makes, closing it, the
 config copy it hands rivet, the result file it reads, the worker's variables, the parent-death signal, and the
-dispatch of `invoke`. Mutant ids are the mutmut names of airflow_provider_rivet/invocation.py."""
+dispatch of `invoke`. Mutant ids are the mutmut names of airflow_provider_rivet/invocation/."""
 
 from __future__ import annotations
 

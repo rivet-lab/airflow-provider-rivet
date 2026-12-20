@@ -1,6 +1,6 @@
 """Races between tasks of one state directory, each forced into the losing order: a hook runs a second task at the
 exact point where the first one is exposed, so the cell loses on the unfixed code every time instead of by timing.
-Mutant ids are the mutmut names of airflow_provider_rivet/invocation.py."""
+Mutant ids are the mutmut names of airflow_provider_rivet/invocation/."""
 
 from __future__ import annotations
 

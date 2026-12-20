@@ -1,6 +1,6 @@
 """The config side of an invocation at its edges: query files copied beside a config's copy (and every refusal's
 text), a plan's wave layout, and a foreign sealed plan.
-Mutant ids are the mutmut names of airflow_provider_rivet/invocation.py."""
+Mutant ids are the mutmut names of airflow_provider_rivet/invocation/."""
 
 from __future__ import annotations
 

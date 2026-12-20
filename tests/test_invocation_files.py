@@ -1,6 +1,6 @@
 """The invocation module's file helpers at their edges: private directories and files, the atomic copy, the stderr
 tail, the temp base, a plan's expiry, the names of copies and hashes, the plan inputs digest and the pruning of old
-artifacts, ledgers and logs. Mutant ids (`x_<fn>` N) are the mutmut names of airflow_provider_rivet/invocation.py."""
+artifacts, ledgers and logs. Mutant ids (`x_<fn>` N) are the mutmut names of airflow_provider_rivet/invocation/."""
 
 from __future__ import annotations
 
