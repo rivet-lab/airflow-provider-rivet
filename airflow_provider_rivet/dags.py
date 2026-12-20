@@ -635,7 +635,7 @@ def build_dags_from_file(
             dags.update(_source_dag(spec, source, operator_kwargs, dag_kwargs))
         except Exception as exc:
             refusal = PreflightRefusal(Code.SOURCES_FILE_REFUSED, f"source `{name}` of {path}: {type(exc).__name__}: {exc}")
-            common = {"config": str(spec.config_dir / f"{name}.yaml"), "is_paused_upon_creation": True, **dag_kwargs}
+            common = {"is_paused_upon_creation": True, **dag_kwargs}
             dags[dag_id] = _refused_dag(dag_id, spec.mode, spec.config_dir / f"{name}.yaml", refusal, common)
     return dags
 

@@ -16,6 +16,7 @@ from conftest import DagRig, FakeTI
 from test_source_dags import CDC_CONFIG, Init, connection, lookup
 
 from airflow_provider_rivet._compat import AirflowFailException, AirflowSkipException
+from airflow_provider_rivet.codes import Code
 from airflow_provider_rivet.dags import DRIFT_GATE_ID, DRIFT_ID, build_cdc_dag, build_dags_from_file, build_source_dags
 from airflow_provider_rivet.operators import RivetCdcRunOperator, RivetSpecDriftOperator
 from airflow_provider_rivet.preflight import PreflightRefusal
@@ -136,6 +137,28 @@ def test_a_config_that_captures_a_table_the_file_leaves_out_gets_the_drift_check
     assert dag.get_task("run").upstream_task_ids == {DRIFT_GATE_ID}
 
 
+def test_a_source_s_schedule_catchup_and_tags_reach_its_dag(tmp_path: Path) -> None:
+    spec = SOURCES_FILE.replace("  billing: {}\n", '  billing:\n    catchup: true\n    schedule: "@daily"\n    tags: [pilot]\n')
+    dags = parse(dags_folder(tmp_path, spec, shop="a", billing="b", analytics="pageviews, visitors"))
+    billing, shop = dags["rivet_billing_cdc"], dags["rivet_shop_cdc"]
+    assert billing.catchup is True and shop.catchup is False
+    assert str(billing.schedule) == "@daily" and str(shop.schedule) == "0 4-18/2 * * *"
+    assert set(billing.tags) == {"rivet", "cdc", "pilot"} and "pilot" not in shop.tags
+
+
+def test_a_sources_file_names_the_odbc_ini_its_dags_read(tmp_path: Path) -> None:
+    spec = SOURCES_FILE.replace("state_connection:", "odbc_ini: /opt/odbc/x.ini\nstate_connection:", 1)
+    init = parse(dags_folder(tmp_path, spec, shop="a"))["rivet_billing_cdc"].get_task("init")
+    assert init.env_from_connections["RIVET_SOURCE_URL"]["odbc_ini"] == "/opt/odbc/x.ini"
+
+
+def test_a_config_that_cannot_be_built_leaves_a_dag_whose_one_task_names_why(tmp_path: Path) -> None:
+    folder = dags_folder(tmp_path, shop="a")
+    (folder / "rivet" / "shop.yaml").write_text("source: [\n")
+    task = parse(folder)["rivet_shop_cdc"].get_task("config")
+    assert task.code and "shop" in task.refusal
+
+
 def test_a_relative_sources_file_is_refused_naming_the_absolute_form(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r"rivet_sources.yaml is relative; .*Path\(__file__\).with_name\('rivet_sources.yaml'\)"):
         build_dags_from_file("rivet_sources.yaml")
@@ -251,8 +274,9 @@ class Drift(Init):
             env_from_connections={"RIVET_SOURCE_URL": {"conn_id": "shop", "odbc_ini": str(self.tmp / "odbc.ini")}},
             **kwargs,
         )
+        self.ti = FakeTI(task_id=DRIFT_ID)
         try:
-            return op.execute({"ti": FakeTI(task_id=DRIFT_ID), "run_id": "r"})
+            return op.execute({"ti": self.ti, "run_id": "r"})
         except Exception as exc:
             return exc
 
@@ -269,11 +293,14 @@ def test_a_stream_that_has_not_started_is_written_again_and_the_run_skipped(drif
     out = drifted.run()
     assert isinstance(out, AirflowSkipException), out
     assert "written again by `rivet init`" in str(out) and "customers, orders" in str(out)
+    assert str(out).endswith(
+        "The rest of this run is skipped: the next parse builds the DAG of the new config, and its next run starts the stream"
+    )
     assert drifted.config.read_text() == CDC_CONFIG.format(env="RIVET_SOURCE_URL")
     [aside] = drifted.aside()
     assert aside.read_text() == OLD and aside.name.startswith("shop.") and str(aside) in str(out)
     argv = [c["argv"] for c in drifted.calls()]
-    assert argv[0][:3] == ["state", "runs", "--config"] and argv[0][-3:] == ["--json", "--last", "1"]
+    assert argv[0] == ["state", "runs", "--config", str(drifted.config), "--json", "--last", "1"]
     assert argv[1][0] == "init" and argv[1][-3:] == ["--include", "orders", "customers"]
     assert argv[2][0] == "check"
 
@@ -299,6 +326,55 @@ def test_a_stream_that_has_started_is_not_written_and_the_task_names_each_place(
     assert [c["argv"][0] for c in drifted.calls()] == ["state"]
 
 
+def test_a_stream_that_shows_two_signs_of_having_started_names_both(drifted: Drift) -> None:
+    (drifted.tmp / "state" / "shop" / "cdc").mkdir(parents=True)
+    checkpoint = drifted.tmp / "state" / "shop" / "cdc" / "shop_cdc.ckpt"
+    checkpoint.write_text("pos")
+    drifted.spec(runs=[{"run_id": "r-1"}])
+    out = drifted.run()
+    assert isinstance(out, AirflowFailException), out
+    assert f"the stream has started (the checkpoint {checkpoint} exists; rivet's run ledger has a run (r-1)), so" in str(out)
+
+
+def test_a_refusal_while_writing_again_is_published_and_the_old_config_comes_back(
+    drifted: Drift, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise PreflightRefusal(Code.STATE_DATABASE, "no state database")
+
+    monkeypatch.setattr(RivetSpecDriftOperator, "_write_config", refuse)
+    out = drifted.run()
+    assert isinstance(out, AirflowFailException) and "no state database" in str(out), out
+    assert drifted.config.read_text() == OLD
+    [payload] = [v for (task, key), v in drifted.ti.store.items() if task == DRIFT_ID]
+    assert Code.STATE_DATABASE in json.dumps(payload)
+
+
+class _Said:
+    """A logger that keeps what it is told, by level."""
+
+    def __init__(self) -> None:
+        self.lines: list[tuple[str, str]] = []
+
+    def __getattr__(self, level: str) -> Any:
+        return lambda fmt, *args: self.lines.append((level, fmt % args if args else fmt))
+
+
+def test_the_drift_and_the_ledger_read_are_logged_where_the_run_says_them(
+    drifted: Drift, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = _Said()
+    monkeypatch.setattr(RivetSpecDriftOperator, "log", said, raising=False)
+    drifted.spec(runs=[])
+    assert isinstance(drifted.run(), AirflowSkipException)
+    levels = {level for level, _ in said.lines}
+    assert ("info", "ledger read") in said.lines and "warning" in levels
+    [warning] = [text for level, text in said.lines if level == "warning"]
+    assert warning.startswith(f"{drifted.config} captures payments")
+    work = drifted.tmp / "state" / "shop" / ".init"
+    assert (work / "state-runs.json").read_text().strip() == "[]" and "ledger read" in (work / "state-runs.log").read_text()
+
+
 def test_a_failed_rewrite_puts_the_old_config_back(drifted: Drift) -> None:
     drifted.spec(init_exit=1)
     out = drifted.run()
@@ -316,12 +392,20 @@ def test_init_refuses_a_config_folder_it_cannot_write_before_anything_runs(init:
     def denied(*args: Any, **kwargs: Any) -> Any:
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr("airflow_provider_rivet.operators.tempfile.mkstemp", denied)
+    probed: list[Any] = []
+
+    def denied_in(*args: Any, **kwargs: Any) -> Any:
+        probed.append(kwargs.get("dir"))
+        return denied()
+
+    monkeypatch.setattr("airflow_provider_rivet.operators.tempfile.mkstemp", denied_in)
     out = init.run()
+    assert probed == [init.config.parent]
     assert isinstance(out, AirflowFailException), out
     text = str(out)
     assert f"{init.config.parent} is not writable by this worker" in text and "Permission denied" in text
     assert "sudo chown -R" in text and "chmod -R g+w" in text and "777" not in text
+    assert "(the official Airflow image runs as AIRFLOW_UID, 50000 by default, in group 0)" in text
     assert init.calls() == [] and not init.config.exists()
 
 
