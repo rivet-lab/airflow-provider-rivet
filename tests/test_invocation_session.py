@@ -306,3 +306,15 @@ def test_the_heartbeat_event_names_its_step_elapsed_time_and_stderr_size(tmp_pat
         {"event": "rivet.progress", "step": "run", "elapsed": 1.5, "stderr_bytes": 10, "idle": 0.5, "stderr_path": str(path)}
     ]
     s.close()
+
+
+def test_a_file_the_workspace_cannot_remove_is_reported_as_a_cleanup_warning(tmp_path: Path) -> None:
+    """Workspace.close: an owned path that cannot be unlinked emits one `cleanup` warning naming it."""
+    state = tmp_path / "state"
+    state.mkdir()
+    space = workspace.Workspace(state, None, "dag", "task")
+    stuck = space.own(space.work / "stuck")
+    stuck.mkdir()
+    events: list[dict] = []
+    space.close(events.append, None)
+    assert events == [{"event": "rivet.warning", "warning": "cleanup", "text": f"could not remove {stuck}; remove it by hand"}]
