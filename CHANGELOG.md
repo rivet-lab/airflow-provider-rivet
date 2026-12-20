@@ -7,6 +7,7 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ### Changed
 
+- Internal: `checks.py` is the package `checks/` (one module per source: `mysql`, `postgres`, `google`, `state`, `discovery`, with the shared connect step in `base`). Every name the operators use is still importable from `airflow_provider_rivet.checks`; no behaviour changes.
 - Internal: the file helpers, the lock code and the safe-name helpers of `invocation.py` moved to `fsutil.py`, `locks.py` and `names.py`, and `checks.py` shares one connect step between the MySQL and PostgreSQL checks. No behaviour changes; `Busy` and `Stopped` are now defined in `locks.py`, and the operators import them from there.
 
 ## 0.4.0 (2026-12-20)

@@ -71,7 +71,7 @@ rules:
         date: 2026-11-02
         reason: "reads an export entry's name in the checkpoint refusal and in the entry-shape check, beside exports.py"
         closes: "`exports.name_of` (seams-6)"
-      - at: airflow_provider_rivet/checks.py::baseline
+      - at: airflow_provider_rivet/checks/discovery.py::baseline
         count: 1
         date: 2026-11-06
         reason: "reads `tables` of `rivet init --discover` JSON, not of an export entry"
