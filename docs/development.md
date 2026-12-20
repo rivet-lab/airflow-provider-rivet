@@ -71,6 +71,33 @@ two are committed together.
 Lowering it (after tests kill survivors) is an ordinary PR; raising it needs a dated comment line in that file saying
 which mutants are accepted and why.
 
+## Complexity limits
+
+Ruff checks the package (not `tests/`, `gate/`, `dev/`, `examples/`) for function size and complexity: `C901` (McCabe), `PLR0911` (returns), `PLR0912` (branches), `PLR0913` (arguments) and `PLR0915` (statements). They run in the `ruff-check` pre-commit hook and in the CI job that runs every hook (`uv run pre-commit run --all-files`), so a new function over a limit fails both.
+
+The limits are set to today's worst function, so nothing fails now: complexity 14, returns 9, branches 13, arguments 23, statements 50 (`[tool.ruff.lint.mccabe]` and `[tool.ruff.lint.pylint]` in `pyproject.toml`). The target is Ruff's defaults: complexity 10, returns 6, branches 12, arguments 5, statements 50. Lower a limit in the PR that brings the last function under the next one down; the functions over the target today are:
+
+| File | Line | Rule | Measure | Now | Target |
+|---|---|---|---|---|---|
+| `airflow_provider_rivet/callbacks.py` | 36 | PLR0913 | arguments | 6 | 5 |
+| `airflow_provider_rivet/checks.py` | 110 | PLR0911 | returns | 7 | 6 |
+| `airflow_provider_rivet/checks.py` | 220 | C901 | complexity | 11 | 10 |
+| `airflow_provider_rivet/dags.py` | 189 | C901 | complexity | 11 | 10 |
+| `airflow_provider_rivet/dags.py` | 189 | PLR0913 | arguments | 10 | 5 |
+| `airflow_provider_rivet/dags.py` | 256 | PLR0913 | arguments | 8 | 5 |
+| `airflow_provider_rivet/dags.py` | 306 | PLR0913 | arguments | 14 | 5 |
+| `airflow_provider_rivet/dags.py` | 390 | PLR0913 | arguments | 8 | 5 |
+| `airflow_provider_rivet/dags.py` | 416 | PLR0913 | arguments | 6 | 5 |
+| `airflow_provider_rivet/invocation.py` | 784 | PLR0913 | arguments | 7 | 5 |
+| `airflow_provider_rivet/operators.py` | 103 | PLR0913 | arguments | 9 | 5 |
+| `airflow_provider_rivet/operators.py` | 299 | PLR0913 | arguments | 23 | 5 |
+| `airflow_provider_rivet/preflight.py` | 280 | C901 | complexity | 14 | 10 |
+| `airflow_provider_rivet/preflight.py` | 280 | PLR0912 | branches | 13 | 12 |
+| `airflow_provider_rivet/preflight.py` | 280 | PLR0913 | arguments | 10 | 5 |
+| `airflow_provider_rivet/reading.py` | 122 | PLR0913 | arguments | 6 | 5 |
+| `airflow_provider_rivet/sources.py` | 292 | PLR0911 | returns | 9 | 6 |
+| `airflow_provider_rivet/tasklog.py` | 263 | PLR0913 | arguments | 7 | 5 |
+
 ## Live gate
 
 `gate/` runs this provider and a rivet Linux binary in real Airflow 2.10.5 and 3.3.2 stacks (the official
