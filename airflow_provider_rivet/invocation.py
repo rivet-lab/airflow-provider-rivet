@@ -30,7 +30,7 @@ from . import _yaml
 from .codes import Code
 from .events import Event
 from .exports import named_exports
-from .preflight import STATE_URL_ENV, Preflight, PreflightRefusal, run_preflight, selects_state
+from .preflight import STATE_URL_ENV, Preflight, PreflightRefusal, _exists, _stat, run_preflight, selects_state
 from .reading import Reading, _json_of, _Step, config_target  # noqa: F401  (config_target is re-exported)
 from .result import SUBCOMMAND, ErrorObject, UnitResult, worst
 from .source_key import source_identity
@@ -307,7 +307,10 @@ class _Session:
     def close(self) -> None:
         """Remove the files the steps created, the scratch directory of a diskless worker and the log files past the retention."""
         for path in self.owned:
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                self.emit({"event": Event.WARNING, "warning": "cleanup", "text": f"could not remove {path}; remove it by hand"})
         if self.tmp is not None:
             self._drop_tmp()
         else:
@@ -621,7 +624,8 @@ def _copy_query_files(config: Mapping[str, Any], source: Path, given: Path, fold
 
         if os.path.isabs(ref) or ".." in Path(ref).parts:
             refuse("must be a relative path with no `..`: rivet reads it only inside the config's directory")
-        if not origin.is_file():
+        found = _stat(origin, Code.QUERY_FILE)
+        if found is None or not stat.S_ISREG(found.st_mode):
             if touched in (None, name):
                 refuse("is not a file beside the config")
             continue
@@ -981,13 +985,22 @@ def _plan(s: _Session) -> Outcome:
     target = Path(str(s.req.plan_file))
     remove_stale(target.parent, f"{glob.escape(target.name)}.*.tmp")
     scratch = s.own(target.with_name(f"{target.name}.{s.global_name}.tmp"))
+    try:
+        os.close(os.open(scratch, os.O_WRONLY | os.O_CREAT, 0o600))
+    except OSError as exc:
+        raise PreflightRefusal(
+            Code.PLAN_FILE,
+            f"cannot write {scratch}: [Errno {exc.errno}] {exc.strerror}; give the worker's user write and search permission "
+            f"on {target.parent}, or point `plan_file` at a folder it owns",
+        ) from exc
     argv = [s.pf.binary, "plan", "--config", s.config_for(), "--format", "json", *s.req.extra_args, "--json-errors"]
     step = s.step("plan", argv, stdout_to=scratch)
     error = s.read.classify(step)
     if error is None:
         try:
             plan_layout(_read_json(scratch))
-            os.chmod(scratch, stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o644)
+            held = _stat(target, Code.PLAN_FILE)
+            os.chmod(scratch, stat.S_IMODE(held.st_mode) if held else 0o644)
             os.replace(scratch, target)
         except PLAN_ERRORS:
             error = ErrorObject(None, None, "internal", 6, False, None, "rivet plan printed no plan layout")
@@ -1071,7 +1084,7 @@ def crashed_retry_allowed(ledger: Path | None, try_number: int, max_tries: int, 
         return try_number <= budget, None
     try:
         _private_dir(ledger.parent.parent, ledger.parent.name)
-        seen = json.loads(ledger.read_text()) if ledger.exists() else []
+        seen = json.loads(ledger.read_text()) if _exists(ledger) else []
     except (OSError, PreflightRefusal) as exc:
         return False, f"crashed ledger {ledger} cannot be written ({type(exc).__name__}): no crash retry is granted"
     except ValueError:

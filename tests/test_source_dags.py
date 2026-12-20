@@ -280,7 +280,7 @@ class Init:
         check = (
             {"exit": spec["check_exit"], "stderr": "error: binlog_format is STATEMENT"}
             if spec.get("check_exit")
-            else {"stdout": "check ok"}
+            else {"stdout": "check ok", "stderr": spec.get("check_warning", "")}
         )
         discovered = spec.get("discover", {"source_type": "mysql", "tables": [{"table": "orders"}, {"table": "customers"}]})
         discover: dict[str, Any] = {"stdout": json.dumps(discovered)}

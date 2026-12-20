@@ -142,6 +142,9 @@ source), is:
 - **a WARN once it has**: the stream goes on. Edit the config at the places the line names (`rivet check` it; the DAG
   follows at the next parse), or give the file the tables the config captures. Whether a stream accepts a changed
   table list is rivet's decision.
+- **always a WARN for a batch source**: its progress (incremental cursors, continued keys) is in the state database,
+  which this check does not read, so it cannot tell whether the source has loaded. Edit the config at the places the
+  line names; move it aside only if the source never loaded, since its per-table settings go with it (#147).
 
 A filter of the DAG's tasks alone
 would be wrong: `rivet run` captures every table of the config, so the files of a table without a load task would pile
