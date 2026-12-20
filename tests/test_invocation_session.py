@@ -256,3 +256,53 @@ def test_an_error_on_a_unit_that_did_not_fail_leaves_the_task_without_an_error(t
     out = s.outcome(_Step(0, None, None), [unit], None)
     assert out.error is None and "exit_zero_failed_unit" not in out.degraded
     s.close()
+
+
+def test_a_workspace_on_a_state_directory_records_no_temporary_stderr_folder(tmp_path: Path) -> None:
+    """Workspace.__init__: `stderr_temp` is False, not unset, when the logs have a folder of their own."""
+    state = tmp_path / "state"
+    state.mkdir()
+    space = workspace.Workspace(state, None, "dag", "task")
+    assert space.stderr_temp is False and space.tmp is None
+    space.close(lambda e: None, None)
+
+
+def test_apply_without_an_export_plans_the_empty_name(tmp_path: Path) -> None:
+    """flow._apply: a request with no export asks `rivet plan` for the export named by the empty string."""
+    s = session(tmp_path, binary="rivet")
+    s.req.export = None
+    argvs: list[list[str]] = []
+
+    class Stop(Exception):
+        pass
+
+    def step(name: str, argv: list[str], stdout_to: Path | None = None) -> None:
+        argvs.append(argv)
+        raise Stop
+
+    s.step = step  # type: ignore[method-assign]
+    with pytest.raises(Stop):
+        flow._apply(s)
+    argv = argvs[0]
+    assert argv[argv.index("--export") + 1] == ""
+    s.close()
+
+
+def test_the_heartbeat_event_names_its_step_elapsed_time_and_stderr_size(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """_Session._follow: the progress event carries `elapsed`, `stderr_bytes`, `idle` and the stderr path."""
+    s = session(tmp_path)
+    events: list[dict] = []
+    s.emit = events.append
+    beats = []
+
+    def spy(path: Path, on_line: object, on_beat: object, every: object) -> None:
+        beats.append(on_beat)
+
+    monkeypatch.setattr(inv_session, "Follower", spy)
+    path = tmp_path / "x.stderr.log"
+    s._follow("run", path)
+    beats[0](1.5, 10, 0.5)
+    assert events == [
+        {"event": "rivet.progress", "step": "run", "elapsed": 1.5, "stderr_bytes": 10, "idle": 0.5, "stderr_path": str(path)}
+    ]
+    s.close()
