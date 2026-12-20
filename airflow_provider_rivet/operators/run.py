@@ -113,7 +113,7 @@ class RivetBaseOperator(_RivetTask):
         self.export = export
         self.table = table
         self.plan_file = plan_file
-        self.settings = RunSettings(
+        settings = RunSettings(
             deployment=deployment,
             extra_args=extra_args,
             lock_wait=lock_wait,
@@ -126,7 +126,7 @@ class RivetBaseOperator(_RivetTask):
             cwd=cwd,
             single_host=single_host,
         )
-        for name, value in vars(self.settings).items():
+        for name, value in vars(settings).items():
             setattr(self, name, value)
 
     def _config_doc(self, variables: Mapping[str, str] | None = None) -> dict[str, Any]:
