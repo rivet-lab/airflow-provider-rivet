@@ -307,7 +307,10 @@ class _Session:
     def close(self) -> None:
         """Remove the files the steps created, the scratch directory of a diskless worker and the log files past the retention."""
         for path in self.owned:
-            path.unlink(missing_ok=True)
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                self.emit({"event": Event.WARNING, "warning": "cleanup", "text": f"could not remove {path}; remove it by hand"})
         if self.tmp is not None:
             self._drop_tmp()
         else:
@@ -982,6 +985,14 @@ def _plan(s: _Session) -> Outcome:
     target = Path(str(s.req.plan_file))
     remove_stale(target.parent, f"{glob.escape(target.name)}.*.tmp")
     scratch = s.own(target.with_name(f"{target.name}.{s.global_name}.tmp"))
+    try:
+        os.close(os.open(scratch, os.O_WRONLY | os.O_CREAT, 0o600))
+    except OSError as exc:
+        raise PreflightRefusal(
+            Code.PLAN_FILE,
+            f"cannot write {scratch}: [Errno {exc.errno}] {exc.strerror}; give the worker's user write and search permission "
+            f"on {target.parent}, or point `plan_file` at a folder it owns",
+        ) from exc
     argv = [s.pf.binary, "plan", "--config", s.config_for(), "--format", "json", *s.req.extra_args, "--json-errors"]
     step = s.step("plan", argv, stdout_to=scratch)
     error = s.read.classify(step)

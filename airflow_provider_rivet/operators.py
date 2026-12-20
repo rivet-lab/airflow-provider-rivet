@@ -35,6 +35,7 @@ from .connections import (
     build_environment,
     connection_url,
     database_ref,
+    kind_of,
     missing_variable,
     resolve_database,
     with_database,
@@ -56,7 +57,7 @@ from .invocation import (
     warehouse_table,
     worker_environment,
 )
-from .preflight import STATE_URL_ENV, PreflightRefusal, _stat, read_config, resolve_binary
+from .preflight import STATE_URL_ENV, PreflightRefusal, _exists, _stat, read_config, resolve_binary
 from .reading import _json_of
 from .result import BUSY, REFUSED, STOPPED, ErrorObject, error_from_exit, error_text, redact, unstarted
 from .sources import drift, flag_of, skipped_by_init
@@ -783,6 +784,25 @@ class RivetInitOperator(_SourceTask):
         finally:
             conn.close()
 
+    def _warehouse_login(self) -> list[str]:
+        """`--clickhouse-user <login>` of the ClickHouse Connection the task names, when `init_args` name a ClickHouse
+        endpoint and no user: `rivet init` would write `user: default`, and the load would be refused by a server that
+        knows the Connection's login only (#169). The login is no secret."""
+        if not any(a == "--clickhouse-url" or a.startswith("--clickhouse-url=") for a in self.init_args):
+            return []
+        if any(a == "--clickhouse-user" or a.startswith("--clickhouse-user=") for a in self.init_args):
+            return []
+        for conn_id in self.connections:
+            conn = get_connection(conn_id)
+            try:
+                kind = kind_of(conn)
+            except PreflightRefusal:
+                continue
+            if kind == "clickhouse" and getattr(conn, "login", None):
+                self.log.info("rivet init --clickhouse-user %s: the login of Connection `%s`", conn.login, conn_id)
+                return ["--clickhouse-user", str(conn.login)]
+        return []
+
     def _refuse_shared_places(self, doc: Mapping[str, Any], target: Path) -> None:
         """Refuse a config that writes where another config of the folder writes: one bucket prefix (their files mix) or
         one warehouse dataset or database (two sources' tables of one name become one table)."""
@@ -827,7 +847,8 @@ class RivetInitOperator(_SourceTask):
         """`rivet init` and `rivet check` into the draft, then the draft's copy at `target` unless one is there already."""
         work = draft.parent
         mode = ["--mode", "cdc"] if self.mode == "cdc" else []
-        self._rivet(binary, ["init", "--source-env", self.init_source_env, *mode, "-o", str(draft), *self.init_args], env, work)
+        init_args = [*self.init_args, *self._warehouse_login()]
+        self._rivet(binary, ["init", "--source-env", self.init_source_env, *mode, "-o", str(draft), *init_args], env, work)
         self._rivet(binary, ["check", "--config", str(draft)], env, work)
         doc = read_config(str(draft))
         make_shared_folder(target.parent)
@@ -901,14 +922,14 @@ class RivetPreflightOperator(_SourceTask):
         if STATE_URL_ENV in refs:
             state = refs[STATE_URL_ENV]
             out.append(checks.state_tls(self._server(state), state["conn_id"]))
-            out += checks.state(self._server(state), state.get("database"), state["conn_id"])
+            out += checks.state(self._server(state), state.get("database"), state["conn_id"], init_creates=not doc)
         if self.mode == "cdc":
             out += self._source(doc, refs)
             if not doc and binary:
                 out.append(self._baseline(binary, env, state_dir))
         marks = checkpoints(doc, state_dir)
         unmarked = any(mode_of(e) == "cdc" and name_of(e) not in marks for e in entries_of(doc))
-        started = unmarked or any(path.exists() for path in marks.values())
+        started = unmarked or any(_exists(path) for path in marks.values())
         if doc:
             out.append(Check("bucket and dataset", SKIP, "the config exists; the preflight before `init` wrote to them"))
             out.append(self._drift(doc, started))
@@ -1039,7 +1060,30 @@ class RivetPreflightOperator(_SourceTask):
             return Check("rivet check", SKIP, f"{work} could not be made ({exc.strerror or exc}), so it did not run")
         except _InitFailed as failure:
             return Check("rivet check", FAIL, str(failure), "its output is above")
+        refused = self._warehouse_refusal(work / "check.log")
+        if refused:
+            return Check(
+                "rivet check",
+                FAIL,
+                f"{self.config} checks, but the warehouse refused its credentials: {refused}",
+                "set `user:` in the config load block to the warehouse login (`rivet init --clickhouse-user`, or "
+                "`user: ${RIVET_CLICKHOUSE_USER}` with the ClickHouse Connection), then run again",
+            )
         return Check("rivet check", PASS, f"{self.config} checks clean")
+
+    @staticmethod
+    def _warehouse_refusal(log: Path) -> str | None:
+        """The line of a `rivet check` log that says the warehouse answered 401 or 403 or refused the login: rivet exits 0
+        with a warning, and the load would be refused (#169)."""
+        try:
+            lines = log.read_text(errors="replace").splitlines()
+        except OSError:
+            return None
+        for line in lines:
+            low = line.lower()
+            if "could not confirm" in low and any(w in low for w in ("403", "401", "authentication failed", "forbidden")):
+                return redact(line.strip())[:300]
+        return None
 
 
 def _mapping_of(value: Any) -> Mapping[str, Any]:

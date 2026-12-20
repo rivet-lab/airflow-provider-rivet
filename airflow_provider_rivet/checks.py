@@ -83,6 +83,9 @@ def folder(name: str, path: Path, must_exist: bool = False) -> Check:
 
 
 CONNECT_TRIES = 3
+#: Seconds a Google call of the preflight waits for an answer, with no retry: a worker that cannot reach Google says so at once.
+GOOGLE_TIMEOUT = 15
+_DENIED = frozenset({"Forbidden", "Unauthorized", "Unauthenticated", "PermissionDenied", "PermissionError"})
 
 
 def _reach(connect: Callable[[Any], Any], target: Any) -> Any:
@@ -105,8 +108,16 @@ def _optional(*modules: str) -> Any:
     return None
 
 
-def state(server: Any, database: str | None, conn_id: str, connect: Callable[[Any], Any] | None = None) -> list[Check]:
-    """The state database the tasks will use, by name and server, and whether it exists or can be created."""
+def state(
+    server: Any,
+    database: str | None,
+    conn_id: str,
+    connect: Callable[[Any], Any] | None = None,
+    init_creates: bool = True,
+) -> list[Check]:
+    """The state database the tasks will use, by name and server, and whether it exists or can be created. A DAG whose
+    config exists has no `init` task (`init_creates` False), so nothing creates a missing database: a FAIL with the
+    command."""
     target = database or server.schema or server.login
     where = f"`{target}` on {server.host}:{server.port or 5432} (Connection `{conn_id}`)"
     name = "state database"
@@ -145,8 +156,17 @@ def state(server: Any, database: str | None, conn_id: str, connect: Callable[[An
         db.close()
     if exists:
         return [Check(name, PASS, f"{where} exists; every task of this source reads and writes its state there")]
-    if database and can_create:
+    if database and can_create and init_creates:
         return [Check(name, PASS, f"{where} does not exist yet; `init` creates it (the role may CREATEDB)")]
+    if database and can_create:
+        return [
+            Check(
+                name,
+                FAIL,
+                f"{where} does not exist, and the config exists, so this DAG has no `init` task to create it",
+                f'create it once: CREATE DATABASE "{target}"; (on the server of Connection `{conn_id}`)',
+            )
+        ]
     if can_create:
         return [
             Check(
@@ -420,6 +440,21 @@ def _credentials_failed(name: str, key_file: str | None, exc: Exception) -> Chec
     )
 
 
+def _denied(exc: Exception) -> bool:
+    """Whether Google (or the key) refused the call, as against a network or service failure."""
+    return type(exc).__name__ in _DENIED or getattr(exc, "code", None) in (401, 403)
+
+
+def _reach_advice(exc: Exception, role_fix: str, where: str) -> str:
+    """What to do about a failed Google call: the role for a refusal, the network or endpoint for anything else."""
+    if _denied(exc):
+        return role_fix
+    return (
+        f"the worker cannot reach {where}: check its network, proxy and DNS to the Google endpoint (or `STORAGE_EMULATOR_HOST` "
+        "for an emulator), then run again; no IAM role is involved"
+    )
+
+
 def gcs(bucket: str, prefix: str, client: Any = None, key_file: str | None = None) -> tuple[list[Check], str | None]:
     """Write, list and delete a small object under the stream's prefix, as rivet will; the bucket's location."""
     name = f"gcs gs://{bucket}/{prefix}"
@@ -433,14 +468,14 @@ def gcs(bucket: str, prefix: str, client: Any = None, key_file: str | None = Non
                 Check(name, SKIP, "google-cloud-storage is not installed", f"run by hand: gcloud storage ls gs://{bucket}/")
             ], None
     try:
-        handle = client.lookup_bucket(bucket)
+        handle = client.lookup_bucket(bucket, timeout=GOOGLE_TIMEOUT, retry=None)
     except Exception as exc:
         return [
             Check(
                 name,
                 FAIL,
                 f"cannot read the bucket ({type(exc).__name__}: {exc})",
-                "grant the worker's identity roles/storage.objectAdmin on it",
+                _reach_advice(exc, "grant the worker's identity roles/storage.objectAdmin on it", "storage.googleapis.com"),
             )
         ], None
     if handle is None:
@@ -451,16 +486,18 @@ def gcs(bucket: str, prefix: str, client: Any = None, key_file: str | None = Non
         ], None
     blob = handle.blob(f"{prefix}.rivet-airflow-preflight-{uuid.uuid4().hex}")
     try:
-        blob.upload_from_string(b"")
-        list(client.list_blobs(bucket, prefix=prefix, max_results=1))
-        blob.delete()
+        blob.upload_from_string(b"", timeout=GOOGLE_TIMEOUT)
+        list(client.list_blobs(bucket, prefix=prefix, max_results=1, timeout=GOOGLE_TIMEOUT))
+        blob.delete(timeout=GOOGLE_TIMEOUT)
     except Exception as exc:
         return [
             Check(
                 name,
                 FAIL,
                 f"cannot write, list and delete there ({type(exc).__name__}: {exc})",
-                "grant the worker's identity roles/storage.objectAdmin on the bucket",
+                _reach_advice(
+                    exc, "grant the worker's identity roles/storage.objectAdmin on the bucket", "storage.googleapis.com"
+                ),
             )
         ], handle.location
     return [Check(name, PASS, f"exists in {handle.location}; an object was written, listed and deleted")], handle.location
@@ -479,7 +516,7 @@ def bigquery(
         if client is None:
             return [Check(name, SKIP, "google-cloud-bigquery is not installed", f"run by hand: bq show {project}:{dataset}")]
     try:
-        ds = client.get_dataset(f"{project}.{dataset}")
+        ds = client.get_dataset(f"{project}.{dataset}", timeout=GOOGLE_TIMEOUT, retry=None)
     except Exception as exc:
         missing = type(exc).__name__ == "NotFound"
         return [
@@ -489,7 +526,7 @@ def bigquery(
                 "the dataset does not exist" if missing else f"cannot read it ({type(exc).__name__}: {exc})",
                 f"bq mk --dataset --location=<the bucket's> {project}:{dataset}"
                 if missing
-                else "grant roles/bigquery.dataEditor and roles/bigquery.jobUser",
+                else _reach_advice(exc, "grant roles/bigquery.dataEditor and roles/bigquery.jobUser", "bigquery.googleapis.com"),
             )
         ]
     out = []
@@ -504,14 +541,20 @@ def bigquery(
         )
     table = f"{project}.{dataset}._rivet_airflow_preflight_{uuid.uuid4().hex[:12]}"
     try:
-        client.query(f"CREATE TABLE `{table}` (id INT64); DROP TABLE `{table}`;").result()
+        client.query(f"CREATE TABLE `{table}` (id INT64); DROP TABLE `{table}`;", timeout=GOOGLE_TIMEOUT, retry=None).result(
+            timeout=GOOGLE_TIMEOUT
+        )
     except Exception as exc:
         out.append(
             Check(
                 name,
                 FAIL,
                 f"cannot create and drop a table there ({type(exc).__name__}: {exc})",
-                "grant roles/bigquery.dataEditor on the dataset and roles/bigquery.jobUser on the project",
+                _reach_advice(
+                    exc,
+                    "grant roles/bigquery.dataEditor on the dataset and roles/bigquery.jobUser on the project",
+                    "bigquery.googleapis.com",
+                ),
             )
         )
         return out

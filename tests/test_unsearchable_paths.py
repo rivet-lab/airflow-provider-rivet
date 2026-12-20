@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -104,3 +105,31 @@ def test_a_crash_ledger_the_worker_cannot_stat_grants_no_retry_and_names_the_ref
     assert allowed is False
     assert why == f"crashed ledger {ledger} cannot be written (PreflightRefusal): no crash retry is granted"
     assert ledger.read_text() == "[[1, 3]]"
+
+
+def test_a_plan_file_folder_the_worker_cannot_write_is_a_coded_refusal_and_the_cleanup_hides_nothing(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = rig.tmp / "plans" / "pg.plan.json"
+    target.parent.mkdir()
+    real_open, real_unlink = os.open, Path.unlink
+
+    def no_open(path: Any, *args: Any, **kwargs: Any) -> int:
+        if str(path).startswith(str(target.parent)):
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return real_open(path, *args, **kwargs)
+
+    def no_unlink(self: Path, *args: Any, **kwargs: Any) -> None:
+        if self.parent == target.parent:
+            raise PermissionError(errno.EACCES, "Permission denied", str(self))
+        real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", no_open)
+    monkeypatch.setattr(Path, "unlink", no_unlink)
+    exc, ti = rig.run(rig.operator(RivetPlanOperator, plan_file=str(target)))
+    assert isinstance(exc, AirflowFailException) and not rig.calls()
+    assert ti.store[("task", "return_value")]["preflight_refusal"] == "RIVET_AIRFLOW_PLAN_FILE"
+    text = rig.events("rivet.refused")[-1]["text"]
+    assert f"cannot write {target.parent}" in text and "[Errno 13] Permission denied" in text
+    assert f"give the worker's user write and search permission on {target.parent}" in text
+    assert any("could not remove" in e.get("text", "") for e in rig.events("rivet.warning"))

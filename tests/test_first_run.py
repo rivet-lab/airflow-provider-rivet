@@ -253,6 +253,19 @@ def test_the_state_database_check_says_whether_it_exists_or_can_be_created(answe
         assert found.fix == 'CREATE DATABASE "rivet_state_shop"; or ALTER ROLE rivet CREATEDB;'
 
 
+def test_a_missing_state_database_beside_an_existing_config_is_a_fail_with_the_command_not_an_init_that_is_not_there() -> None:
+    answers = {EXISTS: None, CREATEDB: (True,)}
+    (found,) = checks.state(SERVER, "rivet_state_shop", "rivet_state", connect=lambda _: db_of(answers), init_creates=False)
+    assert found.status == FAIL
+    assert found.detail == (
+        "`rivet_state_shop` on pg:5432 (Connection `rivet_state`) does not exist, and the config exists, so this DAG has "
+        "no `init` task to create it"
+    )
+    assert found.fix == 'create it once: CREATE DATABASE "rivet_state_shop"; (on the server of Connection `rivet_state`)'
+    (before,) = checks.state(SERVER, "rivet_state_shop", "rivet_state", connect=lambda _: db_of(answers))
+    assert before.status == PASS and "`init` creates it" in before.detail
+
+
 def test_a_connection_with_no_schema_names_the_database_postgres_picks_for_its_login() -> None:
     nameless = types.SimpleNamespace(host="pg", port=None, schema=None, login="rivet")
     (found,) = checks.state(nameless, None, "rivet_state", connect=lambda _: db_of({EXISTS: None, CREATEDB: (False,)}))
@@ -499,12 +512,12 @@ class Blob:
     def __init__(self, bucket: Bucket, name: str) -> None:
         self.bucket, self.name = bucket, name
 
-    def upload_from_string(self, data: bytes) -> None:
+    def upload_from_string(self, data: bytes, timeout: float | None = None) -> None:
         if self.bucket.read_only:
             raise PermissionError("403 storage.objects.create denied")
         self.bucket.objects.add(self.name)
 
-    def delete(self) -> None:
+    def delete(self, timeout: float | None = None) -> None:
         self.bucket.objects.discard(self.name)
 
 
@@ -520,10 +533,10 @@ class Storage:
     def __init__(self, bucket: Bucket | None) -> None:
         self.bucket = bucket
 
-    def lookup_bucket(self, name: str) -> Bucket | None:
+    def lookup_bucket(self, name: str, timeout: float | None = None, retry: Any = None) -> Bucket | None:
         return self.bucket
 
-    def list_blobs(self, name: str, prefix: str, max_results: int) -> list:
+    def list_blobs(self, name: str, prefix: str, max_results: int, timeout: float | None = None) -> list:
         return []
 
 
@@ -553,16 +566,55 @@ class BigQuery:
     def __init__(self, location: str | None, ddl_error: Exception | None = None) -> None:
         self.location, self.ddl_error, self.sql = location, ddl_error, []
 
-    def get_dataset(self, ref: str) -> Any:
+    def get_dataset(self, ref: str, timeout: float | None = None, retry: Any = None) -> Any:
         if self.location is None:
             raise NotFound(ref)
         return types.SimpleNamespace(location=self.location)
 
-    def query(self, sql: str) -> Any:
+    def query(self, sql: str, timeout: float | None = None, retry: Any = None) -> Any:
         self.sql.append(sql)
         if self.ddl_error:
             raise self.ddl_error
-        return types.SimpleNamespace(result=lambda: None)
+        return types.SimpleNamespace(result=lambda timeout=None: None)
+
+
+class Forbidden(Exception):
+    code = 403
+
+
+def test_a_network_failure_of_the_gcs_check_names_the_network_and_no_iam_role_and_a_refusal_keeps_the_role() -> None:
+    class Down(Storage):
+        def __init__(self, error: Exception) -> None:
+            super().__init__(Bucket("US"))
+            self.error, self.asked = error, {}
+
+        def lookup_bucket(self, name: str, timeout: float | None = None, retry: Any = None) -> Bucket | None:
+            self.asked = {"timeout": timeout, "retry": retry}
+            raise self.error
+
+    reset = Down(ConnectionResetError(54, "Connection reset by peer"))
+    (found,), _ = checks.gcs("b", "p/", client=reset)
+    assert found.status == FAIL and "ConnectionResetError" in found.detail
+    assert reset.asked == {"timeout": checks.GOOGLE_TIMEOUT, "retry": None} and checks.GOOGLE_TIMEOUT <= 20
+    assert found.fix.startswith("the worker cannot reach storage.googleapis.com") and "no IAM role is involved" in found.fix
+    assert "roles/storage" not in found.fix
+    (denied,), _ = checks.gcs("b", "p/", client=Down(Forbidden("403 Forbidden")))
+    assert denied.fix == "grant the worker's identity roles/storage.objectAdmin on it"
+
+
+def test_a_network_failure_of_the_bigquery_check_names_the_network_and_a_refusal_keeps_the_roles() -> None:
+    class Down(BigQuery):
+        def get_dataset(self, ref: str, timeout: float | None = None, retry: Any = None) -> Any:
+            raise self.down
+
+    reset = Down("us")
+    reset.down = TimeoutError("timed out")
+    (found,) = checks.bigquery("p", "d", None, client=reset)
+    assert found.status == FAIL and found.fix.startswith("the worker cannot reach bigquery.googleapis.com")
+    refused = Down("us")
+    refused.down = Forbidden("403")
+    (found,) = checks.bigquery("p", "d", None, client=refused)
+    assert found.fix == "grant roles/bigquery.dataEditor and roles/bigquery.jobUser"
 
 
 def test_a_dataset_in_the_buckets_location_passes_after_a_table_is_created_and_dropped() -> None:
@@ -946,6 +998,87 @@ def test_a_batch_source_s_drift_is_a_warning_that_never_advises_moving_a_loaded_
         env_from_connections={"RIVET_SOURCE_URL": {"conn_id": "shop", "odbc_ini": str(init.tmp / "odbc.ini")}},
     )
     assert cdc._drift(yaml.safe_load(CDC_CONFIG.format(env="RIVET_SOURCE_URL")), started=False).status == FAIL
+
+
+def test_a_checkpoint_folder_the_worker_cannot_search_is_a_coded_refusal_of_the_preflight_task(
+    init: Init, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staging_calls(monkeypatch)
+    init.run()
+    checkpoint = init.tmp / "state" / "shop" / "cdc" / "shop_cdc.ckpt"
+    real = Path.stat
+
+    def denied(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if self == checkpoint:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", denied)
+    out = preflight(init, monkeypatch)
+    assert isinstance(out, AirflowFailException), out
+    assert "RIVET_AIRFLOW_STATE_UNREADABLE" in str(out)
+    assert f"cannot tell whether {checkpoint} exists: [Errno 13] Permission denied" in str(out)
+
+
+def clickhouse_login_connection(monkeypatch: pytest.MonkeyPatch, login: str | None = "rivet") -> None:
+    ch = connection("rivet_ch", "clickhouse")
+    ch.login = login
+    lookup(monkeypatch, {"rivet_ch": ch, "shop": connection("shop", "mysql")})
+
+
+def test_init_gives_rivet_the_login_of_the_clickhouse_connection_instead_of_default(
+    init: Init, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clickhouse_login_connection(monkeypatch)
+    args = ["--clickhouse-url", "http://ch:8123", "--clickhouse-database", "shop", "--tls", "disable"]
+    init.run(init_args=args, connections=["rivet_ch"])
+    argv = init.calls()[0]["argv"]
+    assert argv[-2:] == ["--clickhouse-user", "rivet"] and argv[-2 - len(args) : -2] == args
+
+
+@pytest.mark.parametrize(
+    ("args", "connections", "login"),
+    [
+        (["--clickhouse-url", "http://ch:8123", "--clickhouse-user", "mine"], ["rivet_ch"], "rivet"),
+        (["--clickhouse-url=http://ch:8123", "--clickhouse-user=mine"], ["rivet_ch"], "rivet"),
+        (["--tls", "disable"], ["rivet_ch"], "rivet"),
+        (["--clickhouse-url", "http://ch:8123"], [], "rivet"),
+        (["--clickhouse-url", "http://ch:8123"], ["rivet_ch"], None),
+    ],
+)
+def test_init_adds_no_clickhouse_user_when_the_args_name_one_name_no_clickhouse_or_the_connection_has_no_login(
+    init: Init, monkeypatch: pytest.MonkeyPatch, args: list[str], connections: list[str], login: str | None
+) -> None:
+    clickhouse_login_connection(monkeypatch, login)
+    init.run(init_args=args, connections=connections)
+    argv = init.calls()[0]["argv"]
+    assert [a for a in argv if a.startswith("--clickhouse-user")] == [a for a in args if a.startswith("--clickhouse-user")]
+
+
+def test_a_warehouse_that_refuses_the_configs_login_is_a_failed_rivet_check_even_though_rivet_exits_zero(
+    init: Init, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staging_calls(monkeypatch)
+    init.run(init_args=["--tls", "disable"])
+    init.spec(
+        yaml=init.config.read_text(),
+        check_warning="WARN rivet::load] check: could not confirm ClickHouse database `shop` exists (HTTP 403 Forbidden, default: Authentication failed)",
+    )
+    out = preflight(init, monkeypatch)
+    assert isinstance(out, AirflowFailException), out
+    assert "failed: rivet check" in str(out)
+
+
+def test_a_clean_check_log_passes_and_a_warning_about_something_else_does_not_fail(tmp_path: Path) -> None:
+    log = tmp_path / "check.log"
+    log.write_text("WARN rivet::load] check: could not confirm database `shop` exists (connection timed out)\nok\n")
+    assert RivetPreflightOperator._warehouse_refusal(log) is None
+    assert RivetPreflightOperator._warehouse_refusal(tmp_path / "missing.log") is None
+    log.write_text("x\nWARN check: could not confirm ClickHouse database `d` exists (HTTP 403 Forbidden)\n")
+    assert (
+        RivetPreflightOperator._warehouse_refusal(log)
+        == "WARN check: could not confirm ClickHouse database `d` exists (HTTP 403 Forbidden)"
+    )
 
 
 def test_a_stream_whose_config_names_no_checkpoint_only_warns_of_drift(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
