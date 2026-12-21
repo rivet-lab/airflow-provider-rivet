@@ -64,7 +64,9 @@ class RivetPreflightOperator(_SourceTask):
         payload = {"command": self.command, "decision": "fail" if bad else "pass", "checks": [c.line() for c in found]}
         if bad:
             text = f"preflight: {len(bad)} check(s) failed: {'; '.join(c.name for c in bad)}; each line above says what to change"
-            self._fail(ti, {**payload, "error": _refusal().to_xcom(), "units": []}, text, retry=False)
+            self._fail(
+                ti, {**payload, "error": _refusal().to_xcom(), "units": []}, text, retry=False
+            )  # pragma: no mutate - `retry` is read as a truth value
         return payload
 
     def _checks(self, env: Mapping[str, str]) -> list[Check]:
@@ -142,7 +144,9 @@ class RivetPreflightOperator(_SourceTask):
             err.unlink(missing_ok=True)
         if not isinstance(doc, Mapping):
             for line in lines[-20:]:
-                self.log.info("%s", line)
+                self.log.info(
+                    "%s", line
+                )  # pragma: no mutate - info(line) is the same line: a logger formats no message given no args
             return Check(
                 "baseline",
                 WARN,

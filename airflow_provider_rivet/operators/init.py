@@ -175,6 +175,8 @@ class RivetInitOperator(_SourceTask):
             staged.unlink(missing_ok=True)
         exports = exports_written(doc)
         for e in exports:
-            self.log.info("%s", export_line(e))
+            self.log.info(
+                "%s", export_line(e)
+            )  # pragma: no mutate - info(line) is the same line: a logger formats no message given no args
         self.log.info("%s written; the next DAG parse replaces this task with the rivet tasks it describes", target)
         return {"config": str(target), "written": True, "exports": exports}

@@ -102,7 +102,7 @@ def no_source_entry(name: str) -> list[Check]:
 
 def source_checks(conn: Any, conn_id: str, doc: Mapping[str, Any], init_args: Sequence[str]) -> list[Check]:
     """The source's CDC settings, read with the Connection its tasks read it with."""
-    kind = str(getattr(conn, "conn_type", "") or "")
+    kind = str(getattr(conn, "conn_type", "") or "")  # pragma: no mutate - "" and None both read as no type
     if kind == "mysql":
         tls = mapping_of(mapping_of(doc.get("source")).get("tls"))
         mode = str(text_of(tls.get("mode")) or "verify-full") if tls else value_of(init_args, "--tls")
