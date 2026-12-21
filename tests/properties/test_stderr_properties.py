@@ -11,7 +11,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from airflow_provider_rivet import stderr
-from airflow_provider_rivet.invocation import _error_line
+from airflow_provider_rivet.invocation.errorline import _error_line
 from airflow_provider_rivet.result import error_from_line
 from airflow_provider_rivet.stderr import lines_of, tail_lines
 

@@ -20,7 +20,7 @@ from .result import SUBCOMMAND
 from .source_key import source_identity
 
 if TYPE_CHECKING:
-    from .invocation import _Session
+    from .invocation.session import _Session
 
 LOCK_POLL = 0.2
 BUSY_CODE = Code.EXPORT_BUSY

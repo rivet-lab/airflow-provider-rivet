@@ -1,6 +1,6 @@
 """The config side of an invocation at its edges: query files copied beside a config's copy (and every refusal's
 text), a plan's wave layout, and a foreign sealed plan.
-Mutant ids are the mutmut names of airflow_provider_rivet/invocation.py."""
+Mutant ids are the mutmut names of airflow_provider_rivet/invocation/."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from airflow_provider_rivet import invocation
+from airflow_provider_rivet.invocation import plans, queryfiles
 from airflow_provider_rivet.preflight import PreflightRefusal
 
 # --- query files ----------------------------------------------------------------------------------------------------
@@ -20,7 +21,7 @@ def copy(tmp_path: Path, exports: list, touched: str | None = None) -> Path:
     folder = tmp_path / "copies"
     folder.mkdir(exist_ok=True)
     config = tmp_path / "src" / "rivet.yaml"
-    invocation._copy_query_files({"exports": exports}, config, config, folder, touched)
+    queryfiles._copy_query_files({"exports": exports}, config, config, folder, touched)
     return folder
 
 
@@ -73,12 +74,12 @@ def test_a_query_file_path_another_config_directory_claimed_is_refused(tmp_path:
     """_copy_query_files 61: the owners file names another directory for this relative path."""
     folder = tmp_path / "copies"
     folder.mkdir()
-    (folder / invocation.QUERY_OWNERS).write_text(json.dumps({"sql/a.sql": "/elsewhere"}))
+    (folder / queryfiles.QUERY_OWNERS).write_text(json.dumps({"sql/a.sql": "/elsewhere"}))
     head = f"[RIVET_AIRFLOW_QUERY_FILE] export `e` of {src / 'rivet.yaml'}: query_file `sql/a.sql`"
     assert refusal(tmp_path, [{"name": "e", "query_file": "sql/a.sql"}]) == (
         f"{head} is already used in {folder} by a config of /elsewhere; two config directories that share a state "
         "directory cannot use one relative path: give them separate state directories. If /elsewhere is this config "
-        f"under an earlier revision, or is gone, delete {folder / invocation.QUERY_OWNERS}: the next task claims the path"
+        f"under an earlier revision, or is gone, delete {folder / queryfiles.QUERY_OWNERS}: the next task claims the path"
     )
 
 
@@ -86,7 +87,7 @@ def test_the_owners_file_is_written_with_sorted_keys(tmp_path: Path, src: Path) 
     """_copy_query_files 83/85/86: claimed in config order b, a; written sorted."""
     folder = copy(tmp_path, [{"name": "b", "query_file": "sql/b.sql"}, {"name": "a", "query_file": "sql/a.sql"}])
     owners = {"sql/a.sql": str(src), "sql/b.sql": str(src)}
-    assert (folder / invocation.QUERY_OWNERS).read_text() == json.dumps(owners, sort_keys=True)
+    assert (folder / queryfiles.QUERY_OWNERS).read_text() == json.dumps(owners, sort_keys=True)
 
 
 # --- the plan's waves -----------------------------------------------------------------------------------------------
@@ -144,7 +145,7 @@ def test_a_sealed_plan_of_another_export_is_refused_and_says_so(tmp_path: Path) 
     artifact = tmp_path / "p.json"
     artifact.write_text(json.dumps({"export_name": "users", "config_path": str(config)}))
     with pytest.raises(PreflightRefusal) as refused:
-        invocation._refuse_foreign_artifact(artifact, "orders", str(config))
+        plans._refuse_foreign_artifact(artifact, "orders", str(config))
     assert str(refused.value) == (
         f"[RIVET_AIRFLOW_PLAN_ARTIFACT_FOREIGN] the sealed plan artifact {artifact} records export `users` of config "
         f"`{config}`, and this task applies export `orders` of config `{config}`: applying it would extract something "

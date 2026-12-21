@@ -12,7 +12,7 @@ rules:
         date: 2026-11-02
         reason: "reads the operator's `rivet plan --format json` file, not stderr"
         closes: "a plan reader in reading.py beside `_json_of`"
-      - at: airflow_provider_rivet/invocation.py::crashed_retry_allowed
+      - at: airflow_provider_rivet/invocation/ledger.py::crashed_retry_allowed
         count: 1
         date: 2026-11-02
         reason: "reads the crash ledger, a JSON file of tries, not stderr"
@@ -61,8 +61,13 @@ rules:
     scope: [airflow_provider_rivet]
     allowed: [airflow_provider_rivet/exports.py]
     exceptions:
-      - at: airflow_provider_rivet/invocation.py::*
-        count: 2
+      - at: airflow_provider_rivet/invocation/plans.py::_plan_inputs
+        count: 1
+        date: 2026-11-02
+        reason: "reads an export entry's name or query file beside exports.py"
+        closes: "`exports.name_of` and one query-file reader (seams-6)"
+      - at: airflow_provider_rivet/invocation/queryfiles.py::_copy_query_files
+        count: 1
         date: 2026-11-02
         reason: "reads an export entry's name or query file beside exports.py"
         closes: "`exports.name_of` and one query-file reader (seams-6)"
