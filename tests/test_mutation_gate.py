@@ -235,3 +235,45 @@ def test_gate_pr_passes_a_shard_that_has_no_mutants_and_fails_any_other_mutmut_e
     _gate_pr_setup(monkeypatch, [f"{PKG}.mod.x_f__mutmut_*"], {}, returncode=2, stdout="boom")
     assert gate.gate_pr("main", None) == 1
     assert "mutmut run exited 2" in capsys.readouterr().out
+
+
+def _mutants_of(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, original: str, mutant: str) -> str:
+    folder = tmp_path / "mutants" / gate.PACKAGE
+    folder.mkdir(parents=True)
+    (folder / "mod.py").write_text(f"def x_f__mutmut_orig():\n{original}\ndef x_f__mutmut_1():\n{mutant}\n")
+    monkeypatch.setattr(gate, "ROOT", tmp_path)
+    return f"{gate.PACKAGE}.mod.x_f__mutmut_1"
+
+
+@pytest.mark.parametrize(
+    ("original", "mutant", "words_only"),
+    [
+        ('    return "cannot read the file"', '    return "XXcannot read the fileXX"', True),
+        ('    return "cannot read the file"', '    return "CANNOT READ THE FILE"', True),
+        ('    return f"cannot read {x}"', '    return f"XXcannot read XX{x}"', True),
+        ('    return "fail"', '    return "XXfailXX"', False),
+        ('    return "cannot read"', "    return None", False),
+        ('    return "a b" + x', '    return "a b" - x', False),
+        ('    return "a b"', '    return "a b"', False),
+    ],
+)
+def test_text_only_is_true_for_a_mutant_that_rewrites_the_words_of_a_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, original: str, mutant: str, words_only: bool
+) -> None:
+    assert gate.text_only(_mutants_of(tmp_path, monkeypatch, original, mutant)) is words_only
+
+
+def test_text_only_is_false_when_the_mutant_is_not_in_the_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gate, "ROOT", tmp_path)
+    assert gate.text_only(f"{gate.PACKAGE}.mod.x_f__mutmut_1") is False
+
+
+def test_gate_pr_lists_but_does_not_fail_a_survivor_that_only_rewrites_a_message(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    _gate_pr_setup(monkeypatch, [f"{PKG}.mod.x_f__mutmut_*"], {"1": 5, "3": 5})
+    monkeypatch.setattr(gate, "text_only", lambda name: name.endswith("1"))
+    assert gate.gate_pr("main", None) == 1
+    out = capsys.readouterr().out
+    assert "1 mutant(s) on changed lines not killed" in out and f"  timeout    {PKG}.mod.x_f__mutmut_3" in out
+    assert f"survived   {PKG}.mod.x_f__mutmut_1  (rewrites only the words of a message; not held to a test)" in out
