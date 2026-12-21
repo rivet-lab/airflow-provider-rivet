@@ -91,11 +91,12 @@ RIVET_PG_URL=postgresql://rivet:rivet@127.0.0.1:5432/rivet RIVET_PG_CDC_URL=post
 
 With `--clickhouse` the same DAGs extract to the stand's MinIO (bucket `rivet-smoke`) and load into the stand's ClickHouse (a fresh
 database per DAG, `smoke_batch` and `smoke_cdc`); each ClickHouse table is read back as Parquet and fingerprinted against the
-source (a CDC table through its view, without deleted keys). It needs `RIVET_CLICKHOUSE_PASSWORD`; `RIVET_CLICKHOUSE_URL` defaults to
-`http://127.0.0.1:8123`.
+source (a CDC table through its view, without deleted keys). It needs `RIVET_CLICKHOUSE_URL`, `RIVET_CLICKHOUSE_PASSWORD` and `RIVET_SMOKE_MINIO_ENDPOINT` (the MinIO address rivet
+writes to from the host) and refuses to run without them: a default port may be a tunnel to another host. The address
+ClickHouse reads MinIO at is the named collection `rivet_stand_minio`'s own.
 
 ```bash
-RIVET_CLICKHOUSE_PASSWORD=rivet RIVET_CLICKHOUSE_URL=http://127.0.0.1:8123 <the two URLs above> uv run --group gate python dev/smoke.py --clickhouse
+RIVET_CLICKHOUSE_PASSWORD=rivet RIVET_CLICKHOUSE_URL=http://127.0.0.1:8123 RIVET_SMOKE_MINIO_ENDPOINT=http://127.0.0.1:9000 <the two URLs above> uv run --group gate python dev/smoke.py --clickhouse
 ```
 
 ## Live gate

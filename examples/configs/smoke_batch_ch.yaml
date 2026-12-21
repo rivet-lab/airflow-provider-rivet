@@ -10,18 +10,18 @@ exports:
     query: SELECT id, name, email, age, balance, is_active, created_at, updated_at FROM users
     mode: full
     format: parquet
-    destination: { type: s3, bucket: rivet-smoke, prefix: "${RIVET_SMOKE_RUN}/batch/users/", region: us-east-1, endpoint: "http://127.0.0.1:9000", access_key_env: RIVET_TEST_MINIO_AK, secret_key_env: RIVET_TEST_MINIO_SK }
+    destination: { type: s3, bucket: rivet-smoke, prefix: "${RIVET_SMOKE_RUN}/batch/users/", region: us-east-1, endpoint: "${RIVET_SMOKE_MINIO_ENDPOINT}", access_key_env: RIVET_TEST_MINIO_AK, secret_key_env: RIVET_TEST_MINIO_SK }
   - name: orders
     query: SELECT id, user_id, product, quantity, price, status, ordered_at, updated_at FROM orders
     mode: incremental
     cursor_column: updated_at
     format: parquet
-    destination: { type: s3, bucket: rivet-smoke, prefix: "${RIVET_SMOKE_RUN}/batch/orders/", region: us-east-1, endpoint: "http://127.0.0.1:9000", access_key_env: RIVET_TEST_MINIO_AK, secret_key_env: RIVET_TEST_MINIO_SK }
+    destination: { type: s3, bucket: rivet-smoke, prefix: "${RIVET_SMOKE_RUN}/batch/orders/", region: us-east-1, endpoint: "${RIVET_SMOKE_MINIO_ENDPOINT}", access_key_env: RIVET_TEST_MINIO_AK, secret_key_env: RIVET_TEST_MINIO_SK }
   - name: events
     query: SELECT id, user_id, event_type, created_at FROM events
     mode: full
     format: parquet
-    destination: { type: s3, bucket: rivet-smoke, prefix: "${RIVET_SMOKE_RUN}/batch/events/", region: us-east-1, endpoint: "http://127.0.0.1:9000", access_key_env: RIVET_TEST_MINIO_AK, secret_key_env: RIVET_TEST_MINIO_SK }
+    destination: { type: s3, bucket: rivet-smoke, prefix: "${RIVET_SMOKE_RUN}/batch/events/", region: us-east-1, endpoint: "${RIVET_SMOKE_MINIO_ENDPOINT}", access_key_env: RIVET_TEST_MINIO_AK, secret_key_env: RIVET_TEST_MINIO_SK }
 
 load:
   target: clickhouse

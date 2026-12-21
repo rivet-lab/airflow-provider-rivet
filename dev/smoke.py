@@ -10,6 +10,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -21,16 +22,15 @@ OUTPUTS = {"rivet_smoke_batch": "{table}", "rivet_smoke_cdc": "smoke_cdc/{table}
 SOURCE_URL_ENV = {"rivet_smoke_batch": "RIVET_PG_URL", "rivet_smoke_cdc": "RIVET_PG_CDC_URL"}
 VERIFY_EXPORT = Path("dev") / "correctness" / "verify_export.py"
 KEY = "id"
-CH_URL = "http://127.0.0.1:8123"
 CH_USER = "rivet"
-MINIO_PORT = "9000"
+REQUIRED_ENV = ("RIVET_CLICKHOUSE_URL", "RIVET_CLICKHOUSE_PASSWORD", "RIVET_SMOKE_MINIO_ENDPOINT")
 BUCKET = "rivet-smoke"
 CH_VIEW_FILTER = {"rivet_smoke_batch": "", "rivet_smoke_cdc": " WHERE NOT __is_deleted"}
 
 
 def clickhouse(sql: str, fmt: str | None = None) -> bytes:
     """One statement over ClickHouse's HTTP interface, as the stand's `rivet` user; the response body."""
-    url = os.environ.get("RIVET_CLICKHOUSE_URL", CH_URL)
+    url = os.environ["RIVET_CLICKHOUSE_URL"]
     body = (sql + (f" FORMAT {fmt}" if fmt else "")).encode()
     auth = base64.b64encode(f"{CH_USER}:{os.environ['RIVET_CLICKHOUSE_PASSWORD']}".encode()).decode()
     request = urllib.request.Request(url, data=body, headers={"Authorization": f"Basic {auth}"})
@@ -44,12 +44,12 @@ def prepare_stand(dag_ids: list[str]) -> None:
         database = f"smoke_{dag_id.removeprefix('rivet_smoke_')}"
         clickhouse(f"DROP DATABASE IF EXISTS {database}")
         clickhouse(f"CREATE DATABASE {database}")
-    container = subprocess.run(
-        ["docker", "ps", "--filter", f"publish={MINIO_PORT}", "--format", "{{.Names}}"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.split()[0]
+    port = str(urllib.parse.urlparse(os.environ["RIVET_SMOKE_MINIO_ENDPOINT"]).port)
+    filters = ["docker", "ps", "--filter", f"publish={port}", "--format", "{{.Names}}"]
+    containers = subprocess.run(filters, check=True, capture_output=True, text=True).stdout.split()
+    if len(containers) != 1:
+        raise SystemExit(f"smoke: {len(containers)} containers publish host port {port}, expected the stand's MinIO alone")
+    container = containers[0]
     alias = "mc alias set local http://127.0.0.1:9000 minioadmin minioadmin >/dev/null"
     subprocess.run(["docker", "exec", container, "sh", "-c", f"{alias} && mc mb --ignore-existing local/{BUCKET}"], check=True)
 
@@ -137,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--clickhouse",
         action="store_true",
-        help="extract to the stand's MinIO and load into its ClickHouse (needs RIVET_CLICKHOUSE_PASSWORD), then compare the ClickHouse tables with the source",
+        help="extract to the stand's MinIO and load into its ClickHouse (needs RIVET_CLICKHOUSE_URL, RIVET_CLICKHOUSE_PASSWORD and RIVET_SMOKE_MINIO_ENDPOINT), then compare the ClickHouse tables with the source",
     )
     args = ap.parse_args(argv)
     state_dir = (args.state_dir or Path(tempfile.mkdtemp(prefix="rivet-smoke-"))).resolve()
@@ -146,8 +146,12 @@ def main(argv: list[str] | None = None) -> int:
         (state_dir / sub).mkdir(exist_ok=True)
     os.environ["RIVET_EXAMPLE_STATE_DIR"] = str(state_dir)
     if args.clickhouse:
+        unset = [name for name in REQUIRED_ENV if not os.environ.get(name)]
+        if unset:
+            ap.error(
+                f"--clickhouse needs {', '.join(unset)} set explicitly: a port on this machine may be a tunnel to another host"
+            )
         os.environ.update(RIVET_EXAMPLE_LOAD="1", RIVET_SMOKE_RUN=secrets.token_hex(4))
-        os.environ.setdefault("RIVET_CLICKHOUSE_URL", CH_URL)
         os.environ.setdefault("RIVET_TEST_MINIO_AK", "minioadmin")
         os.environ.setdefault("RIVET_TEST_MINIO_SK", "minioadmin")
         prepare_stand(list(OUTPUTS))
