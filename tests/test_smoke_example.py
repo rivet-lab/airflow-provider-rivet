@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -75,3 +77,17 @@ def test_the_rendered_configs_hold_no_placeholder_and_the_example_reads_them(
         text = (tmp_path / "configs" / f"smoke_{kind}_ch.yaml").read_text()
         assert "${" not in text and 'endpoint: "http://127.0.0.1:9100"' in text and "ab12/" in text
         assert os.environ[f"RIVET_EXAMPLE_SMOKE_{kind.upper()}_CONFIG"] == str(tmp_path / "configs" / f"smoke_{kind}_ch.yaml")
+
+
+def test_the_fingerprint_comes_from_rivets_verify_export_in_the_rivet_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "duckdb", types.ModuleType("duckdb"))
+    smoke = load("smoke", ROOT / "dev" / "smoke.py")
+    verify = smoke.load_verify_export()
+    assert [a for a, _ in verify.fingerprint_exprs([("id", "BIGINT"), ("name", "VARCHAR")], "id")] == [
+        "rows",
+        "distinct_id",
+        "nn_id",
+        "sum_id",
+        "nn_name",
+        "len_name",
+    ]
