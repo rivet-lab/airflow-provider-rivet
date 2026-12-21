@@ -12,15 +12,16 @@ from typing import Any
 
 import pytest
 
-from airflow_provider_rivet import fsutil, invocation, operators
-from airflow_provider_rivet.invocation import Request
+from airflow_provider_rivet import fsutil, operators
+from airflow_provider_rivet.invocation import Request, flow, plans
+from airflow_provider_rivet.invocation import session as inv_session
 
 
 class Killed(BaseException):
     """What a SIGTERM raises out of the task's wait: a BaseException, not an Exception."""
 
 
-def session(tmp_path: Path, command: str = "run", plan_file: str | None = None) -> invocation._Session:
+def session(tmp_path: Path, command: str = "run", plan_file: str | None = None) -> inv_session._Session:
     config = tmp_path / "src" / "rivet.yaml"
     config.parent.mkdir(exist_ok=True)
     config.write_text("exports: []\n")
@@ -28,14 +29,14 @@ def session(tmp_path: Path, command: str = "run", plan_file: str | None = None) 
     state_dir.mkdir(exist_ok=True)
     pf = SimpleNamespace(state_dir=state_dir, state_kind="postgres", config={"exports": []}, binary="rivet")
     req = Request(command, str(config), {}, export="orders", label=("dag", "run", "task", 1), log_keep=None, plan_file=plan_file)
-    return invocation._Session(req, pf, lambda e: None, None)  # type: ignore[arg-type]
+    return inv_session._Session(req, pf, lambda e: None, None)  # type: ignore[arg-type]
 
 
 def arg_after(argv: list[str], flag: str) -> Path:
     return Path(argv[argv.index(flag) + 1])
 
 
-def kill_after_writing(s: invocation._Session, flag: str, *, to_stdout: bool = False):
+def kill_after_writing(s: inv_session._Session, flag: str, *, to_stdout: bool = False):
     """A step that writes the file its argv (or its stdout) names, then is killed."""
 
     def step(name: str, argv: list[str], stdout_to: Path | None = None) -> None:
@@ -51,7 +52,7 @@ def test_a_killed_run_leaves_no_summary_file_behind(tmp_path: Path) -> None:
     s = session(tmp_path)
     kill_after_writing(s, "--summary-output")
     with pytest.raises(Killed):
-        invocation._run(s)
+        flow._run(s)
     s.close()
     assert list(s.work.glob("*.summary.json")) == []
 
@@ -60,7 +61,7 @@ def test_a_killed_load_leaves_no_result_file_behind(tmp_path: Path) -> None:
     s = session(tmp_path, "load")
     kill_after_writing(s, "--summary-output")
     with pytest.raises(Killed):
-        invocation._load(s)
+        flow._load(s)
     s.close()
     assert list(s.work.glob("*.result.json")) == []
 
@@ -72,9 +73,27 @@ def test_a_killed_plan_leaves_no_scratch_file_next_to_the_plan_file(tmp_path: Pa
     s = session(tmp_path, "plan", plan_file=str(target))
     kill_after_writing(s, "", to_stdout=True)
     with pytest.raises(Killed):
-        invocation._plan(s)
+        flow._plan(s)
     s.close()
     assert [p.name for p in target.parent.iterdir()] == []
+
+
+def test_the_plan_scratch_file_is_private_to_the_worker(tmp_path: Path) -> None:
+    """`_plan` creates the scratch file the step writes with mode 0600 before rivet starts."""
+    target = tmp_path / "out" / "pg.plan.json"
+    target.parent.mkdir()
+    s = session(tmp_path, "plan", plan_file=str(target))
+    modes: list[int] = []
+
+    def step(name: str, argv: list[str], stdout_to: Path | None = None) -> None:
+        modes.append(stat.S_IMODE(stdout_to.stat().st_mode))
+        raise Killed()
+
+    s.step = step  # type: ignore[method-assign]
+    with pytest.raises(Killed):
+        flow._plan(s)
+    s.close()
+    assert modes == [0o600]
 
 
 def test_a_plan_scratch_a_killed_process_left_is_pruned_by_age(tmp_path: Path) -> None:
@@ -88,7 +107,7 @@ def test_a_plan_scratch_a_killed_process_left_is_pruned_by_age(tmp_path: Path) -
     s = session(tmp_path, "plan", plan_file=str(target))
     kill_after_writing(s, "", to_stdout=True)
     with pytest.raises(Killed):
-        invocation._plan(s)
+        flow._plan(s)
     assert not old.exists() and young.exists()
 
 
@@ -101,7 +120,7 @@ def test_prune_removes_old_summary_and_result_files_and_keeps_young_ones(tmp_pat
     for path in (*old, young):
         path.write_text("{}")
         os.utime(path, (0, 0) if path in old else None)
-    invocation._prune_stale(work)
+    plans._prune_stale(work)
     assert not any(p.exists() for p in old) and young.exists()
 
 
@@ -156,7 +175,7 @@ def test_prune_takes_the_time_it_is_given_for_every_kind_of_file(tmp_path: Path)
     fresh = [work / "a.summary.json", work / "b.result.json"]
     for path in fresh:
         path.write_text("{}")
-    invocation._prune_stale(work, now=fresh[0].stat().st_mtime + fsutil.STALE_AFTER + 10)
+    plans._prune_stale(work, now=fresh[0].stat().st_mtime + fsutil.STALE_AFTER + 10)
     assert not any(p.exists() for p in fresh)
 
 

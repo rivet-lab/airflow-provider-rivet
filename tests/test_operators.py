@@ -17,7 +17,7 @@ from rivet_shapes import load_row, run_entry
 from airflow_provider_rivet import fsutil, invocation, names
 from airflow_provider_rivet.connections import connection_url
 from airflow_provider_rivet.dags import read_plan_layout
-from airflow_provider_rivet.invocation import ENV_ALLOWLIST, crashed_retry_allowed
+from airflow_provider_rivet.invocation import ENV_ALLOWLIST, crashed_retry_allowed, session
 from airflow_provider_rivet.operators import (
     RivetApplyOperator,
     RivetBaseOperator,
@@ -1130,7 +1130,7 @@ def test_the_plan_scratch_file_is_not_shared_by_two_dags_refreshing_one_layout_f
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     opened, real = [], fsutil._open_private
-    monkeypatch.setattr(invocation, "_open_private", lambda path: (opened.append(Path(path)), real(path))[1])
+    monkeypatch.setattr(session, "_open_private", lambda path: (opened.append(Path(path)), real(path))[1])
     campaign = {"waves": [{"wave": 1, "exports": ["orders", "users"]}], "ordered_exports": []}
     rig.scenario(plan_list=[{"export_name": n, "prioritization": {"campaign": campaign}} for n in ("orders", "users")])
     target = rig.tmp / "pg.plan.json"

@@ -13,6 +13,7 @@ from airflow.exceptions import AirflowException, AirflowFailException
 from conftest import PACKAGE_ROOT, Rig
 
 from airflow_provider_rivet import invocation
+from airflow_provider_rivet.invocation import errorline, flow, process
 from airflow_provider_rivet.operators import RivetApplyOperator, RivetLoadOperator, RivetRunOperator
 
 # Every character `str.splitlines()` cuts at besides "\n" and "\r": serde_json and rivet's terminal sanitiser leave
@@ -45,7 +46,7 @@ def test_d01_the_error_line_survives_any_utf8_in_its_message() -> None:
         line = json.dumps({"error": message, **TRANSIENT}, ensure_ascii=False)
         newline = "\r\n" if index % 2 else "\n"
         text = newline.join(["[INFO] connecting", line, "warning: trailing"]) + newline
-        found = invocation._error_line(text)
+        found = errorline._error_line(text)
         assert found is not None, f"D01: error line lost for message {message!r}"
         assert (found.get("code"), found.get("exit_class"), found.get("error")) == ("RIVET_SOURCE_CONNECT", 2, message)
 
@@ -114,8 +115,9 @@ tempfile.tempdir = str(tmp / "tmp")
 from conftest import Rig
 import airflow_provider_rivet
 from airflow_provider_rivet import invocation
+from airflow_provider_rivet.invocation import errorline, flow, process, session
 from airflow_provider_rivet.operators import RivetRunOperator
-invocation.STOP_GRACE = 1.0
+process.STOP_GRACE = 1.0
 rig = Rig(tmp)
 started = tmp / "started"
 rig.scenario(run={"sleep": 120, "started": str(started), "ignore_term": how == "ignore"})
@@ -194,12 +196,12 @@ def test_d02_on_kill_only_signals_and_never_waits_or_polls(rig: Rig, monkeypatch
         poll = wait
 
     sent: list[tuple[int, int]] = []
-    monkeypatch.setattr(invocation.os, "kill", lambda pid, sig: sent.append((pid, sig)))
+    monkeypatch.setattr(flow.os, "kill", lambda pid, sig: sent.append((pid, sig)))
     op = rig.operator(RivetRunOperator, export="orders")
     op._hold(invocation.Running(Locked()))
     op.on_kill()
     op.on_kill()
-    assert sent == [(4242, invocation._signal.SIGTERM)]
+    assert sent == [(4242, process._signal.SIGTERM)]
 
 
 GAP_CHILD = r"""
@@ -212,6 +214,7 @@ tempfile.tempdir = str(tmp / "tmp")
 from conftest import FakeTI, Rig
 import airflow_provider_rivet
 from airflow_provider_rivet import invocation
+from airflow_provider_rivet.invocation import errorline, flow, process, session
 from airflow_provider_rivet.operators import RivetApplyOperator
 rig = Rig(tmp)
 op = rig.operator(RivetApplyOperator, export="orders")
@@ -237,19 +240,19 @@ def stop_now():
         time.sleep(0.01)
 
 if gap == "before_first_step":
-    preflight = invocation.run_preflight
+    preflight = flow.run_preflight
     def run_preflight(**kwargs):
         pf = preflight(**kwargs)
         stop_now()
         return pf
-    invocation.run_preflight = run_preflight
+    flow.run_preflight = run_preflight
 else:
-    step = invocation._Session.step
+    step = session._Session.step
     def gated(self, name, argv, stdout_to=None, **kwargs):
         if name == "apply":
             stop_now()
         return step(self, name, argv, stdout_to, **kwargs)
-    invocation._Session.step = gated
+    session._Session.step = gated
 
 t0 = time.monotonic()
 try:
@@ -302,8 +305,8 @@ def test_d40_a_process_started_after_the_stop_is_stopped_at_once(rig: Rig, monke
         pid, returncode = 4243, None
 
     sent: list[tuple[int, int]] = []
-    monkeypatch.setattr(invocation.os, "kill", lambda pid, sig: sent.append((pid, sig)))
+    monkeypatch.setattr(flow.os, "kill", lambda pid, sig: sent.append((pid, sig)))
     op = rig.operator(RivetApplyOperator, export="orders")
     op.on_kill()
     op._hold(invocation.Running(Fresh()))
-    assert sent == [(4243, invocation._signal.SIGTERM)]
+    assert sent == [(4243, process._signal.SIGTERM)]

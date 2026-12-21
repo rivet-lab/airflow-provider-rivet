@@ -19,11 +19,12 @@ from airflow.exceptions import AirflowFailException
 from conftest import FakeTI, Rig
 from test_source_dags import BATCH_CONFIG, CDC_CONFIG, Init, connection, lookup
 
-from airflow_provider_rivet import checks, invocation, stderr
+from airflow_provider_rivet import checks, stderr
 from airflow_provider_rivet.capabilities import ProbeFailed
 from airflow_provider_rivet.checks import FAIL, PASS, SKIP, WARN, Check
 from airflow_provider_rivet.events import Event
 from airflow_provider_rivet.exports import slot_of
+from airflow_provider_rivet.invocation import session
 from airflow_provider_rivet.operators import RivetPreflightOperator, RivetRunOperator, make_shared_folder, places
 from airflow_provider_rivet.operators.preflight_logic import warehouse_refusal
 from airflow_provider_rivet.stderr import Follower
@@ -141,7 +142,7 @@ def test_progress_every_none_writes_no_heartbeat(rig: Rig, tmp_path: Path, monke
         everies.append(every)
         return Follower(path, on_line, on_beat, every)
 
-    monkeypatch.setattr(invocation, "Follower", spy)
+    monkeypatch.setattr(session, "Follower", spy)
     payload, _ = rig.run(rig.operator(RivetRunOperator, export="users", progress_every=None))
     assert payload["decision"] == "success" and rig.events(Event.PROGRESS) == []
     assert len(everies) >= 1 and set(everies) == {None}
