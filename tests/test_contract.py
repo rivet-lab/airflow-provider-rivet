@@ -148,7 +148,7 @@ def test_every_degradation_is_documented_in_the_readme_and_every_recorded_key_is
     readme = DOCS
     for key in DEGRADATIONS:
         assert f"| `{key}` |" in readme, f"README has no row for degradation `{key}`"
-    source = "".join(p.read_text() for p in (package / "airflow_provider_rivet").glob("*.py"))
+    source = "".join(p.read_text() for p in (package / "airflow_provider_rivet").rglob("*.py"))
     recorded = set(re.findall(r'degraded\.add\("([a-z_]+)"\)', source)) | set(
         re.findall(r'\*payload\["degraded"\], "([a-z_]+)"', source)
     )

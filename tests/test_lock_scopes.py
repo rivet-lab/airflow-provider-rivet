@@ -10,8 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from airflow_provider_rivet import invocation, locks, names
-from airflow_provider_rivet.invocation import Request
+from airflow_provider_rivet import locks, names
+from airflow_provider_rivet.invocation import Request, session
 from airflow_provider_rivet.locks import Busy
 from airflow_provider_rivet.source_key import source_identity
 
@@ -279,7 +279,7 @@ def test_a_source_that_names_no_url_env_reads_no_environment_variable() -> None:
     assert source_identity({"type": "postgres", "url_file": "/run/url"}, _NamedOnly()) == "postgres:url_file=/run/url"
 
 
-def real_session(tmp_path: Path, command: str, export: str | None, table: str | None) -> invocation._Session:
+def real_session(tmp_path: Path, command: str, export: str | None, table: str | None) -> session._Session:
     config = tmp_path / "rivet.yaml"
     config.write_text("")
     (tmp_path / "state").mkdir(exist_ok=True)
@@ -290,7 +290,7 @@ def real_session(tmp_path: Path, command: str, export: str | None, table: str | 
     request = Request(
         command, str(config), {}, export=export, table=table, label=("dag", "run", "task", 1), log_keep=None, lock_wait=0
     )
-    return invocation._Session(request, pf, lambda e: None, None)  # type: ignore[arg-type]
+    return session._Session(request, pf, lambda e: None, None)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("command", ["load", "compact"])
