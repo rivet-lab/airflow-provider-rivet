@@ -91,7 +91,7 @@ def test_the_streams_dags_read_the_config_through_the_checkout(tmp_path: Path, m
 
 
 def test_the_stale_copy_carries_the_name_the_previous_provider_gave_it() -> None:
-    from airflow_provider_rivet.invocation import copy_name
+    from airflow_provider_rivet.invocation.queryfiles import copy_name
 
     path = "/opt/rivet/configs/mysql_cdc_sync/rev-A/rivet.yaml"
     # Mutant: hashed over the link path, or the digest cut differently (a copy no provider ever wrote).

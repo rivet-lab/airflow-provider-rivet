@@ -13,7 +13,7 @@ from airflow_provider_rivet._yaml import resolve_and_load
 from airflow_provider_rivet.callbacks import format_error_text
 from airflow_provider_rivet.connections import connection_url
 from airflow_provider_rivet.dags import task_name
-from airflow_provider_rivet.invocation import _error_line
+from airflow_provider_rivet.invocation.errorline import _error_line
 from airflow_provider_rivet.stderr import lines_of, tail_lines
 
 MEGABYTE = 1 << 20

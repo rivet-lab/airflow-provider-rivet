@@ -6,7 +6,7 @@ What reaches the rivet process, and how Airflow Connections become what rivet re
 
 - rivet is configured through environment variables and nothing else, and **the subprocess gets
   a minimal environment, not the worker's**. It is built from three things:
-  1. The worker's variables on one allow-list (`ENV_ALLOWLIST` in `invocation.py`): `PATH`,
+  1. The worker's variables on one allow-list (`ENV_ALLOWLIST` in `invocation/environment.py`): `PATH`,
      `HOME`, `USER`, `LOGNAME`, `TZ`, `LANG`, `LC_*`, `TMPDIR`, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
      `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`, `http_proxy`, `https_proxy`,
      `no_proxy`, `all_proxy`, `KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT`. Nothing else

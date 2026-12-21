@@ -9,6 +9,7 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 - Internal: the file helpers, the lock code and the safe-name helpers of `invocation.py` moved to `fsutil.py`, `locks.py` and `names.py`, and `checks.py` shares one connect step between the MySQL and PostgreSQL checks. No behaviour changes; `Busy` and `Stopped` are now defined in `locks.py`, and the operators import them from there.
 - Internal: `dags.py` passes one frozen settings object per DAG (config, state folder, operator kwargs, DAG kwargs) between its helpers instead of a dict and up to eight arguments. `build_batch_dag`, `build_source_dags` and `build_dags_from_file` keep their signatures; no behaviour changes.
+- Internal: `invocation.py` is now the package `invocation/` (`process`, `flow`, `session`, `workspace`, `lockset`, `plans`, `queryfiles`, `ledger`, `environment`, `errorline`, `model`); the task's folders (`Workspace`) and its lock descriptors (`LockSet`) are split out of `_Session`. The public names (`invoke`, `Request`, `Outcome`, `spawn`, `worker_environment` and the rest) are still imported from `airflow_provider_rivet.invocation`. No behaviour changes.
 
 ## 0.4.0 (2026-12-20)
 

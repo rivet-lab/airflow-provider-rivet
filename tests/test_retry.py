@@ -17,7 +17,8 @@ import pytest
 from airflow.exceptions import AirflowException, AirflowFailException
 from conftest import PACKAGE_ROOT, SECRET, FakeTI, Rig
 
-from airflow_provider_rivet import invocation, names
+from airflow_provider_rivet import names
+from airflow_provider_rivet.invocation import process
 from airflow_provider_rivet.operators import (
     RivetApplyOperator,
     RivetCdcRunOperator,
@@ -308,7 +309,7 @@ def test_g2_a_child_whose_task_process_already_died_stops_whatever_sigterm_handl
     """The task process died before `prctl` took effect (here: the process running the call is a grandchild of the one
     that armed it). The child must end before it can exec rivet as an orphan; a SIGTERM to itself ran the inherited
     handler, which on Airflow 3 returns, and the child went on."""
-    arm = invocation._parent_death_signal()
+    arm = process._parent_death_signal()
     child = os.fork()
     if child == 0:  # pragma: no cover - the child
         grandchild = os.fork()
