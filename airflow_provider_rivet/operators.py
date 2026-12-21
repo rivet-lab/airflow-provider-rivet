@@ -793,11 +793,7 @@ class RivetInitOperator(_RivetTask):
             return []
         for conn_id in self.connections:
             conn = get_connection(conn_id)
-            try:
-                kind = kind_of(conn)
-            except PreflightRefusal:
-                continue
-            if kind == "clickhouse" and conn.login:
+            if kind_of(conn) == "clickhouse" and conn.login:
                 self.log.info("rivet init --clickhouse-user %s: the login of Connection `%s`", conn.login, conn_id)
                 return ["--clickhouse-user", str(conn.login)]
         return []
