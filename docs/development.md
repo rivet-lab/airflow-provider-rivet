@@ -81,12 +81,12 @@ which mutants are accepted and why.
 
 `examples/rivet_smoke.py` is the canonical smoke: a batch DAG (`users` full, `orders` incremental, `events` full) and a CDC DAG
 (one stream over the same three tables, baseline snapshot) against the rivet repo's stand. `dev/smoke.py` runs both with
-`dag.test()` and fails unless each run succeeds and each table has Parquet. It needs a `rivet` binary and the stand's PostgreSQL
+`dag.test()` and fails unless each run succeeds and each table's Parquet has the same fingerprint as its source query (row count, distinct `id`, non-null counts, numeric sums, text lengths: rivet's `dev/correctness/verify_export.py`, read from `RIVET_SRC`). It needs a `rivet` binary and the stand's PostgreSQL
 (5432) and CDC PostgreSQL (5434, `docker compose --profile cdc up -d postgres-cdc`); minutes, not the gate's hours.
 
 ```bash
 RIVET_PG_URL=postgresql://rivet:rivet@127.0.0.1:5432/rivet RIVET_PG_CDC_URL=postgresql://rivet:rivet@127.0.0.1:5434/rivet \
-  uv run python dev/smoke.py
+  uv run --group gate python dev/smoke.py
 ```
 
 ## Live gate

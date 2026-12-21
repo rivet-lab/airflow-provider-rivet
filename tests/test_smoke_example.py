@@ -52,3 +52,10 @@ def test_a_table_without_parquet_is_named_missing(tmp_path: Path) -> None:
     (tmp_path / "cdc" / "smoke_cdc" / "orders" / "part.parquet").write_bytes(b"x")
     assert smoke.parquet_missing(tmp_path, "rivet_smoke_batch", ["users", "orders"]) == ["orders"]
     assert smoke.parquet_missing(tmp_path, "rivet_smoke_cdc", ["users", "orders"]) == ["users"]
+
+
+def test_the_batch_check_uses_the_config_queries_and_the_cdc_check_reads_each_whole_table() -> None:
+    smoke = load("smoke", ROOT / "dev" / "smoke.py")
+    batch = smoke.source_queries("rivet_smoke_batch", ["users", "orders", "events"])
+    assert set(batch) == {"users", "orders", "events"} and batch["events"].endswith("FROM events")
+    assert smoke.source_queries("rivet_smoke_cdc", ["users"]) == {"users": "SELECT * FROM users"}
