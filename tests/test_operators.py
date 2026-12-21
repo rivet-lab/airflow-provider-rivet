@@ -14,7 +14,7 @@ from airflow.exceptions import AirflowException, AirflowFailException, AirflowSk
 from conftest import DOCS, SECRET, FakeTI, Rig, fixture
 from rivet_shapes import load_row, run_entry
 
-from airflow_provider_rivet import fsutil, invocation, names
+from airflow_provider_rivet import fsutil, names
 from airflow_provider_rivet.connections import connection_url
 from airflow_provider_rivet.dags import read_plan_layout
 from airflow_provider_rivet.invocation import ENV_ALLOWLIST, crashed_retry_allowed, session
