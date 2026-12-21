@@ -55,9 +55,15 @@ When mutants run (`.github/workflows/mutation.yml`, on Linux, through `dev/mutan
 
 | change | what runs | fails when |
 |---|---|---|
-| a pull request changes `airflow_provider_rivet/` code | the mutants of every function it touches | one that mutates a line the pull request changed is not killed (the other survivors of those functions are listed, not failed) |
+| a pull request changes `airflow_provider_rivet/` code | the mutants of every function it touches | one that mutates a line the pull request changed is not killed (the other survivors of those functions are listed, not failed; a survivor that only rewrites the words of a message is listed, not failed, see below) |
 | a pull request changes only tests, docs or the harness | nothing | — |
 | on demand (workflow_dispatch) | the full run | as above |
+
+A survivor that only rewrites prose is not held to a test: `dev/mutants_gate.py` leaves a `survived` mutant alone when its
+only change from the original is a string literal with a space in it, or the text of an f-string (a message, a log
+line, a fix hint). A test of the exact words tests the wording, not the behaviour. A single-word string (a key, a mode,
+a status, a flag), a changed argument, operator or condition still has to be killed. The full run and its ratchet are
+unchanged.
 
 There is no full run on push to main and no nightly run. Every run is split into ten parallel shards (the mutants
 whose number ends in 0 … 9). Each shard prints `shard N: M of TOTAL mutants`, its progress as `shard N: done/M` and
