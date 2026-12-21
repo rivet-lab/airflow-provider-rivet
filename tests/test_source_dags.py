@@ -1533,3 +1533,19 @@ def test_init_gives_rivet_the_clickhouse_login_when_the_url_is_written_with_an_e
     clickhouse_login_connection(monkeypatch)
     init.run(init_args=["--clickhouse-url=http://ch:8123"], connections=["rivet_ch"])
     assert init.calls()[0]["argv"][-2:] == ["--clickhouse-user", "rivet"]
+
+
+def test_init_says_in_the_task_log_which_connection_the_clickhouse_login_came_from(
+    init: Init, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said: list[tuple[Any, ...]] = []
+
+    class Log:
+        def __getattr__(self, level: str) -> Any:
+            return lambda *args: said.append(args)
+
+    monkeypatch.setattr(RivetInitOperator, "log", Log())
+    clickhouse_login_connection(monkeypatch, "ch_login_x")
+    init.run(init_args=["--clickhouse-url", "http://ch:8123"], connections=["rivet_ch"])
+    [line] = [args for args in said if "ch_login_x" in args]
+    assert "rivet_ch" in line
