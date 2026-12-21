@@ -1,0 +1,26 @@
+# Smoke + ClickHouse CDC config (S3 on the stand's MinIO, loaded into the stand's ClickHouse) for the rivet repo's canonical stand (users, orders, events; docker compose --profile cdc up -d postgres-cdc; port 5434).
+source:
+  type: postgres
+  url_env: RIVET_PG_CDC_URL
+  tls: { mode: disable }
+
+exports:
+  - name: smoke_cdc
+    tables: [users, orders, events]
+    mode: cdc
+    format: parquet
+    cdc:
+      slot: rivet_provider_smoke
+      initial: snapshot
+      checkpoint: ./smoke_cdc.ckpt
+      until_current: true
+    destination: { type: s3, bucket: rivet-smoke, prefix: "${RIVET_SMOKE_RUN}/cdc/smoke_cdc/", region: us-east-1, endpoint: "http://127.0.0.1:9000", access_key_env: RIVET_TEST_MINIO_AK, secret_key_env: RIVET_TEST_MINIO_SK }
+
+load:
+  target: clickhouse
+  url: "${RIVET_CLICKHOUSE_URL}"
+  database: smoke_cdc
+  user: rivet
+  password_env: RIVET_CLICKHOUSE_PASSWORD
+  named_collection: rivet_stand_minio
+  pk: [id]

@@ -89,6 +89,15 @@ RIVET_PG_URL=postgresql://rivet:rivet@127.0.0.1:5432/rivet RIVET_PG_CDC_URL=post
   uv run --group gate python dev/smoke.py
 ```
 
+With `--clickhouse` the same DAGs extract to the stand's MinIO (bucket `rivet-smoke`) and load into the stand's ClickHouse (a fresh
+database per DAG, `smoke_batch` and `smoke_cdc`); each ClickHouse table is read back as Parquet and fingerprinted against the
+source (a CDC table through its view, without deleted keys). It needs `RIVET_CLICKHOUSE_PASSWORD`; `RIVET_CLICKHOUSE_URL` defaults to
+`http://127.0.0.1:8123`.
+
+```bash
+RIVET_CLICKHOUSE_PASSWORD=rivet RIVET_CLICKHOUSE_URL=http://127.0.0.1:8123 <the two URLs above> uv run --group gate python dev/smoke.py --clickhouse
+```
+
 ## Live gate
 
 `gate/` runs this provider and a rivet Linux binary in real Airflow 2.10.5 and 3.3.2 stacks (the official

@@ -1,13 +1,17 @@
-"""python dev/smoke.py [--state-dir DIR]: run the canonical smoke DAGs (examples/rivet_smoke.py) with dag.test() against the stand; exit 0 only when both succeed and every table's Parquet has the fingerprint of its source (rivet's dev/correctness/verify_export.py)."""
+"""python dev/smoke.py [--state-dir DIR]: run the canonical smoke DAGs (examples/rivet_smoke.py) with dag.test() against the stand; with --clickhouse also extract to MinIO and load into ClickHouse; exit 0 only when both succeed and every table (its Parquet, or with --clickhouse its ClickHouse table) has the fingerprint of its source (rivet's dev/correctness/verify_export.py)."""
 
 from __future__ import annotations
 
 import argparse
+import base64
 import importlib.util
 import os
+import secrets
 import subprocess
 import sys
 import tempfile
+import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 
 import yaml
@@ -17,6 +21,37 @@ OUTPUTS = {"rivet_smoke_batch": "{table}", "rivet_smoke_cdc": "smoke_cdc/{table}
 SOURCE_URL_ENV = {"rivet_smoke_batch": "RIVET_PG_URL", "rivet_smoke_cdc": "RIVET_PG_CDC_URL"}
 VERIFY_EXPORT = Path("dev") / "correctness" / "verify_export.py"
 KEY = "id"
+CH_URL = "http://127.0.0.1:8123"
+CH_USER = "rivet"
+MINIO_PORT = "9000"
+BUCKET = "rivet-smoke"
+CH_VIEW_FILTER = {"rivet_smoke_batch": "", "rivet_smoke_cdc": " WHERE NOT __is_deleted"}
+
+
+def clickhouse(sql: str, fmt: str | None = None) -> bytes:
+    """One statement over ClickHouse's HTTP interface, as the stand's `rivet` user; the response body."""
+    url = os.environ.get("RIVET_CLICKHOUSE_URL", CH_URL)
+    body = (sql + (f" FORMAT {fmt}" if fmt else "")).encode()
+    auth = base64.b64encode(f"{CH_USER}:{os.environ['RIVET_CLICKHOUSE_PASSWORD']}".encode()).decode()
+    request = urllib.request.Request(url, data=body, headers={"Authorization": f"Basic {auth}"})
+    with urllib.request.urlopen(request, timeout=300) as response:
+        return response.read()
+
+
+def prepare_stand(dag_ids: list[str]) -> None:
+    """A fresh ClickHouse database per DAG and the MinIO bucket the smoke extracts into."""
+    for dag_id in dag_ids:
+        database = f"smoke_{dag_id.removeprefix('rivet_smoke_')}"
+        clickhouse(f"DROP DATABASE IF EXISTS {database}")
+        clickhouse(f"CREATE DATABASE {database}")
+    container = subprocess.run(
+        ["docker", "ps", "--filter", f"publish={MINIO_PORT}", "--format", "{{.Names}}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()[0]
+    alias = "mc alias set local http://127.0.0.1:9000 minioadmin minioadmin >/dev/null"
+    subprocess.run(["docker", "exec", container, "sh", "-c", f"{alias} && mc mb --ignore-existing local/{BUCKET}"], check=True)
 
 
 def load_verify_export():
@@ -36,12 +71,13 @@ def source_queries(dag_id: str, tables: list[str]) -> dict[str, str]:
     return {e["name"]: e["query"] for e in exports}
 
 
-def fingerprint_diffs(state_dir: Path, dag_id: str, tables: list[str]) -> dict[str, list[tuple[str, object, object]]]:
-    """Per table, the fingerprint fields (field, source, export) where the source query and the Parquet differ."""
+def fingerprint_diffs(
+    dag_id: str, tables: list[str], parquet_of: Callable[[str, list[str]], str]
+) -> dict[str, list[tuple[str, object, object]]]:
+    """Per table, the fingerprint fields (field, source, export) where the source query and the Parquet `parquet_of(table, columns)` names differ."""
     import duckdb
 
     verify = load_verify_export()
-    root = state_dir / dag_id.removeprefix("rivet_smoke_")
     queries = source_queries(dag_id, tables)
     diffs: dict[str, list[tuple[str, object, object]]] = {}
     with duckdb.connect() as con:
@@ -51,11 +87,29 @@ def fingerprint_diffs(state_dir: Path, dag_id: str, tables: list[str]) -> dict[s
             scan = f"postgres_query('src', '{queries[table].replace(chr(39), chr(39) * 2)}')"
             schema = [(r[0], r[1]) for r in con.execute(f"DESCRIBE SELECT * FROM {scan}").fetchall()]
             exprs = verify.fingerprint_exprs(schema, KEY)
-            glob = root / OUTPUTS[dag_id].format(table=table) / "**" / "*.parquet"
             src = verify.run_fp(con, exprs, scan)
-            dst = verify.run_fp(con, exprs, f"read_parquet('{glob}')")
+            dst = verify.run_fp(con, exprs, f"read_parquet('{parquet_of(table, [name for name, _ in schema])}')")
             diffs[table] = [(a, src[a], dst[a]) for a, _ in exprs if src[a] != dst[a]]
     return diffs
+
+
+def local_parquet(state_dir: Path, dag_id: str) -> Callable[[str, list[str]], str]:
+    """The glob of the Parquet a DAG left under its state folder."""
+    root = state_dir / dag_id.removeprefix("rivet_smoke_")
+    return lambda table, columns: str(root / OUTPUTS[dag_id].format(table=table) / "**" / "*.parquet")
+
+
+def clickhouse_parquet(dag_id: str, scratch: Path) -> Callable[[str, list[str]], str]:
+    """The Parquet of a table read back from ClickHouse (its source's columns, the live rows of a CDC view)."""
+    database = f"smoke_{dag_id.removeprefix('rivet_smoke_')}"
+
+    def fetch(table: str, columns: list[str]) -> str:
+        select = ", ".join(f"`{c}`" for c in columns)
+        path = scratch / f"{database}_{table}.parquet"
+        path.write_bytes(clickhouse(f"SELECT {select} FROM {database}.`{table}`{CH_VIEW_FILTER[dag_id]}", "Parquet"))
+        return str(path)
+
+    return fetch
 
 
 def parquet_missing(state_dir: Path, dag_id: str, tables: list[str]) -> list[str]:
@@ -80,12 +134,23 @@ def main(argv: list[str] | None = None) -> int:
     """Run both DAGs and print one verdict line per DAG."""
     ap = argparse.ArgumentParser(prog="dev/smoke.py", description=__doc__.splitlines()[0])
     ap.add_argument("--state-dir", type=Path, default=None, help="default: a fresh temporary directory")
+    ap.add_argument(
+        "--clickhouse",
+        action="store_true",
+        help="extract to the stand's MinIO and load into its ClickHouse (needs RIVET_CLICKHOUSE_PASSWORD), then compare the ClickHouse tables with the source",
+    )
     args = ap.parse_args(argv)
     state_dir = (args.state_dir or Path(tempfile.mkdtemp(prefix="rivet-smoke-"))).resolve()
     state_dir.mkdir(parents=True, exist_ok=True)
     for sub in ("batch", "cdc"):
         (state_dir / sub).mkdir(exist_ok=True)
     os.environ["RIVET_EXAMPLE_STATE_DIR"] = str(state_dir)
+    if args.clickhouse:
+        os.environ.update(RIVET_EXAMPLE_LOAD="1", RIVET_SMOKE_RUN=secrets.token_hex(4))
+        os.environ.setdefault("RIVET_CLICKHOUSE_URL", CH_URL)
+        os.environ.setdefault("RIVET_TEST_MINIO_AK", "minioadmin")
+        os.environ.setdefault("RIVET_TEST_MINIO_SK", "minioadmin")
+        prepare_stand(list(OUTPUTS))
     prepare_airflow(state_dir.parent / f"{state_dir.name}-airflow")
     spec = importlib.util.spec_from_file_location("rivet_smoke", EXAMPLE)
     module = importlib.util.module_from_spec(spec)
@@ -94,8 +159,9 @@ def main(argv: list[str] | None = None) -> int:
     for dag_id in OUTPUTS:
         dag = getattr(module, dag_id)
         run = dag.test()
-        missing = parquet_missing(state_dir, dag_id, module.TABLES)
-        diffs = {} if missing or run.state != "success" else fingerprint_diffs(state_dir, dag_id, module.TABLES)
+        missing = [] if args.clickhouse else parquet_missing(state_dir, dag_id, module.TABLES)
+        parquet_of = clickhouse_parquet(dag_id, state_dir) if args.clickhouse else local_parquet(state_dir, dag_id)
+        diffs = {} if missing or run.state != "success" else fingerprint_diffs(dag_id, module.TABLES, parquet_of)
         differ = {t: d for t, d in diffs.items() if d}
         ok = run.state == "success" and not missing and not differ
         failed += not ok
