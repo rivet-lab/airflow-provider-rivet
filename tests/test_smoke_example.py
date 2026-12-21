@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import importlib.util
 import os
-import sys
-import types
 from pathlib import Path
 
 import pytest
@@ -79,15 +77,12 @@ def test_the_rendered_configs_hold_no_placeholder_and_the_example_reads_them(
         assert os.environ[f"RIVET_EXAMPLE_SMOKE_{kind.upper()}_CONFIG"] == str(tmp_path / "configs" / f"smoke_{kind}_ch.yaml")
 
 
-def test_the_fingerprint_comes_from_rivets_verify_export_in_the_rivet_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "duckdb", types.ModuleType("duckdb"))
+def test_the_fingerprint_comes_from_the_verify_export_of_the_rivet_checkout_in_rivet_src(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = tmp_path / "dev" / "correctness"
+    home.mkdir(parents=True)
+    (home / "verify_export.py").write_text("MARK = 'from the checkout'\n")
+    monkeypatch.setenv("RIVET_SRC", str(tmp_path))
     smoke = load("smoke", ROOT / "dev" / "smoke.py")
-    verify = smoke.load_verify_export()
-    assert [a for a, _ in verify.fingerprint_exprs([("id", "BIGINT"), ("name", "VARCHAR")], "id")] == [
-        "rows",
-        "distinct_id",
-        "nn_id",
-        "sum_id",
-        "nn_name",
-        "len_name",
-    ]
+    assert smoke.load_verify_export().MARK == "from the checkout"
