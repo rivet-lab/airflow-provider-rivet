@@ -18,7 +18,7 @@ from typing import Any
 import yaml
 
 from . import _yaml
-from .exports import entries_of, lists_tables, load_tables, mode_of, name_of, tables_of
+from .exports import entries_of, lists_tables, load_tables, mode_of, name_of, tables_or_name
 from .preflight import PreflightRefusal, read_config
 
 SCHEMA_FILE = Path(__file__).with_name("schemas") / "rivet-sources.schema.json"
@@ -494,7 +494,7 @@ def drift(doc: Mapping[str, Any], mode: str, include: Sequence[str], exclude: Se
     exports = [e for e in entries_of(doc) if (mode_of(e) == "cdc") == (mode == "cdc")]
     places: dict[str, list[str]] = {}
     for entry in exports:
-        for table in tables_of(entry) or ([name_of(entry)] if entry.get("name") is not None else []):
+        for table in tables_or_name(entry):
             where = f"`tables:` of export `{name_of(entry)}`" if lists_tables(entry) else f"export `{name_of(entry)}`"
             places.setdefault(table, []).append(where)
     for table in load_tables(doc):
