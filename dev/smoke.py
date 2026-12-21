@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -19,6 +20,18 @@ def parquet_missing(state_dir: Path, dag_id: str, tables: list[str]) -> list[str
     return [t for t in tables if not any(root.glob(OUTPUTS[dag_id].format(table=t) + "/**/*.parquet"))]
 
 
+def prepare_airflow(home: Path) -> None:
+    """Point Airflow at a throwaway home whose dags folder holds the smoke file, migrate its database and serialize the DAGs."""
+    dags = home / "dags"
+    dags.mkdir(parents=True, exist_ok=True)
+    (dags / "rivet_smoke.py").write_text(
+        f'"""airflow dag: the canonical smoke file."""\nimport runpy\nglobals().update(runpy.run_path({str(EXAMPLE)!r}))\n'
+    )
+    os.environ.update(AIRFLOW_HOME=str(home), AIRFLOW__CORE__DAGS_FOLDER=str(dags), AIRFLOW__CORE__LOAD_EXAMPLES="False")
+    for command in (["db", "migrate"], ["dags", "reserialize"]):
+        subprocess.run([sys.executable, "-m", "airflow", *command], check=True, env=os.environ.copy())
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run both DAGs and print one verdict line per DAG."""
     ap = argparse.ArgumentParser(prog="dev/smoke.py", description=__doc__.splitlines()[0])
@@ -26,7 +39,10 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     state_dir = (args.state_dir or Path(tempfile.mkdtemp(prefix="rivet-smoke-"))).resolve()
     state_dir.mkdir(parents=True, exist_ok=True)
+    for sub in ("batch", "cdc"):
+        (state_dir / sub).mkdir(exist_ok=True)
     os.environ["RIVET_EXAMPLE_STATE_DIR"] = str(state_dir)
+    prepare_airflow(state_dir.parent / f"{state_dir.name}-airflow")
     spec = importlib.util.spec_from_file_location("rivet_smoke", EXAMPLE)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
