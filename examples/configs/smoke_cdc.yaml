@@ -1,0 +1,17 @@
+# Smoke CDC config for the rivet repo's canonical stand (users, orders, events; docker compose --profile cdc up -d postgres-cdc; port 5434).
+source:
+  type: postgres
+  url_env: RIVET_PG_CDC_URL
+  tls: { mode: disable }
+
+exports:
+  - name: smoke_cdc
+    tables: [users, orders, events]
+    mode: cdc
+    format: parquet
+    cdc:
+      slot: rivet_provider_smoke
+      initial: snapshot
+      checkpoint: ./smoke_cdc.ckpt
+      until_current: true
+    destination: { type: local, path: ./smoke_cdc/ }
