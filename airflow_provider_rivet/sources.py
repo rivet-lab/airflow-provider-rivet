@@ -488,12 +488,13 @@ class Drift:
 
 def drift(doc: Mapping[str, Any], mode: str, include: Sequence[str], exclude: Sequence[str]) -> Drift:
     """How the config `doc` of a source of `mode` differs from the include and exclude its sources file names. A table
-    is compared by its name without the schema, as init matched it; an include glob that may match a table the
+    is compared by its name without the schema, as init matched it; an export that names no table (the `query:` export
+    `rivet init` writes for a batch source) is the table it is named after; an include glob that may match a table the
     source has and the config does not cannot be judged without the source, and is left alone."""
     exports = [e for e in entries_of(doc) if (mode_of(e) == "cdc") == (mode == "cdc")]
     places: dict[str, list[str]] = {}
     for entry in exports:
-        for table in tables_of(entry):
+        for table in tables_of(entry) or ([name_of(entry)] if entry.get("name") is not None else []):
             where = f"`tables:` of export `{name_of(entry)}`" if lists_tables(entry) else f"export `{name_of(entry)}`"
             places.setdefault(table, []).append(where)
     for table in load_tables(doc):

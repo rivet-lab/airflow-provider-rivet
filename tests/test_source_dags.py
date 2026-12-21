@@ -1490,3 +1490,46 @@ def test_init_takes_only_its_own_parameters_and_the_builder_keeps_the_rest_for_t
     (tmp_path / "shop.yaml").write_text(CDC_CONFIG.format(env="RIVET_SOURCE_URL"))
     run = build(tmp_path, operator_kwargs=run_kwargs)["rivet_shop_cdc"].get_task("run")
     assert (run.lock_wait, run.extra_args) == (5, ["-p", "day=1"])
+
+
+def clickhouse_login_connection(monkeypatch: pytest.MonkeyPatch, login: str | None = "rivet") -> None:
+    ch = connection("rivet_ch", "clickhouse")
+    ch.login = login
+    lookup(monkeypatch, {"rivet_ch": ch, "shop": connection("shop", "mysql")})
+
+
+def test_init_gives_rivet_the_login_of_the_clickhouse_connection_instead_of_default(
+    init: Init, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clickhouse_login_connection(monkeypatch)
+    args = ["--clickhouse-url", "http://ch:8123", "--clickhouse-database", "shop", "--tls", "disable"]
+    init.run(init_args=args, connections=["rivet_ch"])
+    argv = init.calls()[0]["argv"]
+    assert argv[-2:] == ["--clickhouse-user", "rivet"] and argv[-2 - len(args) : -2] == args
+
+
+@pytest.mark.parametrize(
+    ("args", "connections", "login"),
+    [
+        (["--clickhouse-url", "http://ch:8123", "--clickhouse-user", "mine"], ["rivet_ch"], "rivet"),
+        (["--clickhouse-url=http://ch:8123", "--clickhouse-user=mine"], ["rivet_ch"], "rivet"),
+        (["--tls", "disable"], ["rivet_ch"], "rivet"),
+        (["--clickhouse-url", "http://ch:8123"], [], "rivet"),
+        (["--clickhouse-url", "http://ch:8123"], ["rivet_ch"], None),
+    ],
+)
+def test_init_adds_no_clickhouse_user_when_the_args_name_one_name_no_clickhouse_or_the_connection_has_no_login(
+    init: Init, monkeypatch: pytest.MonkeyPatch, args: list[str], connections: list[str], login: str | None
+) -> None:
+    clickhouse_login_connection(monkeypatch, login)
+    init.run(init_args=args, connections=connections)
+    argv = init.calls()[0]["argv"]
+    assert [a for a in argv if a.startswith("--clickhouse-user")] == [a for a in args if a.startswith("--clickhouse-user")]
+
+
+def test_init_gives_rivet_the_clickhouse_login_when_the_url_is_written_with_an_equals_sign(
+    init: Init, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clickhouse_login_connection(monkeypatch)
+    init.run(init_args=["--clickhouse-url=http://ch:8123"], connections=["rivet_ch"])
+    assert init.calls()[0]["argv"][-2:] == ["--clickhouse-user", "rivet"]

@@ -230,6 +230,21 @@ def test_a_batch_source_compares_its_batch_exports_by_schema_less_name() -> None
     assert list(found.extra) == ["dbo.users"] and found.places["dbo.users"] == ["export `dbo_users`"]
 
 
+def test_a_query_export_is_the_table_it_is_named_after_so_a_batch_config_that_captures_the_include_does_not_drift() -> None:
+    doc = {
+        "exports": [
+            {"name": "orders", "query": "SELECT * FROM orders", "mode": "full"},
+            {"name": "customers", "query": "SELECT * FROM customers", "mode": "full"},
+        ]
+    }
+    assert not drift(doc, "batch", ["orders", "customers"], ["*_tmp"])
+    found = drift(doc, "batch", ["orders", "customers"], ["customers"])
+    assert list(found.extra) == ["customers"] and found.places["customers"] == ["export `customers`"]
+    assert not found.missing
+    assert list(drift(doc, "batch", ["orders", "customers", "returns"], []).missing) == ["returns"]
+    assert not drift({"exports": [{"query": "SELECT 1"}]}, "batch", ["orders"], []).extra
+
+
 def test_a_hash_starts_a_comment_only_after_a_blank_and_outside_quotes() -> None:
     assert _code_part("a: b # c") == "a: b "
     assert _code_part("# c") == ""
