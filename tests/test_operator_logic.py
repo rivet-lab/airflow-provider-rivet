@@ -1051,3 +1051,39 @@ def test_the_environment_reads_the_written_places_with_the_variables_it_resolved
     monkeypatch.setattr(op, "_config_doc", lambda variables: seen.append(variables) or {})
     assert op._environment(tmp_path) == {"built": "yes"}
     assert seen == [{"A": "value-of-key"}]
+
+
+def test_a_made_folder_gets_exactly_the_group_write_bit_over_its_umask(tmp_path: Path) -> None:
+    import os
+
+    old = os.umask(0o077)
+    try:
+        config_files.make_shared_folder(tmp_path / "a" / "b")
+    finally:
+        os.umask(old)
+    assert (tmp_path / "a").stat().st_mode & 0o777 == 0o720
+    assert (tmp_path / "a" / "b").stat().st_mode & 0o777 == 0o720
+
+
+def test_a_folder_another_task_made_meanwhile_is_no_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+
+    real = Path.mkdir
+    raced: list[Path] = []
+
+    def racing(self: Path, *args: Any, **kwargs: Any) -> None:
+        if not raced:
+            raced.append(self)
+            os.mkdir(self)
+        real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", racing)
+    config_files.make_shared_folder(tmp_path / "a" / "b")
+    assert raced == [tmp_path / "a"]
+    assert (tmp_path / "a" / "b").is_dir()
+    assert (tmp_path / "a").stat().st_mode & 0o020
+
+
+def test_a_clickhouse_connection_with_no_login_attribute_is_passed_over() -> None:
+    conns = {"bare": SimpleNamespace(conn_id="bare", conn_type="clickhouse", host="h", port=None)}
+    assert init_logic.clickhouse_login(["--clickhouse-url", "http://h"], ["bare"], conns.__getitem__) == ([], None)
