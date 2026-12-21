@@ -92,8 +92,11 @@ RIVET_PG_URL=postgresql://rivet:rivet@127.0.0.1:5432/rivet RIVET_PG_CDC_URL=post
 With `--clickhouse` the same DAGs extract to the stand's MinIO (bucket `rivet-smoke`) and load into the stand's ClickHouse (a fresh
 database per DAG, `smoke_batch` and `smoke_cdc`); each ClickHouse table is read back as Parquet and fingerprinted against the
 source (a CDC table through its view, without deleted keys). It needs `RIVET_CLICKHOUSE_URL`, `RIVET_CLICKHOUSE_PASSWORD` and `RIVET_SMOKE_MINIO_ENDPOINT` (the MinIO address rivet
-writes to from the host) and refuses to run without them: a default port may be a tunnel to another host. The address
-ClickHouse reads MinIO at is the named collection `rivet_stand_minio`'s own.
+writes to from the host) and refuses to run without them: a default port may be a tunnel to another host. The smoke writes
+copies of the configs with these addresses spelled out (rivet reads some config paths unresolved, and a placeholder there
+fails its loopback check), so the MinIO address must be loopback. The address ClickHouse reads MinIO at is the named
+collection `rivet_stand_minio`'s own. `RIVET_BIN` defaults to the `rivet` of the venv the smoke runs in; set it only for another
+binary: a `rivet` older than the package's minimum is refused with `RIVET_AIRFLOW_BINARY_TOO_OLD`.
 
 ```bash
 RIVET_CLICKHOUSE_PASSWORD=rivet RIVET_CLICKHOUSE_URL=http://127.0.0.1:8123 RIVET_SMOKE_MINIO_ENDPOINT=http://127.0.0.1:9000 <the two URLs above> uv run --group gate python dev/smoke.py --clickhouse

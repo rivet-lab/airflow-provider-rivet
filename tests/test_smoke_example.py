@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 
 import pytest
@@ -59,3 +60,18 @@ def test_the_batch_check_uses_the_config_queries_and_the_cdc_check_reads_each_wh
     batch = smoke.source_queries("rivet_smoke_batch", ["users", "orders", "events"])
     assert set(batch) == {"users", "orders", "events"} and batch["events"].endswith("FROM events")
     assert smoke.source_queries("rivet_smoke_cdc", ["users"]) == {"users": "SELECT * FROM users"}
+
+
+def test_the_rendered_configs_hold_no_placeholder_and_the_example_reads_them(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    smoke = load("smoke", ROOT / "dev" / "smoke.py")
+    monkeypatch.setenv("RIVET_SMOKE_MINIO_ENDPOINT", "http://127.0.0.1:9100")
+    monkeypatch.setenv("RIVET_CLICKHOUSE_URL", "http://127.0.0.1:28123")
+    for kind in ("BATCH", "CDC"):
+        monkeypatch.setenv(f"RIVET_EXAMPLE_SMOKE_{kind}_CONFIG", "restored")
+    smoke.render_configs(tmp_path, "ab12")
+    for kind in ("batch", "cdc"):
+        text = (tmp_path / "configs" / f"smoke_{kind}_ch.yaml").read_text()
+        assert "${" not in text and 'endpoint: "http://127.0.0.1:9100"' in text and "ab12/" in text
+        assert os.environ[f"RIVET_EXAMPLE_SMOKE_{kind.upper()}_CONFIG"] == str(tmp_path / "configs" / f"smoke_{kind}_ch.yaml")

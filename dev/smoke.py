@@ -54,6 +54,24 @@ def prepare_stand(dag_ids: list[str]) -> None:
     subprocess.run(["docker", "exec", container, "sh", "-c", f"{alias} && mc mb --ignore-existing local/{BUCKET}"], check=True)
 
 
+def render_configs(state_dir: Path, run: str) -> None:
+    """Write copies of the `_ch` configs with their addresses spelled out, and point the example at them.
+
+    rivet reads some config paths unresolved (`source_engine` in rivet-load), so a placeholder in an address would fail its loopback check.
+    """
+    values = {"RIVET_SMOKE_RUN": run, **{n: os.environ[n] for n in ("RIVET_SMOKE_MINIO_ENDPOINT", "RIVET_CLICKHOUSE_URL")}}
+    target = state_dir / "configs"
+    target.mkdir(exist_ok=True)
+    for kind in ("batch", "cdc"):
+        text = (EXAMPLE.parent / "configs" / f"smoke_{kind}_ch.yaml").read_text()
+        for name, value in values.items():
+            text = text.replace("${" + name + "}", value)
+        if "${" in text:
+            raise SystemExit(f"smoke: smoke_{kind}_ch.yaml has a placeholder the smoke does not fill")
+        (target / f"smoke_{kind}_ch.yaml").write_text(text)
+        os.environ[f"RIVET_EXAMPLE_SMOKE_{kind.upper()}_CONFIG"] = str(target / f"smoke_{kind}_ch.yaml")
+
+
 def load_verify_export():
     """rivet's verify_export module, from the checkout in RIVET_SRC (default ../rivet)."""
     root = Path(os.environ.get("RIVET_SRC") or EXAMPLE.parents[2] / "rivet")
@@ -145,13 +163,17 @@ def main(argv: list[str] | None = None) -> int:
     for sub in ("batch", "cdc"):
         (state_dir / sub).mkdir(exist_ok=True)
     os.environ["RIVET_EXAMPLE_STATE_DIR"] = str(state_dir)
+    venv_rivet = Path(sys.executable).parent / "rivet"
+    if "RIVET_BIN" not in os.environ and venv_rivet.exists():
+        os.environ["RIVET_BIN"] = str(venv_rivet)
     if args.clickhouse:
         unset = [name for name in REQUIRED_ENV if not os.environ.get(name)]
         if unset:
             ap.error(
                 f"--clickhouse needs {', '.join(unset)} set explicitly: a port on this machine may be a tunnel to another host"
             )
-        os.environ.update(RIVET_EXAMPLE_LOAD="1", RIVET_SMOKE_RUN=secrets.token_hex(4))
+        os.environ["RIVET_EXAMPLE_LOAD"] = "1"
+        render_configs(state_dir, secrets.token_hex(4))
         os.environ.setdefault("RIVET_TEST_MINIO_AK", "minioadmin")
         os.environ.setdefault("RIVET_TEST_MINIO_SK", "minioadmin")
         prepare_stand(list(OUTPUTS))

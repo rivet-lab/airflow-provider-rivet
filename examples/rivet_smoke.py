@@ -6,7 +6,7 @@ Set on the worker before the scheduler parses this file:
   RIVET_PG_CDC_URL         the CDC source (wal_level=logical), e.g. postgresql://rivet:rivet@127.0.0.1:5434/rivet
   RIVET_BIN                optional path of the rivet binary (default: `rivet` on PATH)
   RIVET_EXAMPLE_LOAD=1     optional: the `*_ch.yaml` configs (S3 on the stand's MinIO) with a load into the stand's ClickHouse;
-                           also set RIVET_SMOKE_RUN, RIVET_SMOKE_MINIO_ENDPOINT, RIVET_CLICKHOUSE_URL, RIVET_CLICKHOUSE_PASSWORD, RIVET_TEST_MINIO_AK, RIVET_TEST_MINIO_SK
+                           the configs' addresses are written into them (dev/smoke.py renders them), the secrets reach rivet as RIVET_CLICKHOUSE_PASSWORD, RIVET_TEST_MINIO_AK, RIVET_TEST_MINIO_SK
 """
 
 from __future__ import annotations
@@ -22,11 +22,7 @@ STATE_DIR = os.environ.get("RIVET_EXAMPLE_STATE_DIR")
 LOAD = os.environ.get("RIVET_EXAMPLE_LOAD") == "1"
 RIVET_BIN = os.environ.get("RIVET_BIN", "rivet")
 SUFFIX = "_ch" if LOAD else ""
-LOAD_ENV = (
-    ["RIVET_SMOKE_RUN", "RIVET_CLICKHOUSE_URL", "RIVET_CLICKHOUSE_PASSWORD", "RIVET_TEST_MINIO_AK", "RIVET_TEST_MINIO_SK"]
-    if LOAD
-    else []
-)
+LOAD_ENV = ["RIVET_CLICKHOUSE_PASSWORD", "RIVET_TEST_MINIO_AK", "RIVET_TEST_MINIO_SK"] if LOAD else []
 
 rivet_smoke_batch = build_batch_dag(
     "rivet_smoke_batch",
