@@ -77,6 +77,31 @@ two are committed together.
 Lowering it (after tests kill survivors) is an ordinary PR; raising it needs a dated comment line in that file saying
 which mutants are accepted and why.
 
+## Smoke
+
+`examples/rivet_smoke.py` is the canonical smoke: a batch DAG (`users` full, `orders` incremental, `events` full) and a CDC DAG
+(one stream over the same three tables, baseline snapshot) against the rivet repo's stand. `dev/smoke.py` runs both with
+`dag.test()` and fails unless each run succeeds and each table's Parquet has the same fingerprint as its source query (row count, distinct `id`, non-null counts, numeric sums, text lengths: rivet's `dev/correctness/verify_export.py`, read from `RIVET_SRC`). It needs a `rivet` binary and the stand's PostgreSQL
+(5432) and CDC PostgreSQL (5434, `docker compose --profile cdc up -d postgres-cdc`); minutes, not the gate's hours.
+
+```bash
+RIVET_PG_URL=postgresql://rivet:rivet@127.0.0.1:5432/rivet RIVET_PG_CDC_URL=postgresql://rivet:rivet@127.0.0.1:5434/rivet \
+  uv run --group gate python dev/smoke.py
+```
+
+With `--clickhouse` the same DAGs extract to the stand's MinIO (bucket `rivet-smoke`) and load into the stand's ClickHouse (a fresh
+database per DAG, `smoke_batch` and `smoke_cdc`); each ClickHouse table is read back as Parquet and fingerprinted against the
+source (a CDC table through its view, without deleted keys). It needs `RIVET_CLICKHOUSE_URL`, `RIVET_CLICKHOUSE_PASSWORD` and `RIVET_SMOKE_MINIO_ENDPOINT` (the MinIO address rivet
+writes to from the host) and refuses to run without them: a default port may be a tunnel to another host. The smoke writes
+copies of the configs with these addresses spelled out (rivet reads some config paths unresolved, and a placeholder there
+fails its loopback check), so the MinIO address must be loopback. The address ClickHouse reads MinIO at is the named
+collection `rivet_stand_minio`'s own. `RIVET_BIN` defaults to the `rivet` of the venv the smoke runs in; set it only for another
+binary: a `rivet` older than the package's minimum is refused with `RIVET_AIRFLOW_BINARY_TOO_OLD`.
+
+```bash
+RIVET_CLICKHOUSE_PASSWORD=rivet RIVET_CLICKHOUSE_URL=http://127.0.0.1:8123 RIVET_SMOKE_MINIO_ENDPOINT=http://127.0.0.1:9000 <the two URLs above> uv run --group gate python dev/smoke.py --clickhouse
+```
+
 ## Live gate
 
 `gate/` runs this provider and a rivet Linux binary in real Airflow 2.10.5 and 3.3.2 stacks (the official
