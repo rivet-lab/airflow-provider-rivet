@@ -10,9 +10,9 @@ from typing import Any
 
 from ..codes import Code
 from ..events import Event
-from ..fsutil import LOGS, WORK, _private_dir, _prune_logs, _temp_base
-from ..preflight import PreflightRefusal
-from .plans import _prune_stale
+from ..fsutil import LOGS, WORK, private_dir, prune_logs, temp_base
+from ..refusal import PreflightRefusal
+from .plans import prune_stale
 
 
 class Workspace:
@@ -34,17 +34,17 @@ class Workspace:
     def _make_dirs(self, state_dir: Path | None, stderr_dir: str | None, dag: str, task: str) -> None:
         """The work folder (the state directory's, or a fresh temp one) and the stderr log folder."""
         if state_dir is not None:
-            self.work = _private_dir(state_dir, WORK, dag)
+            self.work = private_dir(state_dir, WORK, dag)
         else:
             self.tmp = Path(tempfile.mkdtemp(prefix="rivet-airflow-"))
             self.work = self.tmp
         if stderr_dir:
             Path(stderr_dir).mkdir(parents=True, exist_ok=True)
-            self.logs = _private_dir(Path(stderr_dir), dag, task)
+            self.logs = private_dir(Path(stderr_dir), dag, task)
         elif state_dir is not None:
-            self.logs = _private_dir(state_dir, LOGS, dag, task)
+            self.logs = private_dir(state_dir, LOGS, dag, task)
         else:
-            self.logs = _private_dir(_temp_base(), LOGS, dag, task)
+            self.logs = private_dir(temp_base(), LOGS, dag, task)
             self.stderr_temp = True
 
     def own(self, path: Path) -> Path:
@@ -67,6 +67,6 @@ class Workspace:
         if self.tmp is not None:
             self._drop_tmp()
         else:
-            _prune_stale(self.work)
+            prune_stale(self.work)
         if log_keep is not None:
-            _prune_logs(self.logs, max(1, log_keep))
+            prune_logs(self.logs, max(1, log_keep))

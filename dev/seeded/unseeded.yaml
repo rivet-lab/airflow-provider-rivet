@@ -38,5 +38,5 @@ open:
     closes: a repro that shows an empty marker id, then a test that ensure_marker never returns one
   - bug: lifecycle-2
     date: "2026-11-02"
-    reason: plausible, not confirmed; _prune_stale removes a directory without rechecking its mtime; no fix yet
+    reason: plausible, not confirmed; prune_stale removes a directory without rechecking its mtime; no fix yet
     closes: a race cell that touches the directory between the check and the rmdir and fails every time

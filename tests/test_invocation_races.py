@@ -44,7 +44,7 @@ def sql_of(rig: Rig, export: str) -> list[str]:
 
 
 def interleave(rig: Rig, monkeypatch: pytest.MonkeyPatch, second: Any, at: Any) -> dict[str, Any]:
-    """When `at(path)` first holds for a `_write_atomic`, run `second` (an operator) on its own thread and wait until it
+    """When `at(path)` first holds for a `write_atomic`, run `second` (an operator) on its own thread and wait until it
     has finished or is waiting for a lock; the write goes on afterwards. Returns what the second task ended with."""
     ended: dict[str, Any] = {}
     waiting = threading.Event()
@@ -67,7 +67,7 @@ def interleave(rig: Rig, monkeypatch: pytest.MonkeyPatch, second: Any, at: Any) 
         ended.update(result=rig.run(second))
 
     thread = threading.Thread(target=on_thread)
-    real = fsutil._write_atomic
+    real = fsutil.write_atomic
     fired: list[int] = []
 
     def hooked(path: Path, data: bytes) -> str:
@@ -79,13 +79,13 @@ def interleave(rig: Rig, monkeypatch: pytest.MonkeyPatch, second: Any, at: Any) 
                 time.sleep(0.01)
         return real(path, data)
 
-    monkeypatch.setattr(queryfiles, "_write_atomic", hooked)
+    monkeypatch.setattr(queryfiles, "write_atomic", hooked)
     ended["join"] = lambda: thread.join(60) if fired else None
     return ended
 
 
 def test_two_tasks_claiming_one_query_file_path_cannot_both_pass_the_guard(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """_copy_query_files: task B runs whole between task A's read of the owners record and A's write of it (two config
+    """copy_query_files: task B runs whole between task A's read of the owners record and A's write of it (two config
     directories, one state directory, one relative path, export names that share no lock). A is the first claim, so it
     runs its own SQL, and B is refused; unfixed, A ran B's SQL and both reported success."""
     (rig.config_dir / "q.sql").write_text("SELECT 'a'")
@@ -106,7 +106,7 @@ def test_two_tasks_claiming_one_query_file_path_cannot_both_pass_the_guard(rig: 
 
 
 def test_a_task_waits_for_the_owners_lock_by_the_state_directory_only(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """_query_files_lock: a second task of ANOTHER state directory (one part of the key differs) is not held back by
+    """query_files_lock: a second task of ANOTHER state directory (one part of the key differs) is not held back by
     the first one's lock, and a config with no query file takes no such lock at all."""
     (rig.config_dir / "q.sql").write_text("SELECT 'a'")
     with_query_file(rig.config, "orders")
@@ -127,7 +127,7 @@ def test_a_task_waits_for_the_owners_lock_by_the_state_directory_only(rig: Rig, 
 
 
 def test_a_config_without_a_query_file_never_waits_for_the_owners_lock(rig: Rig) -> None:
-    """_copy_query_files is reached under the lock only for a config that has a relative query file."""
+    """copy_query_files is reached under the lock only for a config that has a relative query file."""
     holder = rig.state_dir / "airflow" / "locks" / "state"
     holder.mkdir(parents=True)
     fd = os.open(holder / "query-files.lock", os.O_RDWR | os.O_CREAT, 0o600)
@@ -141,7 +141,7 @@ def test_a_config_without_a_query_file_never_waits_for_the_owners_lock(rig: Rig)
 
 
 def test_the_owners_lock_held_past_lock_wait_ends_the_task_busy_and_retryable(rig: Rig) -> None:
-    """_query_files_lock: a held owners lock is waited for up to `lock_wait`, then the task is Busy, rivet is not started."""
+    """query_files_lock: a held owners lock is waited for up to `lock_wait`, then the task is Busy, rivet is not started."""
     (rig.config_dir / "q.sql").write_text("SELECT 'a'")
     with_query_file(rig.config, "orders")
     holder = rig.state_dir / "airflow" / "locks" / "state"
@@ -157,7 +157,7 @@ def test_the_owners_lock_held_past_lock_wait_ends_the_task_busy_and_retryable(ri
 
 
 def test_the_owners_lock_is_released_by_an_explicit_unlock_not_by_close(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """_query_files_lock: a copy of the descriptor elsewhere (a process spawned meanwhile) keeps a lock released by close
+    """query_files_lock: a copy of the descriptor elsewhere (a process spawned meanwhile) keeps a lock released by close
     alone; the unlock is explicit, so the lock is free once the copy is done."""
     (rig.config_dir / "q.sql").write_text("SELECT 'a'")
     with_query_file(rig.config, "orders")
@@ -204,7 +204,7 @@ def point(dags: Path, rev: str) -> None:
 
 
 def test_a_git_sync_revision_flip_is_the_same_config_and_keeps_its_query_file(rig: Rig) -> None:
-    """_copy_query_files: the owner is the config path the DAG gave; `repo -> rev-a` flipped to `rev-b` is not another
+    """copy_query_files: the owner is the config path the DAG gave; `repo -> rev-a` flipped to `rev-b` is not another
     config directory. Unfixed, the second run was refused for good as 'two config directories'."""
     dags = git_sync(rig, {"rev-a": "SELECT 'a1'", "rev-b": "SELECT 'b1'"})
     config = str(dags / "repo" / "pipe.yaml")
@@ -219,7 +219,7 @@ def test_a_git_sync_revision_flip_is_the_same_config_and_keeps_its_query_file(ri
 
 
 def test_a_different_config_directory_is_still_refused_after_a_revision_flip(rig: Rig) -> None:
-    """_copy_query_files: only the SAME path across revisions is one owner; a config of any other directory is refused."""
+    """copy_query_files: only the SAME path across revisions is one owner; a config of any other directory is refused."""
     dags = git_sync(rig, {"rev-a": "SELECT 'a1'", "rev-b": "SELECT 'b1'"})
     point(dags, "rev-a")
     rig.run(rig.operator(RivetRunOperator, export="orders", config=str(dags / "repo" / "pipe.yaml")))
@@ -232,7 +232,7 @@ def test_a_different_config_directory_is_still_refused_after_a_revision_flip(rig
 
 
 def test_two_spellings_of_one_directory_stay_one_owner(rig: Rig) -> None:
-    """_copy_query_files: a symlink alias of the config's directory is the same directory (unchanged from main)."""
+    """copy_query_files: a symlink alias of the config's directory is the same directory (unchanged from main)."""
     (rig.config_dir / "q.sql").write_text("SELECT 'a'")
     with_query_file(rig.config, "orders")
     alias = rig.tmp / "alias"
@@ -243,7 +243,7 @@ def test_two_spellings_of_one_directory_stay_one_owner(rig: Rig) -> None:
 
 
 def test_an_owners_record_written_before_the_upgrade_still_names_its_config(rig: Rig) -> None:
-    """_copy_query_files: main recorded the RESOLVED directory (`rev-a`); while `repo` still points there the record is
+    """copy_query_files: main recorded the RESOLVED directory (`rev-a`); while `repo` still points there the record is
     this config's, and it is rewritten to the path the DAG gives so the next flip is no flip."""
     dags = git_sync(rig, {"rev-a": "SELECT 'a1'", "rev-b": "SELECT 'b1'"})
     point(dags, "rev-a")
@@ -256,7 +256,7 @@ def test_an_owners_record_written_before_the_upgrade_still_names_its_config(rig:
 
 
 def test_a_record_of_a_revision_that_is_gone_is_refused_with_a_remedy_that_works(rig: Rig) -> None:
-    """_copy_query_files: a deployment stuck by the old behaviour (record names `rev-a`, the link now points to `rev-b`)
+    """copy_query_files: a deployment stuck by the old behaviour (record names `rev-a`, the link now points to `rev-b`)
     cannot be told from another config; the refusal says how to start over, and doing it works with no other change."""
     dags = git_sync(rig, {"rev-a": "SELECT 'a1'", "rev-b": "SELECT 'b1'"})
     point(dags, "rev-b")

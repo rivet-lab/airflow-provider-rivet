@@ -11,7 +11,8 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 - Internal: the file helpers, the lock code and the safe-name helpers of `invocation.py` moved to `fsutil.py`, `locks.py` and `names.py`, and `checks.py` shares one connect step between the MySQL and PostgreSQL checks. No behaviour changes; `Busy` and `Stopped` are now defined in `locks.py`, and the operators import them from there.
 - Internal: `operators.py` is the package `operators/` (`base`, `run`, `source`, `init`, `preflight_task`, `markers`), and what `init` and the preflight decide (shared places, the ClickHouse login, drift, the binary, the source and staging checks) is in `init_logic.py` and `preflight_logic.py`, functions of values with no Airflow. `RivetBaseOperator` keeps its signature and builds a `RunSettings` of its run options. Every public name of `airflow_provider_rivet.operators` is the same; a test that patched `operators.<name>` patches the module that uses it.
 - Internal: `dags.py` passes one frozen settings object per DAG (config, state folder, operator kwargs, DAG kwargs) between its helpers instead of a dict and up to eight arguments. `build_batch_dag`, `build_source_dags` and `build_dags_from_file` keep their signatures; no behaviour changes.
-- Internal: `invocation.py` is now the package `invocation/` (`process`, `flow`, `session`, `workspace`, `lockset`, `plans`, `queryfiles`, `ledger`, `environment`, `errorline`, `model`); the task's folders (`Workspace`) and its lock descriptors (`LockSet`) are split out of `_Session`. The public names (`invoke`, `Request`, `Outcome`, `spawn`, `worker_environment` and the rest) are still imported from `airflow_provider_rivet.invocation`. No behaviour changes.
+- Internal: the import cycles of the invocation layer are gone: `locks` reads the task through a small protocol (`LockOwner`) instead of `Session`, `plan_inputs` takes the config and not the session, and `fsutil` no longer imports `preflight` (`PreflightRefusal` lives in `refusal.py`). One JSON parse (`jsonio.json_of`, `jsonio.read_json`), one rename into place (`fsutil.publish`), and `stat_of` / `path_exists` moved to `fsutil`. The helpers other modules import lost their leading underscore. No behaviour changes.
+- Internal: `invocation.py` is now the package `invocation/` (`process`, `flow`, `session`, `workspace`, `lockset`, `plans`, `queryfiles`, `ledger`, `environment`, `errorline`, `model`); the task's folders (`Workspace`) and its lock descriptors (`LockSet`) are split out of `Session`. The public names (`invoke`, `Request`, `Outcome`, `spawn`, `worker_environment` and the rest) are still imported from `airflow_provider_rivet.invocation`. No behaviour changes.
 
 ## 0.4.0 (2026-12-20)
 
@@ -79,11 +80,11 @@ rivet binary; its release tags will use the prefix `airflow-v`.
   refusal.
 
 - Tests: `tests/test_architecture.py` reads `docs/seams.yaml` and scans the package for a bypass of each seam: a stderr
-  JSON parse outside `reading._json_of`, a raw `AirflowFailException` outside `_fail`, an `exited N` text outside its
+  JSON parse outside `jsonio.json_of`, a raw `AirflowFailException` outside `_fail`, an `exited N` text outside its
   owner, an export entry's `name` read beside `exports.py`, a `rivet.` event literal, a seeded row count in `gate/`, a
   `{name}` placeholder beside an f-string, and a module constant defined in two modules. An open site is an exception
   with its date, reason and `closes`; a count is exact, so a new site and a fixed one both fail until the file says so.
-- The failure callback and the step's error line parse rivet's stderr lines through `reading._json_of`, as the summary
+- The failure callback and the step's error line parse rivet's stderr lines through `jsonio.json_of`, as the summary
   does: the same result, one parser.
 
 - **First run**: every DAG built from the file starts with a `preflight` task (`RivetPreflightOperator`, `preflight:
