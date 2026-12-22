@@ -418,7 +418,7 @@ def _config_dag(
     if drift(doc, mode, drift_check[0], drift_check[1]):
         _with_drift_check(dag, mode, drift_check, {**common, "operator_kwargs": init_kwargs})
     if preflight:
-        _with_preflight(dag, mode, drift_check[2], {**common, "operator_kwargs": kwargs})
+        _with_preflight(dag, mode, drift_check[2], common)
     return dag
 
 
