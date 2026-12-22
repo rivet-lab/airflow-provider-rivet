@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import _yaml
-from ..chunks import ChunkWatch
+from ..chunks import FILES_SEEN, ChunkWatch
 from ..events import Event
 from ..fsutil import open_private, write_atomic
 from ..locks import Stopped, query_files_lock
@@ -172,7 +172,19 @@ class Session:
         if name not in ("run", "apply") or not self.req.export or not self.config_read:
             return None
         argv = [self.pf.binary, "state", "chunks", "--config", self.config_read, "--export", self.req.export, "--json"]
-        return ChunkWatch(argv, self.req.env, self.req.cwd or str(Path(self.req.config).resolve().parent))
+        files = [
+            self.pf.binary,
+            "state",
+            "files",
+            "--config",
+            self.config_read,
+            "--export",
+            self.req.export,
+            "--last",
+            str(FILES_SEEN),
+            "--json",
+        ]
+        return ChunkWatch(argv, self.req.env, self.req.cwd or str(Path(self.req.config).resolve().parent), files)
 
     def step_with_result(self, name: str, argv: list[str], result: Path) -> tuple[Step, ErrorObject | None, Any]:
         """Run a step asked to write `result`, classify its exit and read the file (removed by `close`)."""

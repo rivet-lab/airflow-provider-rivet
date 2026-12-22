@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from typing import Any
 
 from .jsonio import json_of
 
 STATE_READ_TIMEOUT = 20.0
+FILES_SEEN = 5000
 
 
 def counts(doc: Any) -> dict[str, int] | None:
@@ -25,19 +27,34 @@ def counts(doc: Any) -> dict[str, int] | None:
     return {"done": len(done), "failed": failed, "total": len(tasks), "rows": rows}
 
 
+def written(doc: Any, since: str) -> dict[str, Any] | None:
+    """The parts and rows of the newest run in a `state files --json` list (newest first) that began after `since`; `at_least`
+    when the list is as long as the number asked for. `None` when no such part was written yet."""
+    if not isinstance(doc, list):
+        return None
+    parts = [f for f in doc if isinstance(f, Mapping) and str(f.get("created_at", "")) >= since]
+    if not parts:
+        return None
+    run = parts[0].get("run_id")
+    mine = [f for f in parts if f.get("run_id") == run]
+    rows = sum(f["row_count"] for f in mine if isinstance(f.get("row_count"), int) and f["row_count"] > 0)
+    return {"parts": len(mine), "rows": rows, "at_least": len(doc) >= FILES_SEEN}
+
+
 class ChunkWatch:
     """Reads the chunk checkpoint of one export while its step runs, and estimates the time left from the chunks that
     finished between its first sight of the run and now."""
 
-    def __init__(self, argv: Sequence[str], env: Mapping[str, str], cwd: str) -> None:
-        self.argv, self.env, self.cwd = list(argv), env, cwd
+    def __init__(self, argv: Sequence[str], env: Mapping[str, str], cwd: str, files_argv: Sequence[str] = ()) -> None:
+        self.argv, self.env, self.cwd, self.files_argv = list(argv), env, cwd, list(files_argv)
         self.first: tuple[float, int] | None = None
+        self.since = datetime.now(UTC).isoformat()
 
-    def read(self) -> Any:
+    def read(self, argv: Sequence[str] | None = None) -> Any:
         """The answer of `rivet state chunks --json`; `False` when it gave none (it reads the state database only)."""
         try:
             done = subprocess.run(
-                self.argv,
+                argv or self.argv,
                 capture_output=True,
                 text=True,
                 timeout=STATE_READ_TIMEOUT,
@@ -57,7 +74,8 @@ class ChunkWatch:
             return None
         found = counts(doc)
         if found is None:
-            return {"none": True}
+            files = written(self.read(self.files_argv), self.since) if self.files_argv else None
+            return {"none": True, **({"written": files} if files else {})}
         if self.first is None:
             self.first = (elapsed, found["done"])
         began, was = self.first
@@ -89,6 +107,10 @@ def chunk_text(chunks: Any, step: dict[str, Any]) -> str:
     said once per step (`step["unchecked"]`)."""
     if not isinstance(chunks, dict):
         return ""
+    if chunks.get("none") and chunks.get("written"):
+        seen = chunks["written"]
+        more = "at least " if seen["at_least"] else ""
+        return f"; no chunk checkpoint: {more}{seen['parts']} parts, {_rows(seen['rows'])} written so far (no total is known, so no percent)"
     if chunks.get("none"):
         if step.get("unchecked"):
             return ""

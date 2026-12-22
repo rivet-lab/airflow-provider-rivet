@@ -14,7 +14,7 @@ from conftest import Rig
 from test_dags_from_file import dags_folder, parse
 
 from airflow_provider_rivet import chunks
-from airflow_provider_rivet.chunks import ChunkWatch, chunk_text, counts
+from airflow_provider_rivet.chunks import ChunkWatch, chunk_text, counts, written
 from airflow_provider_rivet.events import Event
 from airflow_provider_rivet.invocation import session
 from airflow_provider_rivet.operators import RivetRunOperator
@@ -117,8 +117,8 @@ def test_a_running_step_of_one_export_reads_its_chunk_checkpoint_into_the_heartb
     rig.scenario(run={"sleep": 1.5, "started": str(tmp_path / "started")})
     seen: list[ChunkWatch] = []
 
-    def spy(argv: list[str], env: Any, cwd: str) -> ChunkWatch:
-        seen.append(ChunkWatch(argv, env, cwd))
+    def spy(argv: list[str], env: Any, cwd: str, files: Any = ()) -> ChunkWatch:
+        seen.append(ChunkWatch(argv, env, cwd, files))
         seen[-1].read = lambda: checkpoint(1, 2)  # type: ignore[method-assign]
         return seen[-1]
 
@@ -128,6 +128,7 @@ def test_a_running_step_of_one_export_reads_its_chunk_checkpoint_into_the_heartb
     argv = seen[0].argv
     assert argv[1:3] == ["state", "chunks"] and argv[argv.index("--export") + 1] == "users" and argv[-1] == "--json"
     assert argv[argv.index("--config") + 1].endswith(".yaml")
+    assert seen[0].files_argv[1:3] == ["state", "files"] and seen[0].files_argv[-1] == "--json"
     assert rig.events(Event.PROGRESS)[0]["chunks"] == {"done": 1, "failed": 0, "total": 2, "rows": 100}
 
 
@@ -162,3 +163,30 @@ def test_the_init_task_of_a_source_knows_where_its_settings_came_from(tmp_path: 
     dags = parse(folder)
     init = dags["rivet_billing_cdc"].get_task("init")
     assert init.init_origins and all(isinstance(k, str) and isinstance(v, str) for k, v in init.init_origins.items())
+
+
+def listed(*parts: tuple[str, str, int]) -> list[dict[str, Any]]:
+    """A `state files --json` list, newest first: (run_id, created_at, row_count) of each part."""
+    return [{"run_id": r, "created_at": at, "row_count": n, "file_name": "f"} for r, at, n in parts]
+
+
+def test_the_parts_written_are_those_of_the_newest_run_after_the_step_began() -> None:
+    parts = listed(("r2", "2026-12-22T10:05", 30), ("r2", "2026-12-22T10:04", 20), ("r1", "2026-12-22T10:03", 99))
+    assert written(parts, "2026-12-22T10:00") == {"parts": 2, "rows": 50, "at_least": False}
+    assert written(parts, "2026-12-22T10:06") is None and written([], "") is None and written("x", "") is None
+    assert written([*parts, "junk", {"created_at": 5}], "2026-12-22T10:04")["parts"] == 2
+    long = [{"run_id": "r", "created_at": "2026-12-22T10:05", "row_count": 1}] * chunks.FILES_SEEN
+    assert written(long, "")["at_least"] is True
+
+
+def test_an_export_with_no_checkpoint_shows_the_parts_it_wrote(monkeypatch: pytest.MonkeyPatch) -> None:
+    files = json.dumps(listed(("r", "9999-01-01T00:00", 250_000), ("r", "9999-01-01T00:00", 250_000)))
+    monkeypatch.setattr(chunks.subprocess, "run", Answers("null", files))
+    w = ChunkWatch(["c"], {}, "/", ["f"])
+    got = w.beat(60.0)
+    assert got == {"none": True, "written": {"parts": 2, "rows": 500_000, "at_least": False}}
+    text = chunk_text(got, {})
+    assert "2 parts" in text and "500K rows" in text and "no percent" in text and "chunk_checkpoint" not in text
+    assert "at least" in chunk_text({"none": True, "written": {"parts": 1, "rows": 5, "at_least": True}}, {})
+    monkeypatch.setattr(chunks.subprocess, "run", Answers("null"))
+    assert ChunkWatch(["c"], {}, "/").beat(60.0) == {"none": True}
