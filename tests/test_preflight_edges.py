@@ -330,3 +330,17 @@ def test_a_discover_that_failed_is_a_warning_whatever_it_wrote(init: Init, monke
     monkeypatch.setattr("airflow_provider_rivet.operators.spawn", spawn)
     found = op_of(init)._baseline("rivet", {}, init.tmp / "state")
     assert (found.name, found.status) == ("baseline", "WARN") and "3" in found.detail and found.fix
+
+
+def test_the_checks_stage_the_places_the_config_names(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
+    init.config.parent.mkdir(parents=True, exist_ok=True)
+    init.config.write_text(
+        "source: {type: mysql, url_env: RIVET_SOURCE_URL}\n"
+        "exports:\n  - {name: a, table: t, mode: full, destination: {type: gcs, bucket: cfg-b}}\n"
+    )
+    seen: list[Any] = []
+    monkeypatch.setattr(RivetPreflightOperator, "_binary", lambda self, env: (None, []))
+    monkeypatch.setattr(checks, "gcs", lambda bucket, prefix, key_file=None: (seen.append(bucket) or [], "EU"))
+    op = RivetPreflightOperator(task_id="p", mode="batch", config=str(init.config), state_dir=str(init.tmp / "state"))
+    op._checks({})
+    assert seen == ["cfg-b"]
