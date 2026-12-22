@@ -420,3 +420,11 @@ def test_a_source_s_env_from_variables_and_stream_stderr_reach_its_tasks(tmp_pat
     assert dags["rivet_extra_cdc"].get_task("run").env_from_variables == {"RIVET_SOURCE_URL": "shop_extra_url"}
     assert dags["rivet_shop_cdc"].get_task("run").env_from_variables == {}
     assert dags["rivet_shop_cdc"].get_task("run").stream_stderr is False
+
+
+def test_a_source_s_own_state_database_reaches_its_run_task(tmp_path: Path) -> None:
+    own = "  extra:\n    state_database: custom_db\n  nodb:\n    state_database: connection\n"
+    folder = dags_folder(tmp_path, SOURCES_FILE + own, shop="a", extra="a", nodb="a")
+    dags = build_dags_from_file(folder / "rivet_sources.yaml")
+    assert dags["rivet_extra_cdc"].get_task("run").env_from_connections["RIVET_STATE_URL"]["database"] == "custom_db"
+    assert "database" not in dags["rivet_nodb_cdc"].get_task("run").env_from_connections["RIVET_STATE_URL"]
