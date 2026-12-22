@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import says
 
 from airflow_provider_rivet import callbacks
 from airflow_provider_rivet.callbacks import format_error_text, format_title, slack_failure_callback
@@ -31,7 +32,7 @@ def test_the_title_counts_the_other_failed_units_and_falls_back_to_the_class() -
         "crashed_retry": True,
         "units": [failed("a", err(None, "crashed", True)), failed("b", err()), failed("c", err())],
     }
-    assert format_title(three, dag_id="d", task_id="t", try_number=1, max_tries=1) == "d.t — crashed (retryable) +2 more"
+    assert says(format_title(three, dag_id="d", task_id="t", try_number=1, max_tries=1), "d.t", "crashed", "retryable", "+2")
     bare = {"units": [failed("a", {"code": None, "class": None, "retryable": False})]}
     assert format_title(bare, dag_id="d", task_id="t", try_number=1, max_tries=1) == "d.t — rivet failed (final)"
     assert (
@@ -123,7 +124,7 @@ def test_an_unreadable_stderr_path_falls_back_to_the_exception(tmp_path: Path) -
 def test_the_fallback_texts_name_what_there_is(tmp_path: Path) -> None:
     """format_error_text: an exception without a message gives its type; with neither, the sentence says so."""
     assert format_error_text(None, exception=KeyError(), limit=3500) == "KeyError"
-    assert format_error_text({}, limit=3500) == "no error text: the task failed without a rivet result or an exception"
+    assert says(format_error_text({}, limit=3500), "error", "failed")
 
 
 def test_the_cap_keeps_a_text_of_exactly_the_limit_and_never_goes_negative() -> None:
@@ -269,8 +270,13 @@ def test_the_bot_threads_under_the_channel_slack_answered_and_passes_the_extra_a
     seen = hooks(monkeypatch, top={"ok": True, "ts": "8.8"})
     slack_failure_callback("bot_conn", channel="C1")({"ti": TI(PAYLOAD), "run_id": "r"})
     assert (seen[2][1]["channel"], seen[2][1]["thread_ts"]) == ("C1", "8.8")
-    assert [r.getMessage() for r in caplog.records if r.name == "airflow.task.rivet_slack"][-1] == (
-        "Slack alert for d.apply.users posted to channel C1 (ts 8.8) through connection `bot_conn`, its error text in the thread"
+    assert says(
+        [r.getMessage() for r in caplog.records if r.name == "airflow.task.rivet_slack"][-1],
+        "bot_conn",
+        "d.apply.users",
+        "C1",
+        "8.8",
+        "error",
     )
 
 

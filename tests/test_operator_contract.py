@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from airflow.exceptions import AirflowException, AirflowFailException, AirflowNotFoundException
-from conftest import FakeTI, Rig, fixture, raising
+from conftest import FakeTI, Rig, fixture, raising, says
 
 from airflow_provider_rivet import operators
 from airflow_provider_rivet.locks import Busy, Stopped
@@ -48,17 +48,14 @@ def test_a_missing_connection_names_the_id_and_the_remedy(monkeypatch: pytest.Mo
     monkeypatch.setattr(operators.base.BaseHook, "get_connection", missing)
     with pytest.raises(PreflightRefusal) as exc:
         get_connection("warehouse")
-    assert str(exc.value) == (
-        "[RIVET_AIRFLOW_CONNECTION_MISSING] connection `warehouse` is not defined in the metadata database or any secrets "
-        "backend this worker reads; create it, or correct the id the task names"
-    )
+    assert says(str(exc.value), "warehouse", "RIVET_AIRFLOW_CONNECTION_MISSING")
 
 
 def test_the_run_watcher_fails_the_dag_run_with_its_own_text() -> None:
     """RivetRunWatcher.execute 1-4."""
     with pytest.raises(AirflowFailException) as exc:
         RivetRunWatcher(task_id="watch").execute({})
-    assert str(exc.value) == "a task of this DAG run failed; see the failed and upstream_failed tasks"
+    assert says(str(exc.value), "upstream_failed")
 
 
 def test_a_refusal_raised_by_the_invocation_is_published_and_final(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:

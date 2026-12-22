@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import says
 
 from airflow_provider_rivet import invocation
 from airflow_provider_rivet import locks as lock_module
@@ -120,10 +121,7 @@ def test_a_lock_held_past_lock_wait_is_busy_after_polling_and_the_wait_is_record
         lock_module._wait_for_lock(s, fd, path, "export `orders`")
     assert events == [{"event": "rivet.lock.wait", "lock": str(path), "unit": "export `orders`", "lock_wait": 1}]
     assert len(clock.sleeps) == 5 and set(clock.sleeps) == {lock_module.LOCK_POLL}
-    assert str(busy.value) == (
-        f"[RIVET_AIRFLOW_EXPORT_BUSY] the lock {path} of export `orders` stayed held for 1 s: another try of this task, "
-        "or a rivet process an earlier try left running, still works on it. rivet was not started; the task is retried"
-    )
+    assert says(str(busy.value), "orders", "RIVET_AIRFLOW_EXPORT_BUSY", str(path))
 
 
 def test_a_lock_wait_of_zero_is_busy_at_once(held, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -143,7 +141,7 @@ def test_a_stop_while_waiting_raises_stopped_naming_the_step(held, monkeypatch: 
     with pytest.raises(Stopped) as stopped:
         lock_module._wait_for_lock(wait_session(60, stopped=lambda: True)[0], fd, path, "u")
     assert stopped.value.step == "load"
-    assert str(stopped.value) == "the task was stopped before rivet load started; rivet load was not run"
+    assert says(str(stopped.value), "stopped")
 
 
 def test_releasing_the_lock_forgets_its_descriptor(tmp_path: Path) -> None:

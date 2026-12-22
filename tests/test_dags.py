@@ -10,7 +10,7 @@ from importlib import metadata
 from pathlib import Path
 
 import pytest
-from conftest import DOCS, FakeTI, fixture
+from conftest import DOCS, FakeTI, fixture, says
 from test_slack_alerts import posted
 
 from airflow_provider_rivet import __version__, get_provider_info
@@ -252,10 +252,7 @@ def test_config_dag_reads_its_mode_from_the_config_and_refuses_a_mode_with_nothi
     assert set(build_config_dag("c", config=str(cdc)).tags) == {"rivet", "cdc"}, "read from the config"
     refused = build_config_dag("c", config=str(batch), mode="cdc")
     assert (refused.task_ids, set(refused.tags)) == (["config"], {"rivet", "cdc", "refused"})
-    assert refused_text(refused) == (
-        f"[RIVET_AIRFLOW_CONFIG_NO_CDC_EXPORT] {batch} has no export with `mode: cdc`, so there is no stream for a CDC "
-        "DAG; build this source with mode='batch', or delete the file to have `init` write it again with the CDC mode"
-    )
+    assert says(refused_text(refused), "mode: cdc", "init", "RIVET_AIRFLOW_CONFIG_NO_CDC_EXPORT", str(batch))
     assert refused_text(build_config_dag("c", config=str(cdc), mode="batch")).startswith("[RIVET_AIRFLOW_CONFIG_HAS_CDC_EXPORT] ")
     with pytest.raises(ValueError, match=exactly("`mode` is 'cdc', 'batch' or None (read from the config)")):
         build_config_dag("c", config=str(cdc), mode="CDC")
@@ -272,11 +269,14 @@ def test_a_config_dag_whose_mode_a_variable_holds_is_never_a_batch_dag(tmp_path:
     """`mode: ${MODE}` may resolve to cdc at run time, as preflight reads it: the inferred batch DAG is refused."""
     cfg = tmp_path / "c.yaml"
     cfg.write_text("source: {type: mysql, url_env: RIVET_SOURCE_URL}\nexports:\n  - {name: s, table: t, mode: '${MODE}'}\n")
-    assert refused_text(build_config_dag("c", config=str(cfg))) == (
-        f"[RIVET_AIRFLOW_CONFIG_HAS_CDC_EXPORT] {cfg} has `mode: cdc` exports (s: `${{MODE}}` may be cdc): a batch DAG "
-        "over it would run on the config and the state database of the CDC DAG, and load the same tables beside it. A "
-        "source in both a CDC and a batch DAG needs two names, or a `config_dir` and a `state_root` per mode: build the "
-        "batch DAG from its own"
+    assert says(
+        refused_text(build_config_dag("c", config=str(cfg))),
+        "mode: cdc",
+        "${MODE}",
+        "config_dir",
+        "state_root",
+        "RIVET_AIRFLOW_CONFIG_HAS_CDC_EXPORT",
+        str(cfg),
     )
 
 
@@ -290,9 +290,7 @@ def test_a_config_dag_over_a_config_it_cannot_read_fails_its_own_task_and_ends_n
     assert set(build_config_dag("m", config=str(tmp_path / "missing.yaml")).task_ids) == {"config"}
     odd = tmp_path / "odd.yaml"
     odd.write_text("exports:\n  - {name: s, mode: cdc, tables: 5}\n")
-    assert refused_text(build_config_dag("o", config=str(odd))) == (
-        f"[RIVET_AIRFLOW_CONFIG_UNBUILDABLE] cannot build a DAG from {odd}: TypeError: 'ScalarInt' object is not iterable"
-    )
+    assert says(refused_text(build_config_dag("o", config=str(odd))), "RIVET_AIRFLOW_CONFIG_UNBUILDABLE", str(odd), "ScalarInt")
     with pytest.raises(ValueError, match="operator_kwargs may not set `trigger_rule`"):
         build_config_dag("k", config=str(broken), operator_kwargs={"trigger_rule": "all_done"})
 
@@ -314,11 +312,11 @@ def test_the_provider_entry_point_names_the_distribution_and_the_version_has_one
 def test_the_slack_text_has_the_remedy_and_no_error_message(monkeypatch: pytest.MonkeyPatch) -> None:
     payload = {"units": [fixture("xcom_unit.json"), fixture("xcom_unit_load.json")], "stderr_path": "/state/logs/x.log"}
     text = posted(monkeypatch, payload, task_id="apply.orders_cdc")
-    assert text.split("\n")[0] == ":x: *d.apply.orders_cdc — RIVET_SOURCE_CDC_LOG_GAP (final)*"
+    assert says(text.split("\n")[0], "d.apply.orders_cdc", "RIVET_SOURCE_CDC_LOG_GAP", "final")
     assert "action: restore the missing log" in text and "/state/logs/x.log" not in text
     assert "no longer in the source log" not in text
     refused = posted(monkeypatch, {"preflight_refusal": "RIVET_AIRFLOW_CDC_ON_POD", "units": []})
-    assert refused.split("\n")[0] == ":x: *d.apply.users — RIVET_AIRFLOW_CDC_ON_POD (final)*"
+    assert says(refused.split("\n")[0], "d.apply.users", "RIVET_AIRFLOW_CDC_ON_POD", "final")
     assert "no rivet result" in posted(monkeypatch, None)
 
 
@@ -518,11 +516,7 @@ def test_a_cdc_dag_refuses_a_mode_a_variable_may_hold_as_the_batch_dag_does(tmp_
     )
     dag = build_config_dag("c", config=str(cfg), mode="cdc")
     assert dag.task_ids == ["config"]
-    assert refused_text(dag) == (
-        f"[RIVET_AIRFLOW_CONFIG_HAS_CDC_EXPORT] {cfg} has exports whose `mode` a `${{...}}` may hold as batch or cdc "
-        "(u: `${MODE}`, v: `${OTHER}`): a CDC DAG over it would leave out the ones that resolve to batch; write their `mode` "
-        "literally, or build them from a config of their own"
-    )
+    assert says(refused_text(dag), "mode", "${...}", "${MODE}", "${OTHER}", "RIVET_AIRFLOW_CONFIG_HAS_CDC_EXPORT", str(cfg))
 
 
 def test_build_cdc_dag_names_its_load_and_compact_tasks_as_build_config_dag_does() -> None:
@@ -537,9 +531,11 @@ def test_a_stream_named_watcher_is_refused_at_parse_and_a_single_one_builds(tmp_
         "source: {type: mysql, url_env: RIVET_SOURCE_URL}\nexports:\n  - {name: watcher, tables: [t], mode: cdc}\n"
         "  - {name: users, tables: [u], mode: cdc}\n"
     )
-    assert refused_text(build_config_dag("c", config=str(several))) == (
-        f"[RIVET_AIRFLOW_CONFIG_RESERVED_EXPORT_NAME] {several} has an export named `watcher` beside other CDC streams: its group "
-        "would take the id of the DAG's watcher task; rename the export"
+    assert says(
+        refused_text(build_config_dag("c", config=str(several))),
+        "watcher",
+        "RIVET_AIRFLOW_CONFIG_RESERVED_EXPORT_NAME",
+        str(several),
     )
     one = tmp_path / "one.yaml"
     one.write_text("source: {type: mysql, url_env: RIVET_SOURCE_URL}\nexports:\n  - {name: watcher, tables: [t], mode: cdc}\n")

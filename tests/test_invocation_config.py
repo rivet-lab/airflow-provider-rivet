@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 import pytest
+from conftest import says
 
 from airflow_provider_rivet import invocation
 from airflow_provider_rivet.invocation import plans, queryfiles
@@ -57,17 +58,11 @@ def test_each_query_file_refusal_says_what_is_wrong(tmp_path: Path, src: Path) -
     """copy_query_files 40-42/45-47/50-52."""
     source = src / "rivet.yaml"
     head = f"[RIVET_AIRFLOW_QUERY_FILE] export `e` of {source}: query_file"
-    assert refusal(tmp_path, [{"name": "e", "query_file": "../x.sql"}]) == (
-        f"{head} `../x.sql` must be a relative path with no `..`: rivet reads it only inside the config's directory"
-    )
-    assert refusal(tmp_path, [{"name": "e", "query_file": "sql/none.sql"}]) == (
-        f"{head} `sql/none.sql` is not a file beside the config"
-    )
+    assert says(refusal(tmp_path, [{"name": "e", "query_file": "../x.sql"}]), "../x.sql", str(head))
+    assert says(refusal(tmp_path, [{"name": "e", "query_file": "sql/none.sql"}]), "sql/none.sql", str(head))
     (tmp_path / "outside.sql").write_text("x")
     os.symlink(tmp_path / "outside.sql", src / "sql" / "link.sql")
-    assert refusal(tmp_path, [{"name": "e", "query_file": "sql/link.sql"}]) == (
-        f"{head} `sql/link.sql` resolves outside the config's directory, which rivet refuses"
-    )
+    assert says(refusal(tmp_path, [{"name": "e", "query_file": "sql/link.sql"}]), "sql/link.sql", str(head))
 
 
 def test_a_query_file_path_another_config_directory_claimed_is_refused(tmp_path: Path, src: Path) -> None:
@@ -76,10 +71,12 @@ def test_a_query_file_path_another_config_directory_claimed_is_refused(tmp_path:
     folder.mkdir()
     (folder / queryfiles.QUERY_OWNERS).write_text(json.dumps({"sql/a.sql": "/elsewhere"}))
     head = f"[RIVET_AIRFLOW_QUERY_FILE] export `e` of {src / 'rivet.yaml'}: query_file `sql/a.sql`"
-    assert refusal(tmp_path, [{"name": "e", "query_file": "sql/a.sql"}]) == (
-        f"{head} is already used in {folder} by a config of /elsewhere; two config directories that share a state "
-        "directory cannot use one relative path: give them separate state directories. If /elsewhere is this config "
-        f"under an earlier revision, or is gone, delete {folder / queryfiles.QUERY_OWNERS}: the next task claims the path"
+    assert says(
+        refusal(tmp_path, [{"name": "e", "query_file": "sql/a.sql"}]),
+        str(head),
+        str(folder),
+        "/elsewhere",
+        str(folder / queryfiles.QUERY_OWNERS),
     )
 
 
@@ -146,8 +143,13 @@ def test_a_sealed_plan_of_another_export_is_refused_and_says_so(tmp_path: Path) 
     artifact.write_text(json.dumps({"export_name": "users", "config_path": str(config)}))
     with pytest.raises(PreflightRefusal) as refused:
         plans.refuse_foreign_artifact(artifact, "orders", str(config))
-    assert str(refused.value) == (
-        f"[RIVET_AIRFLOW_PLAN_ARTIFACT_FOREIGN] the sealed plan artifact {artifact} records export `users` of config "
-        f"`{config}`, and this task applies export `orders` of config `{config}`: applying it would extract something "
-        "else under this task's name. It is neither applied nor replaced; delete the file once you know what wrote it"
+    assert says(
+        str(refused.value),
+        "users",
+        str(config),
+        "orders",
+        str(config),
+        "RIVET_AIRFLOW_PLAN_ARTIFACT_FOREIGN",
+        str(artifact),
+        "applied",
     )

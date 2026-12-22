@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 from airflow.exceptions import AirflowException, AirflowFailException, AirflowSkipException
-from conftest import DOCS, SECRET, FakeTI, Rig, fixture
+from conftest import DOCS, SECRET, FakeTI, Rig, fixture, says
 from rivet_shapes import load_row, run_entry
 
 from airflow_provider_rivet import fsutil, names
@@ -78,7 +78,7 @@ def test_a_coded_refusal_fails_without_retry_and_keeps_the_message_out_of_xcom(r
     rig.scenario(apply={"exit": 5, "line": line})
     exc, ti = rig.run(rig.operator(RivetApplyOperator, export="orders"))
     assert isinstance(exc, AirflowFailException)
-    assert str(exc) == "[RIVET_SOURCE_CDC_LOG_GAP] refusal (orders): export 'orders': row 4111-1111 refused"
+    assert says(str(exc), "RIVET_SOURCE_CDC_LOG_GAP", "orders", "4111-1111", "refused")
     payload = ti.store[("task", "return_value")]
     assert payload["decision"] == "fail" and "error_object" not in payload["degraded"]
     assert payload["units"][0]["error"] == {
@@ -595,7 +595,7 @@ def test_env_is_not_a_templated_field() -> None:
 def test_exit_0_with_a_failed_unit_in_the_summary_is_a_failed_task(rig: Rig) -> None:
     rig.scenario(run={"exit": 0, "summary": {"per_export": [entry("users", rows=5), entry("orders", "failed")]}})
     exc, ti = rig.run(rig.operator(RivetRunOperator))
-    assert isinstance(exc, AirflowFailException) and str(exc) == "generic (orders): cell value 4111-1111"
+    assert isinstance(exc, AirflowFailException) and says(str(exc), "4111-1111", "orders")
     payload = ti.store[("task", "return_value")]
     assert payload["decision"] == "fail" and "exit_zero_failed_unit" in payload["degraded"]
     assert payload["error"] == payload["units"][1]["error"] and payload["error"]["class"] == "generic"

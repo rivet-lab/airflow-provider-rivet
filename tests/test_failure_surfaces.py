@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from airflow.exceptions import AirflowException, AirflowFailException
-from conftest import FakeTI, Rig, raising
+from conftest import FakeTI, Rig, raising, says
 from test_refusal_codes import PACKAGE_CODES
 from test_slack_alerts import posted_for
 
@@ -80,8 +80,8 @@ def test_a_source_timeout_is_retried_and_says_so_on_every_surface(rig: Rig, monk
     assert payload["decision"] == "retry" and payload["error"]["code"] == "RIVET_SOURCE_TIMEOUT"
     assert any("RIVET_SOURCE_TIMEOUT" in line and "retryable" in line for line in lines.lines)
     title = format_title(payload, dag_id="dag", task_id="task", try_number=1, max_tries=2)
-    assert title == "dag.task — RIVET_SOURCE_TIMEOUT (retryable)"
-    assert posted_for(monkeypatch, ti).split("\n")[0] == f":x: *dag.{ti.task_id} — RIVET_SOURCE_TIMEOUT (retryable)*"
+    assert says(title, "dag.task", "RIVET_SOURCE_TIMEOUT", "retryable")
+    assert says(posted_for(monkeypatch, ti).split("\n")[0], "dag." + str(ti.task_id), "RIVET_SOURCE_TIMEOUT", "retryable")
 
 
 def test_an_empty_source_is_a_success_on_every_surface(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:

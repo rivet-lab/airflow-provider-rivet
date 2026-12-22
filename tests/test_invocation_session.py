@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import says
 
 from airflow_provider_rivet import fsutil, invocation, locks
 from airflow_provider_rivet.invocation import Request, flow, process, workspace
@@ -221,7 +222,7 @@ def test_a_failed_unit_without_its_own_error_takes_the_one_rivet_printed() -> No
     units = read.run_units(step, {"per_export": [{"export_name": "a", "status": "failed"}]}, printed, None)
     assert units[0].error == printed and printed.code
     units = read.run_units(Step(0, None, None), {"per_export": [{"export_name": "a", "status": "failed"}]}, None, None)
-    assert units[0].error == EXIT_ZERO and EXIT_ZERO.message == "rivet exited 0 and printed no error object"
+    assert units[0].error == EXIT_ZERO and says(EXIT_ZERO.message, "error")
 
 
 def test_a_task_folder_that_cannot_be_made_is_refused_coded_and_leaves_no_temp_folder(

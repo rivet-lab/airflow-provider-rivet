@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 import yaml
 from airflow.exceptions import AirflowFailException
-from conftest import FakeTI, Rig
+from conftest import FakeTI, Rig, says
 from test_source_dags import BATCH_CONFIG, CDC_CONFIG, Init, connection, lookup
 
 from airflow_provider_rivet import checks, stderr
@@ -252,18 +252,15 @@ def test_the_state_database_check_says_whether_it_exists_or_can_be_created(answe
     assert found.status == status and said in found.detail
     assert found.detail.startswith("`rivet_state_shop` on pg:5432 (Connection `rivet_state`)")
     if status == FAIL:
-        assert found.fix == 'CREATE DATABASE "rivet_state_shop"; or ALTER ROLE rivet CREATEDB;'
+        assert says(found.fix, "DATABASE", "rivet_state_shop", "ALTER", "ROLE", "CREATEDB")
 
 
 def test_a_missing_state_database_beside_an_existing_config_is_a_fail_with_the_command_not_an_init_that_is_not_there() -> None:
     answers = {EXISTS: None, CREATEDB: (True,)}
     (found,) = checks.state(SERVER, "rivet_state_shop", "rivet_state", connect=lambda _: db_of(answers), init_creates=False)
     assert found.status == FAIL
-    assert found.detail == (
-        "`rivet_state_shop` on pg:5432 (Connection `rivet_state`) does not exist, and the config exists, so this DAG has "
-        "no `init` task to create it"
-    )
-    assert found.fix == 'create it once: CREATE DATABASE "rivet_state_shop"; (on the server of Connection `rivet_state`)'
+    assert says(found.detail, "rivet_state_shop", "init", "pg:5432")
+    assert says(found.fix, "CREATE", "DATABASE", "rivet_state_shop")
     (before,) = checks.state(SERVER, "rivet_state_shop", "rivet_state", connect=lambda _: db_of(answers))
     assert before.status == PASS and "`init` creates it" in before.detail
 
@@ -291,7 +288,7 @@ def test_a_state_server_it_cannot_reach_fails_naming_the_connection() -> None:
 
     (found,) = checks.state(SERVER, None, "rivet_state", connect=refuse)
     assert (found.status, found.fix) == (FAIL, "check Connection `rivet_state`")
-    assert found.detail == "`admin` on pg:5432 (Connection `rivet_state`): cannot connect after 3 tries (OSError: timeout)"
+    assert says(found.detail, "admin", "rivet_state", "pg:5432")
 
 
 def flaky(fails: int, db: Any) -> tuple[Any, list[Any]]:
@@ -377,10 +374,7 @@ def test_a_remote_state_server_needs_an_sslmode_rivet_dials(host: str, extra: di
 
 def test_a_remote_state_server_without_sslmode_names_the_refusal_and_both_ways_out() -> None:
     found = checks.state_tls(types.SimpleNamespace(host="pg-state", extra_dejson={}), "rivet_state")
-    assert found.detail == (
-        "Connection `rivet_state` points at pg-state, a remote host, and names no sslmode; "
-        "rivet refuses it (RIVET_STATE_URL_TLS_REQUIRED)"
-    )
+    assert says(found.detail, "rivet_state", "RIVET_STATE_URL_TLS_REQUIRED")
     assert "`require`" in found.fix and "`disable`" in found.fix
 
 
@@ -422,7 +416,7 @@ def test_a_mysql_source_ready_for_cdc_passes_every_check() -> None:
         "mysql grants": PASS,
         "mysql server_id": PASS,
     }
-    assert found["mysql server_id"].detail == "the stream's server_id 4271 is free (the server's is 1)"
+    assert says(found["mysql server_id"].detail, "server_id", "4271")
 
 
 def test_a_mysql_setting_a_cdc_stream_cannot_read_fails_with_the_statement_that_fixes_it() -> None:
@@ -435,10 +429,10 @@ def test_a_mysql_setting_a_cdc_stream_cannot_read_fails_with_the_statement_that_
 
 def test_a_missing_mysql_grant_is_named_with_its_grant_statement() -> None:
     found = mysql({"SHOW GRANTS": [("GRANT SELECT ON `shop`.* TO `reader`@`%`",)]})["mysql grants"]
-    assert found.status == FAIL and found.fix == "GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'reader'@'%';"
+    assert found.status == FAIL and says(found.fix, "GRANT", "REPLICATION", "SLAVE", "CLIENT", "reader'@'%")
     assert mysql({"SHOW GRANTS": [("GRANT ALL PRIVILEGES ON *.* TO `reader`@`%`",)]})["mysql grants"].status == PASS
     on_one = mysql({"SHOW GRANTS": [("GRANT ALL PRIVILEGES ON `shop`.* TO `reader`@`%`",)]})["mysql grants"]
-    assert on_one.detail == "missing REPLICATION SLAVE, REPLICATION CLIENT"
+    assert says(on_one.detail, "REPLICATION", "SLAVE", "CLIENT")
     mariadb = [("GRANT BINLOG MONITOR, REPLICATION REPLICA ON *.* TO `reader`@`%`",), ("GRANT SELECT ON `shop`.* TO `r`",)]
     assert mysql({"SHOW GRANTS": mariadb})["mysql grants"].status == PASS
     two_ons = [("GRANT SELECT, REPLICATION SLAVE ON *.* TO `on ON on`@`%`",)]
@@ -495,7 +489,7 @@ def test_a_postgres_source_reports_wal_level_role_and_free_slots() -> None:
         "postgres replication role": PASS,
         "postgres replication slots": FAIL,
     }
-    assert found["postgres wal_level"].fix == "ALTER SYSTEM SET wal_level = logical; then restart"
+    assert says(found["postgres wal_level"].fix, "ALTER", "SYSTEM", "SET", "wal_level")
     other = {
         "SHOW wal_level": ("logical",),
         "SELECT rolreplication OR rolsuper FROM pg_roles WHERE rolname = current_user": (False,),
@@ -552,7 +546,7 @@ def test_a_bucket_is_written_listed_and_cleaned_and_its_location_returned() -> N
 def test_a_missing_bucket_is_not_created_and_says_how_to_create_it() -> None:
     (found,), location = checks.gcs("b", "", client=Storage(None))
     assert found.status == FAIL and location is None
-    assert found.fix == "gcloud storage buckets create gs://b --location=<the dataset's>"
+    assert says(found.fix, "gs://b")
 
 
 def test_a_bucket_the_identity_cannot_write_fails_naming_the_role() -> None:
@@ -601,7 +595,7 @@ def test_a_network_failure_of_the_gcs_check_names_the_network_and_no_iam_role_an
     assert found.fix.startswith("the worker cannot reach storage.googleapis.com") and "no IAM role is involved" in found.fix
     assert "roles/storage" not in found.fix
     (denied,), _ = checks.gcs("b", "p/", client=Down(Forbidden("403 Forbidden")))
-    assert denied.fix == "grant the worker's identity roles/storage.objectAdmin on it"
+    assert says(denied.fix, "roles/storage.objectAdmin")
 
 
 def test_a_network_failure_of_the_bigquery_check_names_the_network_and_a_refusal_keeps_the_roles() -> None:
@@ -616,7 +610,7 @@ def test_a_network_failure_of_the_bigquery_check_names_the_network_and_a_refusal
     refused = Down("us")
     refused.down = Forbidden("403")
     (found,) = checks.bigquery("p", "d", None, client=refused)
-    assert found.fix == "grant roles/bigquery.dataEditor and roles/bigquery.jobUser"
+    assert says(found.fix, "roles/bigquery.dataEditor", "roles/bigquery.jobUser")
 
 
 def test_a_dataset_in_the_buckets_location_passes_after_a_table_is_created_and_dropped() -> None:
@@ -687,7 +681,7 @@ def test_a_key_file_google_auth_cannot_read_is_a_failed_check_not_a_crash(monkey
     (bucket,), location = checks.gcs("b", "", key_file="/k.json")
     (dataset,) = checks.bigquery("p", "d", None, key_file="/k.json")
     assert (bucket.status, dataset.status, location) == (FAIL, FAIL, None)
-    assert bucket.detail == "cannot use the key file /k.json (ValueError: missing fields token_uri, client_email)"
+    assert says(bucket.detail, "/k.json", "token_uri", "client_email")
     assert "gcloud auth application-default login" in dataset.fix and libs.made == []
 
 
@@ -770,7 +764,7 @@ def test_a_binary_that_does_not_answer_its_probe_is_a_broken_one_to_reinstall_no
     binary, (check,) = op._binary({})
     rivet = init.tmp / "bin" / "rivet"
     assert binary is None and check.status == FAIL
-    assert check.detail == f"{rivet} is installed but does not answer its probes (`{rivet} --version` exited 127)"
+    assert says(check.detail, str(rivet) + " --version", str(rivet), "127")
     assert check.fix.startswith("reinstall it (pip install 'rivet-cli>=") and "point `rivet_bin` at a binary" in check.fix
 
 

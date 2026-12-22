@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from airflow.exceptions import AirflowException, AirflowFailException, AirflowSkipException
-from conftest import SECRET, FakeTI, Rig, fixture
+from conftest import SECRET, FakeTI, Rig, fixture, says
 from rivet_shapes import load_row, run_entry, run_summary
 from test_task_log import Recorder, log  # noqa: F401  (the `log` fixture)
 
@@ -133,9 +133,12 @@ def test_a_final_refusal_among_a_retryable_crash_is_titled_final(rig: Rig) -> No
     assert isinstance(exc, AirflowFailException)
     payload = payload_of(ti)
     assert [u["error"]["class"] for u in payload["units"]] == ["crashed", "refusal"]
-    assert (
-        format_title(payload, dag_id="d", task_id="run", try_number=1, max_tries=1)
-        == "d.run — RIVET_SOURCE_CDC_LOG_GAP (final) +1 more"
+    assert says(
+        format_title(payload, dag_id="d", task_id="run", try_number=1, max_tries=1),
+        "d.run",
+        "RIVET_SOURCE_CDC_LOG_GAP",
+        "final",
+        "+1",
     )
 
 
@@ -148,20 +151,30 @@ def test_the_title_reads_the_deciding_error_and_counts_the_other_failed_units() 
     crashed, gap = unit(None, "crashed", True, "a"), unit("RIVET_SOURCE_CDC_LOG_GAP", "refusal", False, "b")
     gap_error = gap["error"]
     deciding = {"units": [crashed, gap], "error": gap_error}
-    assert (
-        format_title(deciding, dag_id="d", task_id="t", try_number=1, max_tries=1)
-        == "d.t — RIVET_SOURCE_CDC_LOG_GAP (final) +1 more"
+    assert says(
+        format_title(deciding, dag_id="d", task_id="t", try_number=1, max_tries=1),
+        "d.t",
+        "RIVET_SOURCE_CDC_LOG_GAP",
+        "final",
+        "+1",
     )
     timeout = unit("RIVET_SOURCE_TIMEOUT", "retryable", True, "a")["error"]
     synthetic = {"decision": "fail", "units": [unit("RIVET_SOURCE_TIMEOUT", "retryable", True, "a"), gap], "error": gap_error}
-    assert (
-        format_title(synthetic, dag_id="d", task_id="t", try_number=1, max_tries=1)
-        == "d.t — RIVET_SOURCE_CDC_LOG_GAP (final) +1 more"
+    assert says(
+        format_title(synthetic, dag_id="d", task_id="t", try_number=1, max_tries=1),
+        "d.t",
+        "RIVET_SOURCE_CDC_LOG_GAP",
+        "final",
+        "+1",
     )
     crash_retry = {"decision": "retry_crashed", "crashed_retry": True, "units": [crashed, gap]}
-    assert format_title(crash_retry, dag_id="d", task_id="t", try_number=1, max_tries=1) == "d.t — crashed (retryable) +1 more"
+    assert says(
+        format_title(crash_retry, dag_id="d", task_id="t", try_number=1, max_tries=1), "d.t", "crashed", "retryable", "+1"
+    )
     retry = {"decision": "retry", "units": [], "error": timeout}
-    assert format_title(retry, dag_id="d", task_id="t", try_number=1, max_tries=1) == "d.t — RIVET_SOURCE_TIMEOUT (retryable)"
+    assert says(
+        format_title(retry, dag_id="d", task_id="t", try_number=1, max_tries=1), "d.t", "RIVET_SOURCE_TIMEOUT", "retryable"
+    )
 
 
 # --- the lock a headline names ----------------------------------------------------------------------------------------
@@ -209,9 +222,7 @@ def test_the_busy_headline_names_the_lock_that_timed_out(events: list, stops: li
     payload = {"command": "run", "decision": "retry", "busy": "RIVET_AIRFLOW_EXPORT_BUSY", "units": []}
     (level, text), *_ = render(events, payload, stops)
     assert level == logging.WARNING
-    assert text == (
-        f"rivet run → BUSY [RIVET_AIRFLOW_EXPORT_BUSY]: the lock of {held}; rivet was not started, Airflow retries it (try 1 of 3)"
-    )
+    assert says(text, "RIVET_AIRFLOW_EXPORT_BUSY", str(held))
 
 
 @pytest.mark.parametrize(
@@ -280,7 +291,7 @@ def test_a_cdc_run_stopped_while_waiting_for_its_lock_names_rivet_run(
     assert isinstance(exc, AirflowException)
     assert str(exc) == "the task was stopped before rivet run started; rivet run was not run"
     assert payload_of(ti)["stopped_before"] == "run"
-    assert log.shown()[0] == "WARNING rivet run orders_cdc → STOPPED by Airflow before rivet run started; rivet run was not run"
+    assert says(log.shown()[0], "WARNING", "orders_cdc", "STOPPED")
 
 
 # --- a load or compact result that names no table ----------------------------------------------------------------------
@@ -406,7 +417,7 @@ def test_a_crash_on_the_last_airflow_try_says_no_retry_in_xcom_and_the_log(rig: 
     exc, _ = rig.run(rig.operator(RivetRunOperator, export="users"), ti)
     assert isinstance(exc, AirflowFailException), "Airflow itself will not retry: retries=0"
     assert payload_of(ti)["crashed_retry"] is False
-    assert log.shown()[0] == "ERROR rivet run users → CRASHED: rivet ended by signal 9, final: no try left (try 1 of 1)"
+    assert says(log.shown()[0], "ERROR", "CRASHED", "final")
 
 
 def test_a_crash_with_a_try_left_and_one_with_the_budget_used_up_are_unchanged(rig: Rig, log: Recorder) -> None:

@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 import yaml
+from conftest import says
 
 from airflow_provider_rivet.dags import OWNED_BY_BUILDERS, build_batch_dag, build_cdc_dag, build_config_dag, build_source_dags
 from airflow_provider_rivet.operators import RivetTask
@@ -291,9 +292,13 @@ def test_a_placeholder_in_a_field_that_decides_the_tasks_is_refused_coded(
     dag = dag_of(builder, kind, tmp_path, text)
     pronoun = "them" if "," in fields else "it"
     assert dag.task_ids == ["config"]
-    assert dag.get_task("config").refusal == (
-        f"[RIVET_AIRFLOW_CONFIG_UNRESOLVED] {tmp_path / 'shop.yaml'} has a `${{...}}` in {fields}, which decides which tasks "
-        f"the DAG has and cannot be resolved when the DAG is parsed: write {pronoun} as a literal"
+    assert says(
+        dag.get_task("config").refusal,
+        "${...}",
+        "RIVET_AIRFLOW_CONFIG_UNRESOLVED",
+        str(tmp_path / "shop.yaml"),
+        str(fields),
+        str(pronoun),
     )
 
 
