@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from ..sources import flag_of
+from . import engines
 from .base import PASS, WARN, Check
 
 DISCOVERY_FLAGS = ("--include", "--exclude", "--schema", "--table", "--tls", "--tls-ca")
@@ -29,8 +30,8 @@ def baseline(discovery: Mapping[str, Any], config: str) -> Check:
     tables = [t for t in discovery.get("tables") or [] if isinstance(t, Mapping)]
     if not tables:
         return Check(name, WARN, "`rivet init --discover` finds no table", "check the source's `schema`, `include` and `exclude`")
-    kind = discovery.get("source_type")
-    if len(tables) > 1 and (kind == "mysql" or (kind == "postgres" and all(t.get("schema") == "public" for t in tables))):
+    engine = engines.by_name(discovery.get("source_type"))
+    if len(tables) > 1 and engine is not None and engine.one_stream(tables):
         return Check(name, PASS, f"{len(tables)} tables in one stream; each baseline is read through its batch recipe")
     paged = [t for t in tables if t.get("suggested_mode") not in (None, "full")]
     if not paged:

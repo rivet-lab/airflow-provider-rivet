@@ -793,7 +793,9 @@ def test_preflight_reads_a_postgres_source_with_its_connection_and_the_slot_the_
 ) -> None:
     lookup(monkeypatch, {"shop": connection("shop", "postgres")})
     seen: list[tuple] = []
-    monkeypatch.setattr(checks, "postgres_source", lambda conn, slot: seen.append((conn.host, slot)) or [])
+    monkeypatch.setattr(
+        "airflow_provider_rivet.checks.engines.postgres_source", lambda conn, slot: seen.append((conn.host, slot)) or []
+    )
     init.run(init_args=["--tls", "disable"])
     init.config.write_text(init.config.read_text().replace("    cdc:\n", "    cdc:\n      slot: rivet_shop\n", 1))
     preflight(init, monkeypatch, env_from_connections={"RIVET_SOURCE_URL": {"conn_id": "shop"}})
@@ -803,7 +805,10 @@ def test_preflight_reads_a_postgres_source_with_its_connection_and_the_slot_the_
 def test_preflight_dials_a_mysql_source_with_the_tls_mode_the_stream_uses(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
     lookup(monkeypatch, {"shop": connection("shop", "mysql")})
     seen: list[tuple] = []
-    monkeypatch.setattr(checks, "mysql_source", lambda conn, server_id, tls=None: seen.append((conn.host, server_id, tls)) or [])
+    monkeypatch.setattr(
+        "airflow_provider_rivet.checks.engines.mysql_source",
+        lambda conn, server_id, tls=None: seen.append((conn.host, server_id, tls)) or [],
+    )
     refs = {"RIVET_SOURCE_URL": {"conn_id": "shop"}}
     preflight(init, monkeypatch, env_from_connections=refs, init_args=["--tls", "require"])
     init.run()
