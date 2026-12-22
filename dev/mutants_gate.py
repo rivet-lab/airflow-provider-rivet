@@ -331,6 +331,11 @@ def covering_tests(names: list[str]) -> dict[str, set[str]] | None:
     done = subprocess.run([*MUTMUT, "print-time-estimates", *names], cwd=ROOT, env=mutmut_env(), capture_output=True, text=True)
     stats = ROOT / "mutants" / "mutmut-stats.json"
     if done.returncode != 0 or not stats.is_file():
+        tail = "\n".join((done.stdout + done.stderr).splitlines()[-25:])
+        print(
+            f"mutation gate: cache: mutmut print-time-estimates exited {done.returncode}, stats file {'there' if stats.is_file() else 'missing'}:\n{tail}",
+            flush=True,
+        )
         return None
     by_function = json.loads(stats.read_text())["tests_by_mangled_function_name"]
     wanted = {n.rpartition("__mutmut_")[0] for n in names}
