@@ -225,6 +225,29 @@ class Rig:
         return [r for r in self.records if r.get("event") == name]
 
 
+PLANTED = "hunter2-planted-by-a-connection"
+
+
+@pytest.fixture
+def planted() -> str:
+    """A value registered with Airflow's secrets masker, as a Connection's password is when a task reads it."""
+    try:
+        from airflow.sdk.log import mask_secret
+    except ImportError:
+        from airflow.utils.log.secrets_masker import mask_secret
+    mask_secret(PLANTED)
+    return PLANTED
+
+
+def raising(exc: Exception) -> Any:
+    """`invoke` that raises before any rivet process starts."""
+
+    def invoke(*_: Any) -> Any:
+        raise exc
+
+    return invoke
+
+
 @pytest.fixture(autouse=True)
 def own_temp_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Each test gets its own `tempfile.gettempdir()`, so a stateless worker's files stay inside the test."""

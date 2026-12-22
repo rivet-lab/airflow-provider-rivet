@@ -133,8 +133,14 @@ def test_exit_101_is_internal_and_not_retried(rig: Rig) -> None:
 @pytest.mark.parametrize("status", [1, 3, 4, 6])
 def test_exits_1_3_4_6_fail_without_retry(rig: Rig, status: int) -> None:
     rig.scenario(apply={"exit": status, "line": {"error": "boom", "exit_class": status}})
-    exc, _ = rig.run(rig.operator(RivetApplyOperator, export="orders"))
-    assert isinstance(exc, AirflowFailException)
+    exc, ti = rig.run(rig.operator(RivetApplyOperator, export="orders"))
+    error = ti.store[("task", "return_value")]["error"]
+    assert type(exc) is AirflowFailException
+    assert (error["class"], error["exit_code"], error["retryable"]) == (
+        {1: "generic", 3: "data_integrity", 4: "schema_drift", 6: "internal"}[status],
+        status,
+        False,
+    )
 
 
 def test_a_kill_is_retried_once_under_its_own_budget_across_tries(rig: Rig) -> None:

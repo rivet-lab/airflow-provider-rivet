@@ -30,6 +30,34 @@ def connect(source_dsn: str | None) -> duckdb.DuckDBPyConnection:
     return con
 
 
+def table_rows(con: duckdb.DuckDBPyConnection, relation: str, cols: Sequence[str]) -> list[dict[str, Any]]:
+    """The named columns of every row of a relation, as dicts."""
+    cur = con.execute(f"SELECT {', '.join(cols)} FROM {relation}")
+    names = [d[0] for d in cur.description]
+    return [dict(zip(names, row, strict=True)) for row in cur.fetchall()]
+
+
+def postgres_rows(dsn: str | None, tables: Mapping[str, Sequence[str]]) -> dict[str, list[dict[str, Any]]]:
+    """The named columns of every row of each `public` table of the source, read by DuckDB's postgres scanner."""
+    con = connect(dsn)
+    try:
+        return {table: table_rows(con, f"src.public.{table}", cols) for table, cols in tables.items()}
+    finally:
+        con.close()
+
+
+def run_problems(state: str | None, tasks: Mapping[str, Mapping[str, Any]], payload: Mapping[str, Any] | None) -> list[str]:
+    """A DAG run that did not succeed, a task that neither succeeded nor was skipped (or no task), a rivet error in the payload."""
+    problems = [] if state == "success" else [f"run {state}"]
+    bad = {t: i.get("state") for t, i in tasks.items() if i.get("state") not in ("success", "skipped")}
+    if bad or not tasks:
+        problems.append(f"tasks {bad or 'none'}")
+    error = (payload or {}).get("error") or {}
+    if error:
+        problems.append(f"rivet stopped [{error.get('code')}] exit {(payload or {}).get('exit_status')}")
+    return problems
+
+
 def _files(files: Sequence[str]) -> str:
     """A DuckDB list literal of parquet paths."""
     return "[" + ", ".join("'" + f.replace("'", "''") + "'" for f in files) + "]"

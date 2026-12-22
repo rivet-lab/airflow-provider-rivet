@@ -390,16 +390,7 @@ class S3Leg:
         return f"s3://{bucket}/"
 
     def source_rows(self, dsn: str) -> dict[str, list[dict[str, Any]]]:
-        con = oracle.connect(dsn)
-        try:
-            out = {}
-            for table, cols in TABLES.items():
-                cur = con.execute(f"SELECT {', '.join(cols)} FROM src.public.{table}")
-                names = [d[0] for d in cur.description]
-                out[table] = [dict(zip(names, row, strict=True)) for row in cur.fetchall()]
-            return out
-        finally:
-            con.close()
+        return oracle.postgres_rows(dsn, TABLES)
 
     def stored_cursors(self, stand: Any) -> dict[str, str]:
         text = stand.psql(

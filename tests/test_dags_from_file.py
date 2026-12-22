@@ -324,18 +324,27 @@ def cdc_run(
     (state / "cdc").mkdir(parents=True)
     if checkpoint:
         (state / "cdc" / "shop_cdc.ckpt").write_text("mysql-bin.000042:4")
-    op = RivetCdcRunOperator(
+    return refusal_of(cdc_operator(config, state)), tables
+
+
+def cdc_operator(config: Path, state: Path) -> RivetCdcRunOperator:
+    """The CDC run operator of `shop_cdc` naming the stream's own state database."""
+    return RivetCdcRunOperator(
         task_id="run",
         config=str(config),
         export="shop_cdc",
         state_dir=str(state),
         env_from_connections={"RIVET_STATE_URL": {"conn_id": "rivet_state_aa", "database": "rivet_state_shop"}},
     )
+
+
+def refusal_of(op: RivetCdcRunOperator) -> PreflightRefusal | None:
+    """The refusal the operator's state-database check raises, or None when it lets the task run."""
     try:
         op._refuse_empty_state_of_a_started_stream()
     except PreflightRefusal as refusal:
-        return refusal, tables
-    return None, tables
+        return refusal
+    return None
 
 
 def test_an_empty_state_database_beside_a_started_stream_s_checkpoint_is_refused(
@@ -401,31 +410,19 @@ def test_a_checkpoint_that_is_a_directory_or_empty_is_no_evidence(tmp_path: Path
     assert refusal is not None
     checkpoint = tmp_path / "state" / "shop" / "cdc" / "shop_cdc.ckpt"
     checkpoint.write_text("")
-    op = RivetCdcRunOperator(
-        task_id="run",
-        config=str(tmp_path / "cfg" / "shop.yaml"),
-        export="shop_cdc",
-        state_dir=str(tmp_path / "state" / "shop"),
-        env_from_connections={"RIVET_STATE_URL": {"conn_id": "rivet_state_aa", "database": "rivet_state_shop"}},
-    )
-    op._refuse_empty_state_of_a_started_stream()
+    op = cdc_operator(tmp_path / "cfg" / "shop.yaml", tmp_path / "state" / "shop")
+    assert refusal_of(op) is None
     checkpoint.unlink()
     checkpoint.mkdir()
-    op._refuse_empty_state_of_a_started_stream()
+    assert refusal_of(op) is None
 
 
 def test_without_psycopg2_the_state_database_is_not_checked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     refusal, _ = cdc_run(tmp_path, monkeypatch, own="rivet_state_aa", count=0, checkpoint=True)
     assert refusal is not None
     monkeypatch.setitem(sys.modules, "psycopg2", None)
-    op = RivetCdcRunOperator(
-        task_id="run",
-        config=str(tmp_path / "cfg" / "shop.yaml"),
-        export="shop_cdc",
-        state_dir=str(tmp_path / "state" / "shop"),
-        env_from_connections={"RIVET_STATE_URL": {"conn_id": "rivet_state_aa", "database": "rivet_state_shop"}},
-    )
-    op._refuse_empty_state_of_a_started_stream()
+    op = cdc_operator(tmp_path / "cfg" / "shop.yaml", tmp_path / "state" / "shop")
+    assert refusal_of(op) is None
 
 
 def test_build_cdc_dag_and_the_source_builder_keep_one_task_id_per_table(tmp_path: Path) -> None:

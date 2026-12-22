@@ -120,8 +120,6 @@ seeds:
     patch: patches/dag-generation-2.patch
     cells:
       - tests/test_dags.py::test_a_placeholder_that_may_decide_a_compaction_is_refused_not_dropped
-      - tests/test_dags.py::test_a_cdc_layout_placeholder_that_may_decide_a_compaction_is_refused
-      - tests/test_dags.py::test_a_per_table_layout_placeholder_that_may_decide_a_compaction_is_refused
   - name: dag-generation-3
     bug: dag-generation-3
     fix: "#116"

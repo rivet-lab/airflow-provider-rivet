@@ -613,20 +613,6 @@ def test_golden_compact_rejected_by_the_warehouse_says_why(rig: Rig, log: Record
     assert str(exc) == f"[RIVET_LOAD_WAREHOUSE_REJECTED] generic (orders_cdc): {why}"
 
 
-PLANTED = "hunter2-planted-by-a-connection"
-
-
-@pytest.fixture
-def planted() -> str:
-    """A value registered with Airflow's secrets masker, as a Connection's password is when a task reads it."""
-    try:
-        from airflow.sdk.log import mask_secret
-    except ImportError:
-        from airflow.utils.log.secrets_masker import mask_secret
-    mask_secret(PLANTED)
-    return PLANTED
-
-
 def test_a_planted_credential_in_rivets_line_reaches_neither_the_log_nor_the_exception(
     rig: Rig, log: Recorder, planted: str
 ) -> None:
