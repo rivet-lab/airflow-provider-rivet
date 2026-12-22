@@ -1035,7 +1035,7 @@ class RivetPreflightOperator(_SourceTask):
         conn = self._database(ref)
         kind = str(getattr(conn, "conn_type", "") or "")
         if kind == "mysql":
-            return checks.mysql_source(conn, server_id_of(doc, checks.RIVET_DEFAULT_SERVER_ID) if doc else None)
+            return checks.mysql_source(conn, server_id_of(doc, checks.RIVET_DEFAULT_SERVER_ID))
         if kind in ("postgres", "postgresql"):
             return checks.postgres_source(conn)
         return [

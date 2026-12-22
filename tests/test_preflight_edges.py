@@ -41,7 +41,7 @@ def test_a_baseline_that_cannot_use_its_work_folder_is_skipped_by_name_with_the_
 def test_a_rivet_check_that_cannot_make_its_work_folder_is_skipped_by_name_with_the_reason(init: Init, blocked: Path) -> None:
     found = op_of(init)._rivet_check("rivet", {}, blocked)
     assert (found.name, found.status) == ("rivet check", "SKIP")
-    assert str(blocked / ".init") in found.detail and "Permission denied" in found.detail
+    assert str(blocked / ".init") in found.detail and "Permission denied" in found.detail and "Errno" not in found.detail
 
 
 def test_a_failed_rivet_check_is_a_fail_by_name_carrying_what_failed_and_a_fix(
@@ -53,7 +53,7 @@ def test_a_failed_rivet_check_is_a_fail_by_name_carrying_what_failed_and_a_fix(
     monkeypatch.setattr(RivetPreflightOperator, "_rivet", failing)
     found = op_of(init)._rivet_check("rivet", {}, init.tmp / "state")
     assert (found.name, found.status) == ("rivet check", "FAIL")
-    assert "line 41" in found.detail and found.fix
+    assert "line 41" in found.detail and found.fix and "Errno" not in found.detail
 
 
 def test_rivet_check_runs_in_the_work_folder_of_the_state_folder_and_leaves_the_outcome_to_the_check(
@@ -153,7 +153,7 @@ def test_the_source_check_reads_the_stream_s_server_id_from_the_config(init: Ini
 def test_a_source_connection_that_has_no_type_is_skipped_not_an_error(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(RivetPreflightOperator, "_database", lambda self, ref: types.SimpleNamespace())
     [found] = op_of(init)._source({}, {"RIVET_SOURCE_URL": {"conn_id": "shop"}})
-    assert (found.name, found.status) == ("source", "SKIP") and "`shop`" in found.detail
+    assert (found.name, found.status) == ("source", "SKIP") and "`shop`" in found.detail and "XXXX" not in found.detail
 
 
 def test_the_secrets_folder_reaches_the_environment_the_checks_run_in(
@@ -275,3 +275,36 @@ def test_the_bigquery_check_gets_the_location_the_bucket_has(init: Init, monkeyp
     monkeypatch.setattr(checks, "bigquery", lambda project, dataset, location, key_file=None: seen.append(location) or [])
     op_of(init, init_args=["--gcs-bucket", "b", "--bigquery-project", "p", "--bigquery-dataset", "d"])._staging({}, {}, state)
     assert seen == ["EU"]
+
+
+def test_a_baseline_asked_to_stop_names_the_step_it_did_not_start(init: Init) -> None:
+    from airflow_provider_rivet.invocation import Stopped
+
+    op = op_of(init)
+    op._stop_requested = True
+    with pytest.raises(Stopped, match="init") as stopped:
+        op._baseline("rivet", {}, init.tmp / "state")
+    assert stopped.value.step == "init"
+
+
+def test_a_config_that_names_no_bucket_is_skipped_by_name_with_the_reason(init: Init) -> None:
+    [found] = op_of(init)._staging({}, {}, init.tmp / "state")
+    assert (found.name, found.status) == ("bucket", "SKIP") and found.detail and not found.fix
+
+
+def test_the_bigquery_check_waits_for_both_a_project_and_a_dataset(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[Any] = []
+    monkeypatch.setattr(checks, "gcs", lambda bucket, prefix, key_file=None: ([], "EU"))
+    monkeypatch.setattr(checks, "bigquery", lambda *args, **kwargs: seen.append(args) or [])
+    op_of(init, init_args=["--gcs-bucket", "b", "--bigquery-project", "p"])._staging({}, {}, init.tmp / "state")
+    op_of(init, init_args=["--gcs-bucket", "b", "--bigquery-dataset", "d"])._staging({}, {}, init.tmp / "state")
+    assert seen == []
+
+
+def test_the_bigquery_check_is_given_the_key_file_of_the_environment(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
+    keys: list[Any] = []
+    monkeypatch.setattr(checks, "gcs", lambda bucket, prefix, key_file=None: ([], "EU"))
+    monkeypatch.setattr(checks, "bigquery", lambda project, dataset, location, key_file=None: keys.append(key_file) or [])
+    op = op_of(init, init_args=["--gcs-bucket", "b", "--bigquery-project", "p", "--bigquery-dataset", "d"])
+    op._staging({}, {"GOOGLE_APPLICATION_CREDENTIALS": "/k.json"}, init.tmp / "state")
+    assert keys == ["/k.json"]
