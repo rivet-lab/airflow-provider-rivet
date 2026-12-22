@@ -74,7 +74,7 @@ def _validated_batch(
     return _Batch(waves, names, plan_file, refresh_plan, extract, load, compact_exports)
 
 
-def build_batch_dag(
+def build_batch_dag(  # noqa: PLR0913
     dag_id: str,
     *,
     config: str,

@@ -13,7 +13,7 @@ from .base import CONNECT_TRIES, FAIL, PASS, SKIP, Check
 STATE_SSLMODES = ("disable", "require", "verify-ca", "verify-full")
 
 
-def state(
+def state(  # noqa: PLR0911
     server: Any,
     database: str | None,
     conn_id: str,

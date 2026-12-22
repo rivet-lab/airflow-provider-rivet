@@ -227,6 +227,7 @@ def test_a_checkpoint_path_that_is_a_symlink_loop_or_under_a_file_reads_as_absen
     for ref in ("loop", "plain/s.ckpt"):
         config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": ref}}]}
         check_nothing_left_beside_config(str(rig.config), config, rig.state_dir, False, None)
+        assert path_exists(origin / ref) is False
 
 
 def test_a_checkpoint_path_with_a_nul_reads_as_absent_as_on_main(rig: Rig) -> None:

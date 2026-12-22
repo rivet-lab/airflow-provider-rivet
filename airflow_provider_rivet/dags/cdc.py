@@ -11,7 +11,7 @@ from ..operators import RivetCdcRunOperator
 from .common import _dag, _load_compact, _names, _Unit, _watch, task_name
 
 
-def build_cdc_dag(
+def build_cdc_dag(  # noqa: PLR0913
     dag_id: str,
     *,
     config: str,

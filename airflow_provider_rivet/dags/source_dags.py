@@ -115,7 +115,7 @@ def _check_sources(
     _refuse_owned_kwargs(operator_kwargs)
 
 
-def build_source_dags(
+def build_source_dags(  # noqa: PLR0913
     sources: Sequence[str],
     *,
     mode: str,

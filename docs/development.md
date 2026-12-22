@@ -22,6 +22,12 @@ scenario (and enforces rivet's own `query_file` rule, tied to the Rust source by
 `tests/test_dag_runs.py` runs the builders' DAGs through `dag.test()` against a SQLite metadata
 database created in a throwaway `AIRFLOW_HOME`, with real task instances and trigger rules.
 
+### Architecture guard
+
+`dev/arch_guard.py` runs as a pre-commit hook and in the CI lint job, so a bypassed hook still fails the pull request. It catches import cycles (deferred imports included), imports of a higher layer (`LAYERS` in the script), `_private` names used across modules, modules over 400 lines, engine-name comparisons outside an `engines.py` table, copied code in the package and in the tests, tests with no assertion, asserts that cannot fail and tests that pin the exact text of a message. Function size is ruff's (`C901`, `PLR0911`-`PLR0915` in `pyproject.toml`, a `# noqa` per old site).
+
+Old violations live in `dev/arch_baseline.json` and the file can only shrink: CI fails a baseline entry that is new or larger than on the base branch, and one the code no longer needs (`python3 dev/arch_guard.py --shrink` lowers it). Not caught: duplicates that differ in names or order, a single responsibility in a module that is small enough, an assertion that passes but proves little, and an engine chosen by a variable instead of a literal.
+
 ### Mutation testing
 
 [mutmut](https://github.com/boxed/mutmut) 3.8 mutates `airflow_provider_rivet/` only (never `tests/`, `gate/` or
