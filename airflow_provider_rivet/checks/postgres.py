@@ -6,14 +6,14 @@ from collections.abc import Callable
 from typing import Any
 
 from . import base
-from .base import FAIL, PASS, SKIP, Check, _first, _reached
+from .base import FAIL, PASS, SKIP, Check, first_value, reached_or_failed
 
 
 def postgres_source(source: Any, slot: str | None = None, connect: Callable[[Any], Any] | None = None) -> list[Check]:
     """What a PostgreSQL CDC stream needs: `wal_level = logical`, a role with REPLICATION, a free replication slot."""
     name = "postgres cdc"
     if connect is None:
-        psycopg2 = base._optional("psycopg2")
+        psycopg2 = base.optional_modules("psycopg2")
         if psycopg2 is None:
             return [Check(name, SKIP, "psycopg2 is not installed, so the source was not reached", "run by hand: SHOW wal_level;")]
         from ..connections import connection_url
@@ -23,18 +23,18 @@ def postgres_source(source: Any, slot: str | None = None, connect: Callable[[Any
 
         connect = _connect
 
-    db, refused = _reached(name, connect, source, str(source.host), "check the source Connection")
+    db, refused = reached_or_failed(name, connect, source, str(source.host), "check the source Connection")
     if refused:
         return refused
     try:
         with db.cursor() as cur:
-            wal = _first(cur, "SHOW wal_level")
-            replication = _first(cur, "SELECT rolreplication OR rolsuper FROM pg_roles WHERE rolname = current_user")
-            free = _first(
+            wal = first_value(cur, "SHOW wal_level")
+            replication = first_value(cur, "SELECT rolreplication OR rolsuper FROM pg_roles WHERE rolname = current_user")
+            free = first_value(
                 cur,
                 "SELECT current_setting('max_replication_slots')::int - (SELECT count(*) FROM pg_replication_slots)",
             )
-            slots = _first(cur, "SELECT array_agg(slot_name) FROM pg_replication_slots") or []
+            slots = first_value(cur, "SELECT array_agg(slot_name) FROM pg_replication_slots") or []
     finally:
         db.close()
     return [

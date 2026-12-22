@@ -45,8 +45,8 @@ ConfigLoader.yaml_implicit_resolvers = {
     first: [(tag, rx) for tag, rx in pairs if tag not in _REPLACED]
     for first, pairs in yaml.SafeLoader.yaml_implicit_resolvers.items()
 }
-for _tag, _rx, _first in _CORE:
-    ConfigLoader.add_implicit_resolver(_tag, _rx, _first)
+for _tag, _rx, first_value in _CORE:
+    ConfigLoader.add_implicit_resolver(_tag, _rx, first_value)
 
 
 def _int(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> Any:

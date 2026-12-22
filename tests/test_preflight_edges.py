@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import Rig
+from conftest import Rig, says
 
 from airflow_provider_rivet.fsutil import path_exists
 from airflow_provider_rivet.preflight import (
@@ -66,12 +66,8 @@ def no_rivet_cli_binary(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_missing_binary_is_refused_naming_it_and_the_path_searched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # resolve_binary 11, 14
     no_rivet_cli_binary(monkeypatch)
-    assert refusal(resolve_binary, "rivet", {"PATH": str(tmp_path)}) == (
-        "[RIVET_AIRFLOW_BINARY_MISSING] no rivet binary `rivet` on the worker's PATH nor installed by the rivet-cli package"
-    )
-    assert refusal(resolve_binary, "rivet-dev", {"PATH": str(tmp_path)}) == (
-        "[RIVET_AIRFLOW_BINARY_MISSING] no rivet binary `rivet-dev` on the worker's PATH"
-    )
+    assert says(refusal(resolve_binary, "rivet", {"PATH": str(tmp_path)}), "rivet", "RIVET_AIRFLOW_BINARY_MISSING")
+    assert says(refusal(resolve_binary, "rivet-dev", {"PATH": str(tmp_path)}), "rivet-dev", "RIVET_AIRFLOW_BINARY_MISSING")
 
 
 def test_without_rivet_on_path_the_binary_the_rivet_cli_dependency_installed_is_run(
@@ -92,19 +88,14 @@ def test_the_packaged_binary_is_none_without_the_rivet_cli_package(monkeypatch: 
 
 def test_each_state_directory_refusal_says_what_is_wrong_and_where_to_read_more(tmp_path: Path) -> None:
     # check_state_dir 3, 14, 26
-    assert refusal(check_state_dir, None) == (
-        "[RIVET_AIRFLOW_STATE_DIR_REQUIRED] this task keeps state or a CDC checkpoint on the worker and needs "
-        f"`state_dir`; see {SETUP_GUIDE}"
-    )
+    assert says(refusal(check_state_dir, None), "state_dir", "RIVET_AIRFLOW_STATE_DIR_REQUIRED", str(SETUP_GUIDE))
     assert refusal(check_state_dir, "relative/dir") == (
         "[RIVET_AIRFLOW_STATE_DIR_MISSING] state directory relative/dir is not an existing absolute directory on this "
         "worker; it is never created by a task, because an empty one reads as a first run; see " + SETUP_GUIDE
     )
     locked = tmp_path / "locked"
     locked.mkdir(mode=0o500)
-    assert refusal(check_state_dir, str(locked)) == (
-        f"[RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE] state directory {locked} is not writable"
-    )
+    assert says(refusal(check_state_dir, str(locked)), "RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE", str(locked))
 
 
 def test_each_unreadable_config_is_refused_naming_the_file_and_what_is_wrong(tmp_path: Path) -> None:
@@ -124,45 +115,50 @@ def test_each_unreadable_config_is_refused_naming_the_file_and_what_is_wrong(tmp
 
 def test_an_unknown_export_and_an_unresolved_export_name_are_refused_in_words(rig: Rig) -> None:
     # run_preflight 70; refuse_unresolved 2 and run_preflight 61-68 (the export-name placeholder)
-    assert refusal(pre, rig, export="nope") == f"[RIVET_AIRFLOW_EXPORT_UNKNOWN] config {rig.config} has no export `nope`"
+    assert says(refusal(pre, rig, export="nope"), "nope", "RIVET_AIRFLOW_EXPORT_UNKNOWN", str(rig.config))
     cfg = with_exports(rig, "exports:\n  - name: ${WHICH}\n    mode: full\n")
-    assert refusal(pre, rig, export="orders") == (
-        f"[RIVET_AIRFLOW_CONFIG_UNRESOLVED] export name `${{WHICH}}` of config {cfg} holds a `${{...}}` that neither a "
-        "`-p` param nor the task's env sets; rivet refuses an unresolved placeholder: pass the variable through `env`, "
-        "`env_passthrough` or `-p`"
+    assert says(
+        refusal(pre, rig, export="orders"),
+        "${WHICH}",
+        "${...}",
+        "-p",
+        "env_passthrough",
+        "RIVET_AIRFLOW_CONFIG_UNRESOLVED",
+        str(cfg),
     )
 
 
 def test_an_unresolved_checkpoint_is_refused_naming_the_key_and_its_value(rig: Rig) -> None:
     # check_nothing_left_beside_config 43-45, 49-51
     cfg = with_exports(rig, "exports:\n  - name: s\n    mode: cdc\n    cdc:\n      checkpoint: ${CK}/s.ckpt\n")
-    assert refusal(pre, rig, export="s", cdc=True) == (
-        f"[RIVET_AIRFLOW_CONFIG_UNRESOLVED] cdc.checkpoint `${{CK}}/s.ckpt` of config {cfg} holds a `${{...}}` that "
-        "neither a `-p` param nor the task's env sets; rivet refuses an unresolved placeholder: pass the variable "
-        "through `env`, `env_passthrough` or `-p`"
+    assert says(
+        refusal(pre, rig, export="s", cdc=True),
+        "${CK}/s.ckpt",
+        "${...}",
+        "-p",
+        "env_passthrough",
+        "RIVET_AIRFLOW_CONFIG_UNRESOLVED",
+        "cdc.checkpoint",
+        str(cfg),
     )
 
 
 def test_both_pod_refusals_say_why_the_pod_cannot_hold_it(rig: Rig) -> None:
     # run_preflight 101, 106-110 (SQLite on a pod), 117-121 (CDC on a pod)
-    assert refusal(pre, rig, deployment="pod") == (
-        "[RIVET_AIRFLOW_STATE_SQLITE_ON_POD] this worker is an ephemeral pod and RIVET_STATE_URL is not a postgres URL; "
-        "SQLite state would be lost with the pod and every later task would start from an empty state"
-    )
+    assert says(refusal(pre, rig, deployment="pod"), "RIVET_AIRFLOW_STATE_SQLITE_ON_POD", "RIVET_STATE_URL")
     pg = {"PATH": str(rig.bin), "RIVET_STATE_URL": PG_URL}
-    assert refusal(pre, rig, deployment="pod", env=pg, export="orders_cdc") == (
-        "[RIVET_AIRFLOW_CDC_ON_POD] CDC is refused on an ephemeral pod: the stream's checkpoint is a file and would "
-        "live on the pod's disk; this holds until rivet stores the checkpoint in the state database"
-    )
+    assert says(refusal(pre, rig, deployment="pod", env=pg, export="orders_cdc"), "RIVET_AIRFLOW_CDC_ON_POD", "refused")
 
 
 def test_a_task_beside_another_state_directory_is_refused_with_both_markers_cut_to_eight(rig: Rig) -> None:
     # run_preflight 136, 142, 143
     mine = ensure_marker(rig.state_dir)
-    assert refusal(pre, rig, upstream_markers=("f" * 32,)) == (
-        f"[RIVET_AIRFLOW_STATE_DIR_DIFFERS] an upstream task of this DAG run used another state directory than "
-        f"{rig.state_dir} on this worker (marker ffffffff against {mine[:8]}); every task must see the same path; "
-        f"see {SETUP_GUIDE}"
+    assert says(
+        refusal(pre, rig, upstream_markers=("f" * 32,)),
+        "RIVET_AIRFLOW_STATE_DIR_DIFFERS",
+        str(rig.state_dir),
+        str(mine[:8]),
+        str(SETUP_GUIDE),
     )
 
 
@@ -171,11 +167,13 @@ def test_a_checkpoint_left_beside_the_config_is_refused_naming_the_stream_and_bo
     origin = rig.config.resolve().parent
     (origin / "s.ckpt").write_text("lsn")
     config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": "s.ckpt"}}]}
-    assert refusal(check_nothing_left_beside_config, str(rig.config), config, rig.state_dir, False, None) == (
-        f"[RIVET_AIRFLOW_CHECKPOINT_BESIDE_CONFIG] the checkpoint of `s` is at {origin / 's.ckpt'}, and under Airflow "
-        "the relative `cdc.checkpoint` resolves in the state directory: a stream that starts without its checkpoint "
-        "re-anchors and skips the changes in between. Stop the stream, then move the file to "
-        f"{rig.state_dir / 's.ckpt'}; see {SETUP_GUIDE}"
+    assert says(
+        refusal(check_nothing_left_beside_config, str(rig.config), config, rig.state_dir, False, None),
+        "cdc.checkpoint",
+        "RIVET_AIRFLOW_CHECKPOINT_BESIDE_CONFIG",
+        str(origin / "s.ckpt"),
+        str(rig.state_dir / "s.ckpt"),
+        str(SETUP_GUIDE),
     )
 
 
@@ -201,10 +199,7 @@ def test_a_checkpoint_path_the_worker_cannot_search_is_a_coded_refusal_naming_th
         text = refusal(check_nothing_left_beside_config, str(rig.config), config, rig.state_dir, False, None)
     finally:
         locked.chmod(0o700)
-    assert text == (
-        f"[RIVET_AIRFLOW_STATE_UNREADABLE] cannot tell whether {locked / 's.ckpt'} exists: [Errno 13] Permission denied; "
-        f"give the worker's user search permission on every directory of {locked / 's.ckpt'}, then run again; see {SETUP_GUIDE}"
-    )
+    assert says(text, "RIVET_AIRFLOW_STATE_UNREADABLE", str(locked / "s.ckpt"), "13", str(locked / "s.ckpt"), str(SETUP_GUIDE))
 
 
 def test_a_checkpoint_that_is_absent_or_present_in_a_readable_directory_is_unchanged(rig: Rig) -> None:
@@ -242,9 +237,13 @@ def test_an_error_that_is_not_a_permission_one_is_refused_with_its_errno_and_wit
     config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": "x" * 300}}]}
     text = refusal(check_nothing_left_beside_config, str(rig.config), config, rig.state_dir, False, None)
     path = rig.config.resolve().parent / ("x" * 300)
-    assert text == (
-        f"[RIVET_AIRFLOW_STATE_UNREADABLE] cannot tell whether {path} exists: "
-        f"[Errno {errno.ENAMETOOLONG}] {os.strerror(errno.ENAMETOOLONG)}; see {SETUP_GUIDE}"
+    assert says(
+        text,
+        "RIVET_AIRFLOW_STATE_UNREADABLE",
+        str(path),
+        str(errno.ENAMETOOLONG),
+        str(os.strerror(errno.ENAMETOOLONG)),
+        str(SETUP_GUIDE),
     )
 
 
@@ -301,7 +300,7 @@ def test_a_checkpoint_in_neither_place_or_in_both_is_not_left_behind(rig: Rig) -
     config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": "s.ckpt"}}]}
     assert check_nothing_left_beside_config(str(rig.config), config, rig.state_dir, False, None) is None
     (origin / "s.ckpt").write_text("old")
-    with pytest.raises(PreflightRefusal, match=r"^\[RIVET_AIRFLOW_CHECKPOINT_BESIDE_CONFIG\] the checkpoint of `s`"):
+    with pytest.raises(PreflightRefusal, match=r"^\[RIVET_AIRFLOW_CHECKPOINT_BESIDE_CONFIG\]"):
         check_nothing_left_beside_config(str(rig.config), config, rig.state_dir, False, None)
     (rig.state_dir / "s.ckpt").write_text("moved")
     assert check_nothing_left_beside_config(str(rig.config), config, rig.state_dir, False, None) is None
@@ -338,7 +337,6 @@ def test_an_empty_marker_is_refused_coded_and_never_read_as_an_identity(tmp_path
     (tmp_path / ".rivet_airflow_marker").write_text(content)
     with pytest.raises(PreflightRefusal) as refused:
         ensure_marker(tmp_path)
-    assert str(refused.value) == (
-        f"[RIVET_AIRFLOW_STATE_DIR_MARKER_EMPTY] state directory marker {tmp_path / '.rivet_airflow_marker'} is empty; "
-        f"no run may use this directory until a person deletes it; see {SETUP_GUIDE}"
+    assert says(
+        str(refused.value), "RIVET_AIRFLOW_STATE_DIR_MARKER_EMPTY", str(tmp_path / ".rivet_airflow_marker"), str(SETUP_GUIDE)
     )

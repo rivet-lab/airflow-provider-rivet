@@ -148,3 +148,29 @@ def test_the_repository_stands_at_its_baseline() -> None:
 def test_every_engine_of_the_table_is_an_engine_name_of_the_guard() -> None:
     names = set(re.findall(r'Engine\(\s*"(\w+)"', (ROOT / PKG / "checks" / "engines.py").read_text()))
     assert names and names <= guard.ENGINE_NAMES
+
+
+def test_a_function_that_switches_a_ruff_limit_off_is_measured_and_a_plain_one_is_not() -> None:
+    body = "def f(a, b, *c, d=1, **e):  # noqa: PLR0913\n    if a:\n        return 1\n    for x in b:\n        if x and d:\n            return 2\n    return 3\n"
+    files = pkg(mod=body + "\n\ndef g(a, b, c, d, e, f, g):\n    return 1\n")
+    found = {f.key.rpartition("::")[2]: f.amount for f in guard.check_limit_exceptions(files)}
+    assert found == {"args": 5, "returns": 3, "branches": 3, "statements": 6, "complexity": 5}
+    assert all("<module>.f::" in f.key for f in guard.check_limit_exceptions(files))
+
+
+def test_a_noqa_function_that_grows_fails_and_one_that_shrinks_asks_for_the_baseline_to_follow() -> None:
+    files = pkg(mod="def f(a, b):  # noqa: PLR0913\n    return a\n")
+    found = guard.check_limit_exceptions(files)
+    base = guard.as_baseline(found)
+    assert guard.compare(found, base) == []
+    grown = guard.check_limit_exceptions(pkg(mod="def f(a, b, c):  # noqa: PLR0913\n    return a\n"))
+    assert any(p.startswith("NEW  [function-limit]") and "args" in p for p in guard.compare(grown, base))
+    shrunk = guard.check_limit_exceptions(pkg(mod="def f(a):  # noqa: PLR0913\n    return a\n"))
+    assert any(p.startswith("STALE [function-limit]") for p in guard.compare(shrunk, base))
+
+
+def test_a_check_the_base_baseline_has_no_section_for_is_not_growth() -> None:
+    assert guard.growth({"layer": {}}, {"layer": {}, "function-limit": {"a::f::args": 3}}) == []
+    assert guard.growth({"function-limit": {"a::f::args": 3}}, {"function-limit": {"a::f::args": 4}}) == [
+        "GROWN [function-limit] a::f::args: 3 -> 4"
+    ]

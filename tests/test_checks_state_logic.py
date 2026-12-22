@@ -98,7 +98,7 @@ def test_a_missing_psycopg2_skips_the_check(monkeypatch: pytest.MonkeyPatch) -> 
         asked.append(modules)
         return None
 
-    monkeypatch.setattr(base, "_optional", optional)
+    monkeypatch.setattr(base, "optional_modules", optional)
     (found,) = state(server(), "app", "pg")
     assert found.status == SKIP and found.name == NAME
     assert asked == [("psycopg2",)]
@@ -110,7 +110,7 @@ def test_the_default_connect_dials_the_connections_schema_or_postgres(
 ) -> None:
     urls: list[Any] = []
     psycopg2 = types.SimpleNamespace(connect=lambda url: urls.append(url) or db_of({EXISTS: (1,)}))
-    monkeypatch.setattr(base, "_optional", lambda *m: psycopg2)
+    monkeypatch.setattr(base, "optional_modules", lambda *m: psycopg2)
     (found,) = state(server(schema), "app", "pg")
     assert found.status == PASS
     (url,) = urls

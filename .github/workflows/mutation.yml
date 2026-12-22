@@ -10,6 +10,7 @@ name: Mutation
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -77,10 +78,32 @@ jobs:
       - name: Every mutant on a line this pull request changed is killed
         run: uv run --with "$MUTMUT" python dev/mutants_gate.py pr "origin/${{ github.base_ref }}" --shard ${{ matrix.shard }}
 
+  verdict:
+    name: Mutation verdict
+    needs: [plan, changed]
+    if: ${{ always() && github.event_name != 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: A pull request ran its mutants or had no function to mutate; a cancelled, skipped or failed run is red
+        env:
+          EVENT: ${{ github.event_name }}
+          PLAN: ${{ needs.plan.result }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          CHANGED: ${{ needs.changed.result }}
+        run: |
+          [ "$EVENT" = "pull_request" ] || exit 0
+          [ "$PLAN" = "success" ] || { echo "the plan did not run: $PLAN (a draft pull request has no mutation run)"; exit 1; }
+          case "$MODE" in
+            targeted) [ "$CHANGED" = "success" ] || { echo "the mutants of the touched functions: $CHANGED"; exit 1; } ;;
+            none) [ "$CHANGED" = "skipped" ] || { echo "no function was touched, yet the shards ended $CHANGED"; exit 1; } ;;
+            *) echo "unknown mode: $MODE"; exit 1 ;;
+          esac
+
   full:
     name: Every mutant (shard ${{ matrix.shard }})
     needs: plan
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     concurrency:
@@ -122,7 +145,7 @@ jobs:
   ratchet:
     name: Every mutant, against the ratchet
     needs: [plan, full]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

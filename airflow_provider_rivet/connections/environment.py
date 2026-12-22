@@ -9,10 +9,10 @@ from pathlib import Path
 from typing import Any
 
 from ..codes import Code
-from ..invocation import CLOUD_ENV, undeclared_state_variables, worker_environment
 from ..preflight import PreflightRefusal
 from .cloud import cloud_parts
 from .url import connection_url
+from .worker_env import CLOUD_ENV, undeclared_state_variables, worker_environment
 
 
 @dataclass(frozen=True)

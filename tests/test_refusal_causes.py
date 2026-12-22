@@ -27,7 +27,7 @@ def _causes() -> dict[str, str]:
     return loaded
 
 
-def _reach(path: Path, name: str) -> tuple[str, set[str]] | None:
+def connect_to(path: Path, name: str) -> tuple[str, set[str]] | None:
     """The source a test reads (its decorators, its body and the module-level values it names) and the names it reads,
     or None when the file defines no such test."""
     source = path.read_text(encoding="utf-8")
@@ -56,7 +56,7 @@ def _problem(code: str, cell: object) -> str | None:
     path = ROOT / rel
     if not path.is_file():
         return f"{rel} does not exist"
-    reach = _reach(path, name)
+    reach = connect_to(path, name)
     if reach is None:
         return f"{name} is not a top-level test of {rel}"
     text, names = reach

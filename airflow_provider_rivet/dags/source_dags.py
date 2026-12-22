@@ -13,9 +13,9 @@ from .._compat import DAG
 from ..operators import RivetInitOperator, RivetPreflightOperator, check_mode, config_present
 from ..preflight import read_config
 from ..sources import flag_of
-from .common import WATCHER_ID, _dag, _names, _refuse_owned_kwargs, _Unit, _unit_of
-from .config import _dag_of_config
-from .refused import _built_or_refused
+from .common import WATCHER_ID, Unit, make_dag, names_of, refuse_owned_kwargs, unit_of
+from .config import dag_of_config
+from .refused import built_or_refused
 
 SOURCE_NAME = re.compile(r"[a-z0-9_]+")
 SOURCE_ENV = "RIVET_SOURCE_URL"
@@ -69,7 +69,7 @@ class _Fleet:
         state = {"conn_id": self.state_connection, **database}
         return _Wiring(source, state, (self.include, self.exclude) if self.preflight else None)
 
-    def unit(self, name: str, wiring: _Wiring) -> _Unit:
+    def unit(self, name: str, wiring: _Wiring) -> Unit:
         """The settings of source `name`'s DAG: its config, state folder, and the Connections and Variables its tasks read."""
         kwargs = {
             **self.operator_kwargs,
@@ -77,7 +77,7 @@ class _Fleet:
             "env_from_variables": {env: key.replace("{name}", name) for env, key in self.env_from_variables.items()},
         }
         config, state_dir = str(Path(self.config_dir) / f"{name}.yaml"), str(Path(self.state_root) / name)
-        return _unit_of(config, state_dir, kwargs, {"is_paused_upon_creation": True, **self.dag_kwargs})
+        return unit_of(config, state_dir, kwargs, {"is_paused_upon_creation": True, **self.dag_kwargs})
 
     def dag(self, name: str) -> DAG:
         """The DAG `rivet_<name>_<mode>`: `init` until the config exists, the config's DAG after."""
@@ -90,7 +90,7 @@ class _Fleet:
             if self.preflight:
                 _with_preflight(dag, self.mode, unit, init_args=init_args, source_env=SOURCE_ENV)
             return dag
-        return _built_or_refused(dag_id, self.mode, unit, partial(_config_dag, dag_id, self.mode, unit, wiring))
+        return built_or_refused(dag_id, self.mode, unit, partial(_config_dag, dag_id, self.mode, unit, wiring))
 
 
 def _check_sources(
@@ -112,7 +112,7 @@ def _check_sources(
     taken = sorted({"env_from_connections", "env_from_variables", "config", "state_dir"} & set(operator_kwargs or {}))
     if taken:
         raise ValueError(f"operator_kwargs may not set {taken}: each source's DAG sets them")
-    _refuse_owned_kwargs(operator_kwargs)
+    refuse_owned_kwargs(operator_kwargs)
 
 
 def build_source_dags(  # noqa: PLR0913
@@ -155,7 +155,7 @@ def build_source_dags(  # noqa: PLR0913
     `preflight` puts a `preflight` task (`RivetPreflightOperator`) first in each DAG: before `init`, and before the first
     tasks of a DAG built from the config, the watcher waiting for it.
     """
-    names = _names("sources", sources)
+    names = names_of("sources", sources)
     fleet = _Fleet(
         mode,
         config_dir,
@@ -167,8 +167,8 @@ def build_source_dags(  # noqa: PLR0913
         odbc_ini,
         operator_kwargs or {},
         state_database,
-        _names("include", include),
-        _names("exclude", exclude),
+        names_of("include", include),
+        names_of("exclude", exclude),
         preflight,
         dag_kwargs,
     )
@@ -176,7 +176,7 @@ def build_source_dags(  # noqa: PLR0913
     return {f"rivet_{name}_{mode}": fleet.dag(name) for name in names}
 
 
-def _config_dag(dag_id: str, mode: str, unit: _Unit, wiring: _Wiring) -> DAG:
+def _config_dag(dag_id: str, mode: str, unit: Unit, wiring: _Wiring) -> DAG:
     """The DAG built from a source's config; with `wiring.globs` (include, exclude), `preflight` first, comparing them.
 
     rivet reads the secret itself: no source Connection is read for a `url_secret`, nor for a `password_secret` whose
@@ -192,7 +192,7 @@ def _config_dag(dag_id: str, mode: str, unit: _Unit, wiring: _Wiring) -> DAG:
         kwargs["env_from_connections"] = {STATE_ENV: state}
     elif url_env and url_env != SOURCE_ENV:
         kwargs["env_from_connections"] = {url_env: source, STATE_ENV: state}
-    dag = _dag_of_config(dag_id, mode == "cdc", doc, unit)
+    dag = dag_of_config(dag_id, mode == "cdc", doc, unit)
     if globs is not None:
         _with_preflight(dag, mode, unit, globs=globs)
     return dag
@@ -201,7 +201,7 @@ def _config_dag(dag_id: str, mode: str, unit: _Unit, wiring: _Wiring) -> DAG:
 def _with_preflight(
     dag: DAG,
     mode: str,
-    unit: _Unit,
+    unit: Unit,
     *,
     init_args: list[str] | None = None,
     source_env: str | None = None,
@@ -227,10 +227,10 @@ def _with_preflight(
         dag.get_task(WATCHER_ID).set_upstream(check)
 
 
-def _init_dag(dag_id: str, mode: str, init_args: list[str], unit: _Unit) -> DAG:
+def _init_dag(dag_id: str, mode: str, init_args: list[str], unit: Unit) -> DAG:
     """The DAG of a source with no config yet: its one task writes the config."""
     task_kwargs = unit.init_kwargs()
-    with _dag(dag_id, ("rivet", mode, "init"), unit.dag_kwargs) as dag:
+    with make_dag(dag_id, ("rivet", mode, "init"), unit.dag_kwargs) as dag:
         RivetInitOperator(
             task_id="init",
             mode=mode,

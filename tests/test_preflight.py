@@ -73,14 +73,7 @@ def test_a_local_worker_needs_an_existing_writable_state_directory(rig: Rig) -> 
 
 
 def test_a_task_that_sees_another_state_directory_than_its_upstream_is_refused(rig: Rig) -> None:
-    store: dict = {}
-    first = rig.operator(RivetApplyOperator, task_id="apply.orders", export="orders")
-    payload, _ = rig.run(first, FakeTI("apply.orders", store=store))
-    store[("apply.orders", "return_value")] = payload
-    other = rig.tmp / "other-state"
-    other.mkdir()
-    load = rig.operator(RivetLoadOperator, task_id="load.orders", export="orders", state_dir=str(other))
-    load.upstream_task_ids.add("apply.orders")
+    store, payload, load = rig.applied_with_a_load_on_another_state_dir()
     before = len(rig.calls())
     exc, ti = rig.run(load, FakeTI("load.orders", store=store))
     assert isinstance(exc, AirflowFailException) and len(rig.calls()) == before

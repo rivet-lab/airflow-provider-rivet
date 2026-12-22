@@ -22,12 +22,12 @@ def _same_place(dataset: str, bucket: str) -> bool:
 
 def _google_client(module: str, key_file: str | None, project: str | None = None) -> Any:
     """A client of `module` on rivet's key file or the default credentials; None when `module` is not installed."""
-    lib = base._optional(module)
+    lib = base.optional_modules(module)
     if lib is None:
         return None
     if not key_file:
         return lib.Client(project=project) if project else lib.Client()
-    credentials, own_project = base._optional("google.auth").load_credentials_from_file(key_file, scopes=[GCP_SCOPE])
+    credentials, own_project = base.optional_modules("google.auth").load_credentials_from_file(key_file, scopes=[GCP_SCOPE])
     return lib.Client(credentials=credentials, project=project or own_project)
 
 

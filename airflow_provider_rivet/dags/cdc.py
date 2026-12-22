@@ -8,7 +8,7 @@ from typing import Any
 from .._compat import DAG, TaskGroup
 from ..invocation import warehouse_table
 from ..operators import RivetCdcRunOperator
-from .common import _dag, _load_compact, _names, _Unit, _watch, task_name
+from .common import Unit, load_compact, make_dag, names_of, task_name, watch_dag
 
 
 def build_cdc_dag(  # noqa: PLR0913
@@ -24,27 +24,27 @@ def build_cdc_dag(  # noqa: PLR0913
     **dag_kwargs: Any,
 ) -> DAG:
     """One `run` task for the stream, then load.T >> compact.T per captured table."""
-    tables = _names("tables", tables)
-    return _cdc_dag(
-        dag_id, [(export, tables, tables if compact else [])], load, _Unit(config, state_dir, operator_kwargs or {}, dag_kwargs)
+    tables = names_of("tables", tables)
+    return cdc_dag(
+        dag_id, [(export, tables, tables if compact else [])], load, Unit(config, state_dir, operator_kwargs or {}, dag_kwargs)
     )
 
 
-def _cdc_dag(dag_id: str, streams: Sequence[tuple[str, Sequence[str], Sequence[str]]], load: bool, unit: _Unit) -> DAG:
+def cdc_dag(dag_id: str, streams: Sequence[tuple[str, Sequence[str], Sequence[str]]], load: bool, unit: Unit) -> DAG:
     """The CDC DAG of one or more streams: one stream's tasks at the top (`run`, `load.T`, `compact.T`), several streams'
     each in a group named after its export (rivet init writes one stream per table on SQL Server, Oracle, MongoDB and
     PostgreSQL outside `public`); the streams run side by side, each under its own export's lock."""
     common = unit.task_kwargs()
     if load and any(not tables for _, tables, _ in streams):
         raise ValueError("`tables` lists the captured tables the load and compact tasks are built for")
-    with _dag(dag_id, ("rivet", "cdc"), unit.dag_kwargs) as dag:
+    with make_dag(dag_id, ("rivet", "cdc"), unit.dag_kwargs) as dag:
         for export, tables, compacted in streams:
             if len(streams) == 1:
                 _cdc_stream(export, tables, load, compacted, common)
             else:
                 with TaskGroup(group_id=task_name(export)):
                     _cdc_stream(export, tables, load, compacted, common)
-        _watch(dag)
+        watch_dag(dag)
     return dag
 
 
@@ -53,4 +53,4 @@ def _cdc_stream(export: str, tables: Sequence[str], load: bool, compacted: Seque
     run = RivetCdcRunOperator(task_id="run", export=export, **common)
     if load:
         units = {t: (run, {"task_id": task_name(warehouse_table(t)), "export": export, "table": t}) for t in tables}
-        _load_compact(units, compacted, common)
+        load_compact(units, compacted, common)

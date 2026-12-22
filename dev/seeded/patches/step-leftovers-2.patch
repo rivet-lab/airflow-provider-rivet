@@ -2,7 +2,7 @@ diff --git a/airflow_provider_rivet/operators/init.py b/airflow_provider_rivet/o
 index 0687124..6c2d2de 100644
 --- a/airflow_provider_rivet/operators/init.py
 +++ b/airflow_provider_rivet/operators/init.py
-@@ -164,8 +164,8 @@ class RivetInitOperator(_SourceTask):
+@@ -164,8 +164,8 @@ class RivetInitOperator(SourceTask):
          make_shared_folder(target.parent)
          self._refuse_shared_places(doc, target)
          staged = target.with_name(f".{target.name}.{os.getpid()}.tmp")

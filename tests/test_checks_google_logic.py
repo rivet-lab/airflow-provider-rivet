@@ -85,7 +85,7 @@ class Libs:
 
 
 def install(monkeypatch: pytest.MonkeyPatch, libs: Libs | None) -> None:
-    monkeypatch.setattr(google.base, "_optional", libs.module if libs else lambda *_: None)
+    monkeypatch.setattr(google.base, "optional_modules", libs.module if libs else lambda *_: None)
 
 
 def test_default_credentials_without_project_make_a_bare_client(monkeypatch: pytest.MonkeyPatch) -> None:
