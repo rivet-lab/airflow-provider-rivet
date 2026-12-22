@@ -46,9 +46,9 @@ def keys_of(schema_doc: Mapping[str, Any], path: Sequence[Any]) -> list[str]:
 def mark_of(marks: Mapping[tuple[Any, ...], yaml.Mark], path: Sequence[Any]) -> yaml.Mark | None:
     """The mark of the deepest value of `path` the file has."""
     at = tuple(path)
-    while at not in marks and at:
-        at = at[:-1]
-    return marks.get(at)
+    if at in marks:
+        return marks[at]
+    return mark_of(marks, at[:-1]) if at else None
 
 
 def schema_errors(path: Path, doc: Any, marks: Mapping[tuple[Any, ...], yaml.Mark]) -> list[str]:

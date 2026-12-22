@@ -30,6 +30,7 @@ from airflow_provider_rivet.sources_schema import (
     SCHEMA_FILE,
     error_in_words,
     mark_of,
+    meant,
     placeholders,
     position,
     schema,
@@ -533,3 +534,8 @@ def test_a_long_shell_line_is_quoted_up_to_sixty_characters() -> None:
     line = "docker compose up -d " + "x" * 60
     found = list(_pasted(Path("f"), line + "\n"))
     assert len(found) == 1 and f"`{line[:60]}`" in found[0] and line[:61] not in found[0]
+
+
+def test_only_the_part_after_the_first_underscore_is_a_hint() -> None:
+    assert meant("q_r", ["p_q_r", "r_x"]) == "p_q_r"
+    assert meant("r", ["p_q_r", "r_x"]) is None
