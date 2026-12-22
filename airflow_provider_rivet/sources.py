@@ -257,11 +257,11 @@ def template_settings(config: Path) -> dict[str, Any]:
         )
     out: dict[str, Any] = {}
     if buckets:
-        out["gcs_bucket"] = buckets[0]
+        out["gcs_bucket"] = str(buckets[0])
     if isinstance(load, Mapping) and _yaml.text_of(load.get("target")) == BIGQUERY and load.get("project"):
         out["bigquery_project"] = str(_yaml.text_of(load["project"]))
     if isinstance(tls, Mapping) and tls.get("mode"):
-        out["tls"] = str(_yaml.text_of(tls["mode"]))
+        out["tls"] = str(str(_yaml.text_of(tls["mode"])))
     return out
 
 
