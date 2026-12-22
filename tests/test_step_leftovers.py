@@ -145,7 +145,7 @@ def test_a_killed_init_leaves_neither_its_log_nor_its_draft_behind(tmp_path: Pat
         Path(argv[argv.index("-o") + 1]).write_text("draft")
         raise Killed()
 
-    monkeypatch.setattr(operators, "spawn", spawn)
+    monkeypatch.setattr(operators.source, "spawn", spawn)
     op = init_operator(tmp_path)
     with pytest.raises(Killed):
         op._write_config(tmp_path / "cfg" / "shop.yaml", {}, "rivet")
@@ -162,7 +162,7 @@ def test_an_init_log_is_opened_private_like_the_other_files_of_the_package(
         seen.append(stat.S_IMODE(os.fstat(out.fileno()).st_mode))
         return 0
 
-    monkeypatch.setattr(operators, "spawn", spawn)
+    monkeypatch.setattr(operators.source, "spawn", spawn)
     op = init_operator(tmp_path)
     (tmp_path / "w").mkdir()
     op._rivet("rivet", ["check"], {}, tmp_path / "w")
@@ -217,7 +217,7 @@ def test_an_init_removes_the_old_logs_and_drafts_of_a_killed_one_and_keeps_the_y
     def spawn(argv: list[str], out: Any, err: Any, env: Any, cwd: str, on_process: Any) -> int:
         raise Killed()
 
-    monkeypatch.setattr(operators, "spawn", spawn)
+    monkeypatch.setattr(operators.source, "spawn", spawn)
     with pytest.raises(Killed):
         init_operator(tmp_path)._write_config(tmp_path / "cfg" / "shop.yaml", {}, "rivet")
     assert not any(p.exists() for p in old) and all(p.exists() for p in young)
@@ -230,7 +230,7 @@ def test_a_killed_init_step_whose_log_is_already_gone_still_raises_the_kill(
         (tmp_path / "w" / "check.log").unlink()
         raise Killed()
 
-    monkeypatch.setattr(operators, "spawn", spawn)
+    monkeypatch.setattr(operators.source, "spawn", spawn)
     (tmp_path / "w").mkdir()
     with pytest.raises(Killed):
         init_operator(tmp_path)._rivet("rivet", ["check"], {}, tmp_path / "w")
@@ -250,7 +250,7 @@ def test_a_staged_copy_of_the_config_an_interrupt_cut_short_is_removed(tmp_path:
         raise Killed()
 
     (tmp_path / "state").mkdir()
-    monkeypatch.setattr(operators, "spawn", spawn)
+    monkeypatch.setattr(operators.source, "spawn", spawn)
     monkeypatch.setattr(shutil, "copyfile", cut)
     with pytest.raises(Killed):
         init_operator(tmp_path)._write_config(tmp_path / "cfg" / "shop.yaml", {}, "rivet")
@@ -268,7 +268,7 @@ def test_a_successful_init_whose_first_step_log_is_gone_before_the_cleanup_still
         return 0
 
     (tmp_path / "state").mkdir()
-    monkeypatch.setattr(operators, "spawn", spawn)
+    monkeypatch.setattr(operators.source, "spawn", spawn)
     written = init_operator(tmp_path)._write_config(tmp_path / "cfg" / "shop.yaml", {}, "rivet")
     assert written["written"] is True and not list((tmp_path / "state" / ".init").glob("*.log"))
 
@@ -287,7 +287,7 @@ def test_a_copy_cut_short_before_it_made_the_staged_file_still_raises_its_own_er
         raise Killed()
 
     (tmp_path / "state").mkdir()
-    monkeypatch.setattr(operators, "spawn", spawn)
+    monkeypatch.setattr(operators.source, "spawn", spawn)
     monkeypatch.setattr(shutil, "copyfile", cut)
     with pytest.raises(Killed):
         init_operator(tmp_path)._write_config(tmp_path / "cfg" / "shop.yaml", {}, "rivet")
@@ -311,7 +311,7 @@ def test_a_staged_copy_a_killed_process_left_is_pruned_by_age_at_the_next_init(
         return 0
 
     (tmp_path / "state").mkdir()
-    monkeypatch.setattr(operators, "spawn", spawn)
+    monkeypatch.setattr(operators.source, "spawn", spawn)
     init_operator(tmp_path)._write_config(cfg / "shop.yaml", {}, "rivet")
     assert not old.exists() and young.exists() and other.exists()
 

@@ -14,8 +14,8 @@ import pytest
 from airflow.exceptions import AirflowFailException
 from conftest import DOCS, Rig
 
-from airflow_provider_rivet.connections import cloud_environment
-from airflow_provider_rivet.operators import RivetLoadOperator, RivetRunOperator, connection_url
+from airflow_provider_rivet.connections import cloud_environment, connection_url
+from airflow_provider_rivet.operators import RivetLoadOperator, RivetRunOperator
 from airflow_provider_rivet.preflight import PreflightRefusal
 
 KEY = '{"type": "service_account", "private_key": "-----BEGIN PRIVATE KEY-----\\nSECRETKEY\\n-----END PRIVATE KEY-----\\n"}'
@@ -89,7 +89,7 @@ def test_the_operator_passes_the_key_file_removes_it_afterwards_and_never_shows_
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     gcp = conn("gcp", "google_cloud_platform", extra_dejson={"keyfile_dict": KEY})
-    monkeypatch.setattr("airflow_provider_rivet.operators.BaseHook.get_connection", lambda conn_id: gcp)
+    monkeypatch.setattr("airflow_provider_rivet.operators.base.BaseHook.get_connection", lambda conn_id: gcp)
     rig.scenario(record_env=["GOOGLE_APPLICATION_CREDENTIALS"], leak_env=[])
     payload, _ = rig.run(rig.operator(RivetRunOperator, export="orders", connections=["gcp"]))
     key_path = rig.calls()[-1]["env"]["GOOGLE_APPLICATION_CREDENTIALS"]
@@ -102,8 +102,10 @@ def test_the_operator_passes_the_key_file_removes_it_afterwards_and_never_shows_
 def test_a_refused_connection_fails_the_task_before_rivet_and_leaves_no_folder(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     made: list[str] = []
     real = __import__("tempfile").mkdtemp
-    monkeypatch.setattr("airflow_provider_rivet.operators.tempfile.mkdtemp", lambda **kw: made.append(real(**kw)) or made[-1])
-    monkeypatch.setattr("airflow_provider_rivet.operators.BaseHook.get_connection", lambda conn_id: conn(conn_id, "http"))
+    monkeypatch.setattr(
+        "airflow_provider_rivet.operators.base.tempfile.mkdtemp", lambda **kw: made.append(real(**kw)) or made[-1]
+    )
+    monkeypatch.setattr("airflow_provider_rivet.operators.base.BaseHook.get_connection", lambda conn_id: conn(conn_id, "http"))
     exc, ti = rig.run(rig.operator(RivetRunOperator, export="orders", connections=["h"]))
     assert isinstance(exc, AirflowFailException) and not rig.calls()
     assert ti.store[("task", "return_value")]["preflight_refusal"] == "RIVET_AIRFLOW_CONNECTION_KIND"
@@ -155,7 +157,7 @@ def test_d12_a_connection_of_one_kind_replaces_the_workers_credentials_of_that_k
         "az": conn("az", "wasb", login="connacct", extra_dejson={"sas_token": "sv=1&sig=x"}),
         "aws_region_only": conn("aws_region_only", "aws", extra_dejson={"region_name": "eu-north-1"}),
     }
-    monkeypatch.setattr("airflow_provider_rivet.operators.BaseHook.get_connection", lambda conn_id: conns[conn_id])
+    monkeypatch.setattr("airflow_provider_rivet.operators.base.BaseHook.get_connection", lambda conn_id: conns[conn_id])
     rig.scenario(record_env=[*worker, "AZURE_STORAGE_SAS_TOKEN", "AWS_REGION"], leak_env=[])
     op = rig.operator(RivetRunOperator, export="orders", cloud_credentials=["aws", "azure"], connections=["aws", "az"])
     payload, _ = rig.run(op)

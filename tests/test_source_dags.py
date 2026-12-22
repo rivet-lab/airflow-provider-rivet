@@ -203,7 +203,7 @@ def lookup(monkeypatch: pytest.MonkeyPatch, conns: dict[str, Any]) -> None:
             raise AirflowNotFoundException(conn_id)
         return conns[conn_id]
 
-    monkeypatch.setattr("airflow_provider_rivet.operators.BaseHook.get_connection", get)
+    monkeypatch.setattr("airflow_provider_rivet.operators.base.BaseHook.get_connection", get)
 
 
 def init_operator(tmp_path: Path, **kwargs: Any) -> RivetInitOperator:
@@ -430,7 +430,7 @@ def test_a_missing_state_root_publishes_its_payload(init: Init) -> None:
 
 
 def test_a_signal_that_ends_init_is_named_as_one(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("airflow_provider_rivet.operators.spawn", lambda *args, **kwargs: -9)
+    monkeypatch.setattr("airflow_provider_rivet.operators.source.spawn", lambda *args, **kwargs: -9)
     with pytest.raises(_InitFailed) as exc:
         init_operator(init.tmp)._rivet("rivet", ["init"], {}, init.tmp)
     assert str(exc.value) == "`rivet init` was killed by signal 9; its output is above, and no config was written"
@@ -937,7 +937,7 @@ def test_a_data_source_password_is_masked_before_the_task_logs_anything(
 ) -> None:
     lookup(monkeypatch, {})
     masked: list[str] = []
-    monkeypatch.setattr("airflow_provider_rivet.operators.mask_secret", masked.append)
+    monkeypatch.setattr("airflow_provider_rivet.operators.base.mask_secret", masked.append)
     conn = init_operator(tmp_path)._database({"conn_id": "rivet_shop", "odbc_ini": odbc_ini, "dsn": "shop"})
     assert masked == [conn.password] and conn.password, "the file's password, which Airflow never loaded"
     masked.clear()
