@@ -11,7 +11,7 @@ from .._compat import DAG, TaskGroup
 from ..invocation import PLAN_ERRORS, plan_layout
 from ..jsonio import load_json
 from ..operators import RivetApplyOperator, RivetPlanOperator, RivetRunOperator, RivetWaveBarrier
-from .common import ORDER_ONLY, _dag, _load_compact, _names, _Unit, _watch, task_name
+from .common import ORDER_ONLY, Unit, load_compact, make_dag, names_of, task_name, watch_dag
 
 
 @dataclass(frozen=True)
@@ -56,8 +56,8 @@ def _validated_batch(
     compact_exports: Sequence[str],
 ) -> _Batch:
     """The batch of the arguments `build_batch_dag` was given, or the ValueError of the first that does not fit."""
-    exports = None if exports is None else _names("exports", exports)
-    compact_exports = _names("compact_exports", compact_exports)
+    exports = None if exports is None else names_of("exports", exports)
+    compact_exports = names_of("compact_exports", compact_exports)
     if (plan_file is None) == (exports is None):
         raise ValueError("give exactly one of `plan_file` (waves from rivet plan) or `exports` (one wave)")
     if exports is not None and not exports:
@@ -90,7 +90,7 @@ def build_batch_dag(  # noqa: PLR0913
 ) -> DAG:
     """plan -> apply / load / compact groups, chained per export: apply.X >> load.X >> compact.X."""
     batch = _validated_batch(plan_file, exports, refresh_plan, extract, load, compact_exports)
-    return _batch_dag(dag_id, batch, _Unit(config, state_dir, operator_kwargs or {}, dag_kwargs))
+    return _batch_dag(dag_id, batch, Unit(config, state_dir, operator_kwargs or {}, dag_kwargs))
 
 
 def _wave_tasks(
@@ -121,19 +121,19 @@ def _wave_tasks(
     return apply_tasks
 
 
-def _batch_dag(dag_id: str, batch: _Batch, unit: _Unit) -> DAG:
+def _batch_dag(dag_id: str, batch: _Batch, unit: Unit) -> DAG:
     """The batch DAG of validated settings: plan, then the apply group wave by wave, then load and compact."""
     common = unit.task_kwargs()
     extract_cls = RivetApplyOperator if batch.extract == "apply" else RivetRunOperator
     taken = {task_name(n) for n in batch.names}
 
-    with _dag(dag_id, ("rivet", "batch"), unit.dag_kwargs) as dag:
+    with make_dag(dag_id, ("rivet", "batch"), unit.dag_kwargs) as dag:
         plan_file = batch.plan_file
         plan = [RivetPlanOperator(task_id="plan", plan_file=plan_file, **common)] if plan_file and batch.refresh_plan else []
         with TaskGroup(group_id="apply"):
             apply_tasks = _wave_tasks(batch.waves, plan, extract_cls, common, taken)
         if batch.load:
             units = {name: (apply_tasks[name], {"task_id": task_name(name), "export": name}) for name in batch.names}
-            _load_compact(units, batch.compact_exports, common)
-        _watch(dag)
+            load_compact(units, batch.compact_exports, common)
+        watch_dag(dag)
     return dag

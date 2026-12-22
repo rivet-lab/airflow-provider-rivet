@@ -9,7 +9,16 @@ from urllib.parse import unquote
 
 from ..codes import Code
 from ..preflight import PreflightRefusal
-from .engines import RAW_PATH, RIVET_SCHEMES, SCHEMES, URL_EXTRAS, URL_UNSUPPORTED
+from .engines import (
+    BRACKETED_HOST_PORTS,
+    DATABASE_EXTRAS,
+    RAW_PATH,
+    RIVET_SCHEMES,
+    SCHEMES,
+    SRV_SCHEMES,
+    URL_EXTRAS,
+    URL_UNSUPPORTED,
+)
 from .fields import INCOMPLETE, UNSUPPORTED, quote, yes
 
 _HOST_CHARS = re.compile(r"[@/?#\\\s]")
@@ -87,8 +96,8 @@ def connection_url(conn: Any, scheme: str | None = None) -> str:
             raise PreflightRefusal(
                 UNSUPPORTED, f"connection `{conn_id}` sets extra `{name}` ({what}), which a rivet URL cannot carry"
             )
-    if scheme == "mongodb" and yes(extra.get("srv")):
-        scheme = "mongodb+srv"
+    if yes(extra.get("srv")):
+        scheme = SRV_SCHEMES.get(scheme, scheme)
     if scheme == "mongodb+srv" and conn.port:
         raise PreflightRefusal(
             UNSUPPORTED, f"connection `{conn_id}` is an SRV (`mongodb+srv`) connection with a port; clear the port"
@@ -98,8 +107,8 @@ def connection_url(conn: Any, scheme: str | None = None) -> str:
         auth += ":" + quote(conn.password)
     auth += "@" if auth else ""
     host = url_host(conn)
-    port = f":{conn.port}" if conn.port else ":1433" if scheme == "sqlserver" and host.startswith("[") else ""
-    database = str((extra.get("service_name") if scheme == "oracle" else None) or conn.schema or "")
+    port = f":{conn.port}" if conn.port else BRACKETED_HOST_PORTS.get(scheme, "") if host.startswith("[") else ""
+    database = str((extra.get(DATABASE_EXTRAS[scheme]) if scheme in DATABASE_EXTRAS else None) or conn.schema or "")
     own = str(extra.get("rivet_params") or "")
     named = {pair.partition("=")[0] for pair in own.split("&") if pair}
     params = [

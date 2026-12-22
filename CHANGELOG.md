@@ -7,6 +7,9 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ### Changed
 
+- Internal: `RivetTask` checks its arguments once in a frozen `TaskSettings`; `arch_guard` keeps the measured size of every function whose ruff size limit is switched off and fails on growth; more tests check names and values instead of whole sentences; no behaviour changes.
+- Internal: the architecture baseline shrinks (no `_private` name is shared between modules, no engine comparison is left outside the engine tables, `sources.py` is under 400 lines, no module imports a higher layer, the tests no longer pin whole sentences in 116 places); no behaviour changes.
+- `repr` of `OdbcConnection` no longer shows the password or the extras (a connection string with its own `PWD=` lives there), so a log line or a traceback that prints one leaks nothing.
 - Internal: `dev/arch_guard.py` and ruff's size limits (`noqa` on eleven old functions) hold the architecture rules in pre-commit and CI; no behaviour changes.
 - Internal: `read_plan_layout` parses the plan file through `jsonio.load_json`, the one place that calls `json.loads`; its refusals are unchanged.
 - Internal: `checks.py` is the package `checks/` (one module per source: `mysql`, `postgres`, `google`, `state`, `discovery`, with the shared connect step in `base`). Every name the operators use is still importable from `airflow_provider_rivet.checks`; no behaviour changes.

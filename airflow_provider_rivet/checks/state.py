@@ -27,7 +27,7 @@ def state(  # noqa: PLR0911
     where = f"`{target}` on {server.host}:{server.port or 5432} (Connection `{conn_id}`)"
     name = "state database"
     if connect is None:
-        psycopg2 = base._optional("psycopg2")
+        psycopg2 = base.optional_modules("psycopg2")
         if psycopg2 is None:
             return [
                 Check(name, SKIP, f"{where}; psycopg2 is not installed, so it was not reached", "pip install psycopg2-binary")
@@ -40,7 +40,7 @@ def state(  # noqa: PLR0911
         connect = _connect
 
     try:
-        db = base._reach(connect, server)
+        db = base.connect_to(connect, server)
     except Exception as exc:
         return [
             Check(

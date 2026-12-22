@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from airflow.exceptions import AirflowFailException
-from conftest import Rig
+from conftest import Rig, says
 from test_preflight import with_query_file
 
 from airflow_provider_rivet.invocation import crashed_retry_allowed
@@ -103,7 +103,7 @@ def test_a_crash_ledger_the_worker_cannot_stat_grants_no_retry_and_names_the_ref
     deny(monkeypatch, ledger)
     allowed, why = crashed_retry_allowed(ledger, 2, 3, 5)
     assert allowed is False
-    assert why == f"crashed ledger {ledger} cannot be written (PreflightRefusal): no crash retry is granted"
+    assert says(why, f"crashed ledger {ledger}", "(PreflightRefusal)", "no crash retry")
     assert ledger.read_text() == "[[1, 3]]"
 
 

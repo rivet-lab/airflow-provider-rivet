@@ -24,9 +24,13 @@ database created in a throwaway `AIRFLOW_HOME`, with real task instances and tri
 
 ### Architecture guard
 
-`dev/arch_guard.py` runs as a pre-commit hook and in the CI lint job, so a bypassed hook still fails the pull request. It catches import cycles (deferred imports included), imports of a higher layer (`LAYERS` in the script), `_private` names used across modules, modules over 400 lines, engine-name comparisons outside an `engines.py` table, copied code in the package and in the tests, tests with no assertion, asserts that cannot fail and tests that pin the exact text of a message. Function size is ruff's (`C901`, `PLR0911`-`PLR0915` in `pyproject.toml`, a `# noqa` per old site).
+`dev/arch_guard.py` runs as a pre-commit hook and in the CI lint job, so a bypassed hook still fails the pull request. It catches import cycles (deferred imports included), imports of a higher layer (`LAYERS` in the script), `_private` names used across modules, modules over 400 lines, engine-name comparisons outside an `engines.py` table, copied code in the package and in the tests, tests with no assertion, asserts that cannot fail and tests that pin the exact text of a message. Function size is ruff's (`C901`, `PLR0911`-`PLR0915` in `pyproject.toml`, a `# noqa` per old site). A function that switches one of those limits off with `# noqa` has its arguments, returns, branches, statements and complexity recorded in the baseline (`function-limit`): none of them may grow, and a smaller one asks for `--shrink`.
 
 Old violations live in `dev/arch_baseline.json` and the file can only shrink: CI fails a baseline entry that is new or larger than on the base branch, and one the code no longer needs (`python3 dev/arch_guard.py --shrink` lowers it). Not caught: duplicates that differ in names or order, a single responsibility in a module that is small enough, an assertion that passes but proves little, and an engine chosen by a variable instead of a literal.
+
+### Complexity limits
+
+Ruff checks the package (not `tests`, `dev`, `gate`, `examples`, `quickstart`) for function size and complexity: `C901` (complexity 10), `PLR0911` (returns 6), `PLR0912` (branches 12), `PLR0913` (arguments 6), `PLR0915` (statements 50). The limits are set in `[tool.ruff.lint.mccabe]` and `[tool.ruff.lint.pylint]` in `pyproject.toml` and run in the `ruff-check` hook and in the CI job that runs all hooks. A function over a limit carries `# noqa: PLRxxxx` and its measures are in `dev/arch_baseline.json`; the baseline only shrinks. The target for arguments is 5 (Ruff's default): lower the limit in the pull request that removes the last function with six.
 
 ### Mutation testing
 

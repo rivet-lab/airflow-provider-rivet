@@ -24,10 +24,10 @@ from ..result import error_text, redact
 from .base import get_connection
 from .config_files import config_present, make_shared_folder
 from .init_logic import clickhouse_login, export_line, exports_written, init_argv, shared_places
-from .source import _InitFailed, _refusal, _SourceTask, check_writable
+from .source import InitFailed, SourceTask, check_writable, source_refusal
 
 
-class RivetInitOperator(_SourceTask):
+class RivetInitOperator(SourceTask):
     """Writes a source's config: `rivet init`, `rivet check` of what it wrote, then `config`, never over an existing one."""
 
     command = "init"
@@ -56,7 +56,7 @@ class RivetInitOperator(_SourceTask):
         """Fail without a retry, before the state database or rivet, when this worker cannot write the config's folder."""
         try:
             check_writable(folder)
-        except _InitFailed as failure:
+        except InitFailed as failure:
             self._failed(ti, failure)
 
     def _prepared(self, secrets: Path) -> tuple[dict[str, str], str]:
@@ -70,10 +70,10 @@ class RivetInitOperator(_SourceTask):
         """Write the config; a failure of the init itself fails the task without a retry."""
         try:
             return self._write_config(target, env, binary)
-        except _InitFailed as failure:
+        except InitFailed as failure:
             self._failed(ti, failure)
 
-    def _failed(self, ti: Any, failure: _InitFailed) -> NoReturn:
+    def _failed(self, ti: Any, failure: InitFailed) -> NoReturn:
         """Publish and log a failure of the init itself, which Airflow does not retry."""
         payload = {"command": self.command, "decision": "fail", "error": failure.error.to_xcom(), "units": []}
         self._fail(ti, payload, str(failure), retry=False)  # pragma: no mutate - `retry` is read as a truth value
@@ -131,13 +131,13 @@ class RivetInitOperator(_SourceTask):
         """Refuse a config that writes where another config of the folder writes."""
         clash = shared_places(doc, target)
         if clash is not None:
-            raise _InitFailed(clash, _refusal())
+            raise InitFailed(clash, source_refusal())
 
     def _write_config(self, target: Path, env: Mapping[str, str], binary: str) -> dict[str, Any]:
         """`rivet init` into the state folder (where the tasks run the config), `rivet check` there, then `target`."""
         state_dir = Path(self.state_dir or target.parent)
         if not state_dir.parent.is_dir():
-            raise _InitFailed(f"{state_dir.parent} does not exist on this worker: mount the state folder first", _refusal())
+            raise InitFailed(f"{state_dir.parent} does not exist on this worker: mount the state folder first", source_refusal())
         make_shared_folder(state_dir)
         work = state_dir / ".init"
         work.mkdir(exist_ok=True)

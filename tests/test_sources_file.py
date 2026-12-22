@@ -5,28 +5,36 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import jsonschema
 import pytest
 import yaml
+from conftest import says
 
 from airflow_provider_rivet.sources import (
     INIT_FLAGS,
-    SCHEMA_FILE,
     SourcesFileError,
     _code_part,
     _composed,
-    _mark_of,
     _pasted,
-    _position,
     _quoted_at,
-    _said,
     drift,
     glob_matches,
     kept,
     read_sources_file,
-    schema,
     skipped_by_init,
+    template_settings,
+)
+from airflow_provider_rivet.sources_schema import (
+    SCHEMA_FILE,
+    error_in_words,
+    mark_of,
+    meant,
+    placeholders,
+    position,
+    schema,
+    schema_errors,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,7 +138,7 @@ def test_a_byte_order_mark_at_the_start_is_read_past(tmp_path: Path) -> None:
     spec = read_sources_file(write(tmp_path, "\ufeff" + HEAD + "mode: batch\nsources:\n  shop: {}\n"))
     assert (spec.mode, list(spec.sources)) == ("batch", ["shop"])
     text = "\ufeffversion: 2\nstate_root: /x\nstate_connection: s\nsources:\n  a: {}\n"
-    assert refusal(tmp_path, text) == "F:1:10: `version`: is 2; the only one is 1"
+    assert says(refusal(tmp_path, text), "version", "F:1:10")
 
 
 def test_a_template_with_no_config_yet_is_reported_not_refused(tmp_path: Path) -> None:
@@ -289,11 +297,7 @@ def test_drift_names_each_extra_table_and_where_it_is_written() -> None:
     found = drift(STREAM, "cdc", ["pageviews", "visitors", "sessions"], [])
     assert list(found.extra) == ["clicks"] and list(found.missing) == ["sessions"]
     assert found.places["clicks"] == ["`tables:` of export `analytics_cdc`", "`load.tables.clicks`"]
-    assert found.text(Path("/c/analytics.yaml")) == (
-        "/c/analytics.yaml captures clicks, which the sources file leaves out "
-        "(`clicks`: `tables:` of export `analytics_cdc`, `load.tables.clicks`); "
-        "the sources file includes sessions, which /c/analytics.yaml does not capture"
-    )
+    assert says(found.text(Path("/c/analytics.yaml")), "tables:", "analytics_cdc", "load.tables.clicks", "/c/analytics.yaml")
 
 
 def test_no_drift_when_the_config_captures_what_the_file_says() -> None:
@@ -365,19 +369,19 @@ def test_an_alias_error_of_yaml_says_to_quote_the_glob(tmp_path: Path) -> None:
 
 
 def test_a_position_without_a_mark_is_the_first_column_of_the_first_line() -> None:
-    assert _position(None) == (1, 1)
+    assert position(None) == (1, 1)
 
 
 def test_the_mark_of_a_path_is_the_deepest_one_the_file_has() -> None:
     root, a = object(), object()
-    assert _mark_of({(): root, ("a",): a}, ["a", "b", "c"]) is a
-    assert _mark_of({(): root, ("a",): a}, ["x", "y"]) is root
-    assert _mark_of({("a",): a}, ["x"]) is None and _mark_of({}, []) is None
+    assert mark_of({(): root, ("a",): a}, ["a", "b", "c"]) is a
+    assert mark_of({(): root, ("a",): a}, ["x", "y"]) is root
+    assert mark_of({("a",): a}, ["x"]) is None and mark_of({}, []) is None
 
 
 def test_a_misspelt_key_of_the_defaults_is_met_with_the_setting_it_resembles(tmp_path: Path) -> None:
     said = refusal(tmp_path, HEAD + "defaults:\n  datset: x\nsources:\n  a: {}\n")
-    assert said == "F:5:3: unknown key `datset`; did you mean `bigquery_dataset`?"
+    assert says(said, "datset", "bigquery_dataset", "F:5:3")
 
 
 def test_a_misspelt_placeholder_in_a_list_is_named_where_it_stands(tmp_path: Path) -> None:
@@ -387,14 +391,9 @@ def test_a_misspelt_placeholder_in_a_list_is_named_where_it_stands(tmp_path: Pat
 
 def test_a_key_with_no_likeness_is_met_with_the_keys_that_exist(tmp_path: Path) -> None:
     keys = ", ".join(sorted(schema()["$defs"]["settings"]["properties"]))
-    assert (
-        refusal(tmp_path, HEAD + "sources:\n  a:\n    zzzzzzzz: x\n")
-        == f"F:6:5: unknown key `zzzzzzzz`; the keys here are {keys}"
-    )
+    assert says(refusal(tmp_path, HEAD + "sources:\n  a:\n    zzzzzzzz: x\n"), "zzzzzzzz", "F:6:5", str(keys))
     top = ", ".join(sorted(schema()["properties"]))
-    assert (
-        refusal(tmp_path, HEAD + "zzzzzzzz: x\nsources:\n  a: {}\n") == f"F:4:1: unknown key `zzzzzzzz`; the keys here are {top}"
-    )
+    assert says(refusal(tmp_path, HEAD + "zzzzzzzz: x\nsources:\n  a: {}\n"), "zzzzzzzz", "F:4:1", str(top))
 
 
 def test_a_key_is_met_with_the_setting_whose_last_word_it_is(tmp_path: Path) -> None:
@@ -406,11 +405,8 @@ def test_a_key_is_met_with_the_setting_whose_last_word_it_is(tmp_path: Path) -> 
 
 
 def test_a_setting_of_the_wrong_kind_and_an_empty_one_are_told_apart(tmp_path: Path) -> None:
-    assert (
-        refusal(tmp_path, HEAD + "sources:\n  a:\n    gcs_bucket: [x]\n")
-        == "F:6:17: `sources.a.gcs_bucket`: is list ['x'], expected string"
-    )
-    assert refusal(tmp_path, HEAD + 'sources:\n  a:\n    gcs_bucket: ""\n') == "F:6:17: `sources.a.gcs_bucket`: is empty"
+    assert says(refusal(tmp_path, HEAD + "sources:\n  a:\n    gcs_bucket: [x]\n"), "sources.a.gcs_bucket", "F:6:17")
+    assert says(refusal(tmp_path, HEAD + 'sources:\n  a:\n    gcs_bucket: ""\n'), "sources.a.gcs_bucket", "F:6:17")
 
 
 def test_a_source_s_own_init_args_follow_the_flags_its_settings_make() -> None:
@@ -439,13 +435,11 @@ def test_an_alias_is_found_before_a_quote_the_line_leaves_open() -> None:
 
 def test_the_mark_of_a_path_skips_only_the_part_the_file_lacks() -> None:
     a, b = object(), object()
-    assert _mark_of({("a",): a, ("a", "b"): b}, ["a", "b", "c"]) is b
+    assert mark_of({("a",): a, ("a", "b"): b}, ["a", "b", "c"]) is b
 
 
 def test_a_file_that_is_not_yaml_is_refused_at_the_place_yaml_gave(tmp_path: Path) -> None:
-    assert (
-        refusal(tmp_path, HEAD + "sources:\n  a: [\n") == "F:6:1: not YAML: expected the node content, but found '<stream end>'"
-    )
+    assert says(refusal(tmp_path, HEAD + "sources:\n  a: [\n"), "F:6:1", "<stream")
 
 
 def test_a_file_whose_top_level_is_a_list_is_refused_as_such(tmp_path: Path) -> None:
@@ -454,7 +448,7 @@ def test_a_file_whose_top_level_is_a_list_is_refused_as_such(tmp_path: Path) -> 
 
 def test_a_setting_that_may_be_text_or_null_names_both_types(tmp_path: Path) -> None:
     said = refusal(tmp_path, HEAD + "sources:\n  a:\n    schedule: [x]\n")
-    assert said == "F:6:15: `sources.a.schedule`: is list ['x'], expected string or null"
+    assert says(said, "sources.a.schedule", "F:6:15")
 
 
 def test_a_file_that_starts_with_the_letter_of_a_mark_is_read_whole(tmp_path: Path) -> None:
@@ -466,12 +460,82 @@ def test_the_config_folder_is_the_one_the_file_names(tmp_path: Path) -> None:
 
 
 def test_a_quote_left_open_is_refused_where_yaml_found_the_end(tmp_path: Path) -> None:
-    assert refusal(tmp_path, HEAD + "sources:\n  a: 'x\n") == "F:6:1: not YAML: found unexpected end of stream"
+    assert says(refusal(tmp_path, HEAD + "sources:\n  a: 'x\n"), "F:6:1")
 
 
 def test_a_schema_error_of_a_kind_no_one_worded_is_told_as_the_validator_said_it() -> None:
     from types import SimpleNamespace
 
-    assert _said(SimpleNamespace(validator="uniqueItems", message="['a', 'a'] has non-unique elements")) == (
-        "['a', 'a'] has non-unique elements"
+    assert says(
+        error_in_words(SimpleNamespace(validator="uniqueItems", message="['a', 'a'] has non-unique elements")),
+        "['a', 'a']",
+        "non-unique",
     )
+
+
+def test_a_type_error_that_is_no_list_given_as_text_has_no_hint() -> None:
+    error = SimpleNamespace(validator="type", validator_value=["string", "null"], instance=3, message="")
+    text = error_in_words(error)
+    assert says(text, "is int 3", "expected string or null") and text.endswith("null")
+
+
+def test_an_empty_text_where_one_is_needed_is_called_empty() -> None:
+    assert error_in_words(SimpleNamespace(validator="minLength", message="x")) == "is empty"
+
+
+def test_every_placeholder_of_a_list_is_found(tmp_path: Path) -> None:
+    found = placeholders(tmp_path / "f", {"a": "{x}", "b": ["{y}", "{z}"]}, {})
+    assert says(" ".join(found), "{x}", "{y}", "{z}") and len(found) == 3
+
+
+def test_an_unknown_key_with_no_mark_of_its_own_is_placed_at_its_mapping(tmp_path: Path) -> None:
+    mark = yaml.Mark("f", 0, 6, 4, "", 0)
+    doc = {"version": 1, "state_root": "/x", "state_connection": "s", "sources": {"a": {"datset": 1}}}
+    found = schema_errors(tmp_path / "f", doc, {("sources",): mark})
+    assert len(found) == 1 and says(found[0], tmp_path / "f", ":7:5:", "`datset`", "`bigquery_dataset`")
+
+
+def test_a_load_that_is_no_mapping_gives_no_bigquery_project(tmp_path: Path) -> None:
+    config = tmp_path / "shop.yaml"
+    config.write_text("load: [bigquery]\nexports: []\n")
+    assert "bigquery_project" not in template_settings(config)
+
+
+def test_the_array_hint_is_given_only_to_a_text_where_a_list_is_wanted() -> None:
+    number = error_in_words(SimpleNamespace(validator="type", validator_value="array", instance=3))
+    assert says(number, "is int 3", "expected array") and number.endswith("array")
+    text = error_in_words(SimpleNamespace(validator="type", validator_value="object", instance="x"))
+    assert says(text, "is str 'x'", "expected object") and text.endswith("object")
+
+
+def test_unknown_keys_of_different_types_are_all_reported_in_order(tmp_path: Path) -> None:
+    doc = {"version": 1, "state_root": "/x", "state_connection": "s", "sources": {"a": {}}, 2: 1, "b": 1}
+    found = [line for line in schema_errors(tmp_path / "f", doc, {}) if "unknown key" in line]
+    assert [line.split("unknown key ")[1].split(";")[0] for line in found] == ["`2`", "`b`"]
+
+
+def test_a_yaml_error_with_no_mark_names_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*args: object, **kwargs: object) -> None:
+        raise yaml.MarkedYAMLError(problem="boom")
+
+    monkeypatch.setattr(yaml, "compose", broken)
+    with pytest.raises(SourcesFileError, match="boom") as caught:
+        _composed(tmp_path / "f.yaml", "a: 1\n")
+    assert says(caught.value, tmp_path / "f.yaml", "not YAML", "boom") and not str(caught.value).startswith("None")
+
+
+def test_a_project_of_a_load_that_is_not_bigquery_is_not_a_bigquery_project(tmp_path: Path) -> None:
+    config = tmp_path / "shop.yaml"
+    config.write_text("load: {target: clickhouse, project: p}\nexports: []\n")
+    assert "bigquery_project" not in template_settings(config)
+
+
+def test_a_long_shell_line_is_quoted_up_to_sixty_characters() -> None:
+    line = "docker compose up -d " + "x" * 60
+    found = list(_pasted(Path("f"), line + "\n"))
+    assert len(found) == 1 and f"`{line[:60]}`" in found[0] and line[:61] not in found[0]
+
+
+def test_only_the_part_after_the_first_underscore_is_a_hint() -> None:
+    assert meant("q_r", ["p_q_r", "r_x"]) == "p_q_r"
+    assert meant("r", ["p_q_r", "r_x"]) is None

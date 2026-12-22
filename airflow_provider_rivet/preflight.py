@@ -13,6 +13,7 @@ from typing import Any
 from . import _yaml
 from .capabilities import GCP_SECRET_MIN_RIVET_VERSION, MIN_RIVET_VERSION, Capabilities, ProbeFailed, probe
 from .codes import Code
+from .engine_names import POSTGRES, SQLITE
 from .exports import entries_of, may_be_cdc, mode_of, name_of
 from .fsutil import path_exists
 from .refusal import SETUP_GUIDE, PreflightRefusal
@@ -58,7 +59,7 @@ def secret_sources(config: Mapping[str, Any]) -> list[str]:
 def state_kind(env: Mapping[str, str]) -> str:
     """`postgres` when `RIVET_STATE_URL` has one of the schemes rivet opens as PostgreSQL state, else `sqlite`."""
     url = env.get(STATE_URL_ENV, "")  # pragma: no mutate - any default without a postgres scheme reads as sqlite alike
-    return "postgres" if url.startswith(POSTGRES_STATE_SCHEMES) else "sqlite"
+    return POSTGRES if url.startswith(POSTGRES_STATE_SCHEMES) else SQLITE
 
 
 def selects_state(env: Mapping[str, str]) -> bool:
@@ -285,7 +286,7 @@ def _refuse_unknown_export(config_path: str, modes: Mapping[str, str], export: s
 
 def _refuse_pod(kind: str, is_cdc: bool) -> None:
     """Refuse a pod whose state would be lost with it: SQLite state, or a CDC stream's checkpoint file."""
-    if kind != "postgres":
+    if kind != POSTGRES:
         raise PreflightRefusal(
             Code.STATE_SQLITE_ON_POD,
             "this worker is an ephemeral pod and RIVET_STATE_URL is not a postgres URL; SQLite state would be "
@@ -314,16 +315,16 @@ def _prepare_local_state(  # noqa: PLR0913
     kind = result.state_kind
     result.state_dir = check_state_dir(state_dir)
     result.marker = ensure_marker(result.state_dir)
-    others = sorted({m for m in upstream_markers if m and m != result.marker}) if kind == "sqlite" else []
+    others = sorted({m for m in upstream_markers if m and m != result.marker}) if kind == SQLITE else []
     if others:
         raise PreflightRefusal(
             Code.STATE_DIR_DIFFERS,
             f"an upstream task of this DAG run used another state directory than {state_dir} on this worker "
             f"(marker {others[0][:8]} against {result.marker[:8]}); every task must see the same path; see {SETUP_GUIDE}",
         )
-    state_db = sqlite_state_file(env, result.state_dir) if kind == "sqlite" else None
+    state_db = sqlite_state_file(env, result.state_dir) if kind == SQLITE else None
     check_nothing_left_beside_config(config_path, result.config, result.state_dir, state_db, export)
-    if kind != "sqlite":
+    if kind != SQLITE:
         return
     if spreads_hosts:
         raise PreflightRefusal(
@@ -361,7 +362,7 @@ def run_preflight(  # noqa: PLR0913
     is_cdc = cdc or any(may_be_cdc(mode) for name, mode in modes.items() if export in (None, name))
     if where == "pod":
         _refuse_pod(kind, is_cdc)
-    elif kind == "sqlite" or is_cdc or state_dir:
+    elif kind == SQLITE or is_cdc or state_dir:
         _prepare_local_state(
             result,
             config_path=config_path,

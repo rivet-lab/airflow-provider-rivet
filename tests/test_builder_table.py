@@ -7,9 +7,10 @@ from typing import Any
 
 import pytest
 import yaml
+from conftest import says
 
 from airflow_provider_rivet.dags import OWNED_BY_BUILDERS, build_batch_dag, build_cdc_dag, build_config_dag, build_source_dags
-from airflow_provider_rivet.operators import _RivetTask
+from airflow_provider_rivet.operators import RivetTask
 
 STATE = "/state/shop"
 BUILDERS = ["batch", "cdc", "config", "sources"]
@@ -226,7 +227,7 @@ def test_a_valid_build_gives_every_rivet_task_the_builders_config_folder_and_gat
     assert len(dags) >= 1
     for dag in dags:
         assert "watcher" in dag.task_ids
-        rivet = [t for t in dag.tasks if isinstance(t, _RivetTask)]
+        rivet = [t for t in dag.tasks if isinstance(t, RivetTask)]
         assert len(rivet) >= 1
         for t in rivet:
             assert (t.config, t.state_dir, t.max_active_tis_per_dag, t.trigger_rule, t.retries) == (
@@ -291,9 +292,13 @@ def test_a_placeholder_in_a_field_that_decides_the_tasks_is_refused_coded(
     dag = dag_of(builder, kind, tmp_path, text)
     pronoun = "them" if "," in fields else "it"
     assert dag.task_ids == ["config"]
-    assert dag.get_task("config").refusal == (
-        f"[RIVET_AIRFLOW_CONFIG_UNRESOLVED] {tmp_path / 'shop.yaml'} has a `${{...}}` in {fields}, which decides which tasks "
-        f"the DAG has and cannot be resolved when the DAG is parsed: write {pronoun} as a literal"
+    assert says(
+        dag.get_task("config").refusal,
+        "${...}",
+        "RIVET_AIRFLOW_CONFIG_UNRESOLVED",
+        str(tmp_path / "shop.yaml"),
+        str(fields),
+        str(pronoun),
     )
 
 

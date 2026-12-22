@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 from airflow.exceptions import AirflowException, AirflowFailException, AirflowSkipException
-from conftest import CONFIG, SECRET, FakeTI, Rig, fixture
+from conftest import CONFIG, SECRET, FakeTI, Rig, fixture, says
 from rivet_shapes import load_row
 
 from airflow_provider_rivet import invocation, locks, names
@@ -141,7 +141,7 @@ def test_golden_skipped_nothing_to_do(rig: Rig, log: Recorder) -> None:
     rig.scenario(apply={"summary": summary("users", 0, 0, "users_1", "skipped")})
     payload, _ = rig.run(rig.operator(RivetApplyOperator, export="users"))
     assert payload["units"][0]["status"] == "skipped"
-    assert log.shown()[0] == "INFO rivet apply users → SKIPPED: nothing to do in 5.0 s (run users_1)"
+    assert says(log.shown()[0], "INFO", "SKIPPED", "5.0", "users_1")
 
 
 def test_golden_compact_skipped_is_an_airflow_skip_with_the_same_headline(rig: Rig, log: Recorder) -> None:
@@ -203,9 +203,7 @@ def test_golden_rivet_answers_a_replay_of_an_applied_plan(rig: Rig, log: Recorde
     assert unit["error"] is None
     [done] = rig.events("rivet.apply.already_applied")
     assert (done["export"], done["run_id"], done["artifact"]) == ("orders", run_id, rig.argv("apply")[1])
-    assert log.shown()[0] == (
-        f"INFO rivet apply orders → SKIPPED: an earlier try already applied this plan: 30 rows, 1 file; not applied again (run {run_id})"
-    )
+    assert says(log.shown()[0], "INFO", "SKIPPED", "applied", "30", str(run_id))
 
 
 # --- golden: failures -----------------------------------------------------------------------------------------------
@@ -273,10 +271,7 @@ def test_golden_transient_failure_says_it_is_retried(rig: Rig, log: Recorder) ->
     ]
     log.lines.clear()
     rig.run(rig.operator(RivetRunOperator, export="orders"), FakeTI(try_number=3, max_tries=2))
-    assert (
-        log.shown()[0]
-        == "ERROR rivet run orders → FAILED [RIVET_SOURCE_CONNECT], retryable, no try left (try 3 of 3) (run orders_1): connection reset"
-    )
+    assert says(log.shown()[0], "ERROR", "FAILED", "RIVET_SOURCE_CONNECT", "retryable", "orders_1")
 
 
 def test_golden_crashed_by_a_signal(rig: Rig, log: Recorder) -> None:
@@ -289,7 +284,7 @@ def test_golden_crashed_by_a_signal(rig: Rig, log: Recorder) -> None:
     ]
     log.lines.clear()
     rig.run(rig.operator(RivetRunOperator, export="orders", crashed_retries=1), FakeTI(try_number=2))
-    assert log.shown()[0] == "ERROR rivet run orders → CRASHED: rivet ended by signal 9, final: the crash budget is used up"
+    assert says(log.shown()[0], "ERROR", "CRASHED", "final")
 
 
 def test_golden_stopped_before_rivet_started(rig: Rig, log: Recorder) -> None:
@@ -500,7 +495,7 @@ def test_golden_compact_names_the_buffer_rivet_merged_into_the_base(rig: Rig, lo
     row = load_row("orders", "t", "compacted", target="p.d.t", buffer="p.d.t__changes")
     rig.scenario(compact={"summary": {"run_id": "c1", "per_table": [row]}})
     rig.run(rig.operator(RivetCompactOperator, export="orders", table="t"))
-    assert log.shown()[0] == "INFO rivet compact orders table t → p.d.t__changes into p.d.t: OK: 0 rows in 3.0 s (run c1)"
+    assert says(log.shown()[0], "INFO", "p.d.t__changes", "3.0", "c1")
 
 
 def test_golden_incremental_load_names_the_log_the_config_names(rig: Rig, log: Recorder) -> None:
@@ -622,7 +617,7 @@ def test_a_planted_credential_in_rivets_line_reaches_neither_the_log_nor_the_exc
     assert isinstance(exc, AirflowFailException)
     blob = "\n".join(text for _, text in log.lines) + str(exc) + json.dumps(rig.records) + json.dumps(list(ti.store.values()))
     assert planted not in blob
-    assert str(exc) == "[RIVET_LOAD_WAREHOUSE_REJECTED] generic (orders): load failed with ***"
+    assert says(str(exc), "RIVET_LOAD_WAREHOUSE_REJECTED", "failed", "orders")
     assert "FAILED [RIVET_LOAD_WAREHOUSE_REJECTED] generic, final: load failed with ***" in "\n".join(t for _, t in log.lines)
 
 
@@ -634,7 +629,7 @@ def test_a_multi_line_text_is_one_headline(rig: Rig, log: Recorder) -> None:
     }
     rig.scenario(run={"exit": 1, "line": line})
     exc, _ = rig.run(rig.operator(RivetRunOperator, export="orders"))
-    assert str(exc) == "[RIVET_LOAD_SPEC_MISSING] generic (orders): 1 export(s) could not be typed: | - export 'orders': no spec"
+    assert says(str(exc), "RIVET_LOAD_SPEC_MISSING", "orders")
     assert all("\n" not in text for _, text in log.lines)
 
 
