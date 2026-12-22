@@ -121,3 +121,14 @@ def failed(checks: Sequence[Check]) -> list[Check]:
 def summary(checks: Sequence[Check]) -> Mapping[str, int]:
     """How many checks ended each way."""
     return {s: sum(1 for c in checks if c.status == s) for s in (PASS, WARN, FAIL, SKIP)}
+
+
+def value_of(args: Sequence[str], flag: str) -> str | None:
+    """The value a command line gives `flag` (`--flag value` or `--flag=value`); the last one wins."""
+    value = None
+    for i, arg in enumerate(args):
+        if arg == flag and i + 1 < len(args):
+            value = args[i + 1]
+        elif arg.startswith(f"{flag}="):
+            value = arg.partition("=")[2]
+    return value
