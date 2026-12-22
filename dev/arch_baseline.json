@@ -1,15 +1,4 @@
 {
- "engine-branch": {
-  "airflow_provider_rivet/connections/odbc.py::<module>.odbc_connection": 3,
-  "airflow_provider_rivet/connections/url.py::<module>.connection_url": 3,
-  "airflow_provider_rivet/exports.py::<module>.load_mode": 1,
-  "airflow_provider_rivet/operators/init_logic.py::<module>.clickhouse_login": 1,
-  "airflow_provider_rivet/operators/run.py::<module>.RivetBaseOperator._crash_ledger": 1,
-  "airflow_provider_rivet/preflight.py::<module>._prepare_local_state": 3,
-  "airflow_provider_rivet/preflight.py::<module>._refuse_pod": 1,
-  "airflow_provider_rivet/preflight.py::<module>.run_preflight": 1,
-  "airflow_provider_rivet/sources.py::<module>.template_settings": 1
- },
  "exact-text": {
   "tests/test_builder_table.py": 1,
   "tests/test_cdc_per_source_example.py": 2,

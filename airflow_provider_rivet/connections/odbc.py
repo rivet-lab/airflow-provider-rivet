@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ..preflight import PreflightRefusal
-from .engines import EZCONNECT, ODBC_DRIVERS, ODBC_FIELDS
+from .engines import EZCONNECT, ODBC_DRIVERS, ODBC_FIELDS, ODBC_UNREADABLE_DRIVERS
 from .fields import UNSUPPORTED, yes
 
 
@@ -93,19 +93,16 @@ def odbc_connection(path: str, name: str) -> OdbcConnection | None:
     conn_type = next((kind for word, kind in ODBC_DRIVERS if word in driver.lower()), None)
     where = f"ODBC data source [{name}] in {path}"
     if conn_type is None:
-        why = (
-            "MongoDB's ODBC driver reads through the BI Connector's MySQL protocol, not the database rivet reads"
-            if "mongo" in driver.lower()
-            else "rivet reads MySQL, PostgreSQL, SQL Server and Oracle data sources from odbc.ini"
+        why = next(
+            (note for word, note in ODBC_UNREADABLE_DRIVERS if word in driver.lower()),
+            "rivet reads MySQL, PostgreSQL, SQL Server and Oracle data sources from odbc.ini",
         )
         raise PreflightRefusal(
             UNSUPPORTED, f"{where} uses driver `{driver}`; {why}: create an Airflow Connection `{name}` instead"
         )
     values = {f: next((section[k].strip() for k in keys if section.get(k, "").strip()), None) for f, keys in ODBC_FIELDS.items()}
-    if conn_type == "mssql":
-        odbc_sqlserver(section, values, where)
-    elif conn_type == "oracle":
-        odbc_oracle(values, where)
+    if conn_type in ODBC_CHECKS:
+        ODBC_CHECKS[conn_type](section, values, where)
     port = values.pop("port")
     if port is not None and not (port.isascii() and port.isdigit()):
         raise PreflightRefusal(UNSUPPORTED, f"{where} has port `{port}`, which is no number")
@@ -134,7 +131,7 @@ def odbc_sqlserver(section: Mapping[str, str], values: dict[str, Any], where: st
         values["port"] = port.strip()
 
 
-def odbc_oracle(values: dict[str, Any], where: str) -> None:
+def odbc_oracle(section: Mapping[str, str], values: dict[str, Any], where: str) -> None:
     """Oracle's `ServerName` as EZConnect `[//]host[:port]/service`, the service becoming the database; a tnsnames.ora
     alias is refused, since resolving it needs the worker's Oracle network files."""
     if values["host"] is None:
@@ -149,3 +146,6 @@ def odbc_oracle(values: dict[str, Any], where: str) -> None:
     values["host"], values["schema"] = match["host"], match["service"]
     if match["port"] is not None:
         values["port"] = match["port"]
+
+
+ODBC_CHECKS = {"mssql": odbc_sqlserver, "oracle": odbc_oracle}

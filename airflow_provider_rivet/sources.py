@@ -17,6 +17,7 @@ from typing import Any
 import yaml
 
 from . import _yaml
+from .engine_names import BIGQUERY
 from .exports import entries_of, lists_tables, load_tables, mode_of, name_of, tables_of
 from .preflight import PreflightRefusal, read_config
 from .sources_schema import KEY_MARK, placeholders, position, schema_errors, where
@@ -257,7 +258,7 @@ def template_settings(config: Path) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if buckets:
         out["gcs_bucket"] = buckets[0]
-    if isinstance(load, Mapping) and _yaml.text_of(load.get("target")) == "bigquery" and load.get("project"):
+    if isinstance(load, Mapping) and _yaml.text_of(load.get("target")) == BIGQUERY and load.get("project"):
         out["bigquery_project"] = str(_yaml.text_of(load["project"]))
     if isinstance(tls, Mapping) and tls.get("mode"):
         out["tls"] = str(_yaml.text_of(tls["mode"]))

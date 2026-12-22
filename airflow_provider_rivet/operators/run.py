@@ -19,6 +19,7 @@ from ..connections import (
     database_ref,
     with_database,
 )
+from ..engine_names import SQLITE
 from ..events import Event
 from ..exports import checkpoints
 from ..fsutil import stat_of
@@ -207,7 +208,7 @@ class RivetBaseOperator(RivetTask):
         """The crash ledger of this task, a file on this worker's disk: it counts every crash only while every try runs
         here, which SQLite state guarantees and PostgreSQL state does not (a retry on another host saw an empty ledger
         and granted the budget again). Elsewhere the budget is the first `crashed_retries` tries, as on a pod."""
-        if outcome.marker is not None and self.state_dir and outcome.state_kind == "sqlite":
+        if outcome.marker is not None and self.state_dir and outcome.state_kind == SQLITE:
             return crashed_ledger(self.state_dir, ti.dag_id, run_id, task_part)
         return None
 

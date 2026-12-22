@@ -28,6 +28,13 @@ URL_UNSUPPORTED = {
 }
 URL_UNSUPPORTED["postgres"] = URL_UNSUPPORTED["postgresql"]
 
+SRV_SCHEMES = {"mongodb": "mongodb+srv"}
+BRACKETED_HOST_PORTS = {"sqlserver": ":1433"}
+DATABASE_EXTRAS = {"oracle": "service_name"}
+ODBC_UNREADABLE_DRIVERS = (
+    ("mongo", "MongoDB's ODBC driver reads through the BI Connector's MySQL protocol, not the database rivet reads"),
+)
+
 RAW_PATH = {"sqlserver": ("SQL Server", ("@", "?", "#")), "oracle": ("Oracle", ("@", "?", "#", "/"))}
 
 ODBC_DRIVERS = (
