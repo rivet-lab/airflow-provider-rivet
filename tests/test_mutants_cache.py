@@ -292,9 +292,9 @@ def test_the_second_run_of_a_pull_request_runs_only_what_was_not_killed_or_is_in
     ran.clear()
     assert gate.gate_pr("main", None) == 1
     out = capsys.readouterr().out
-    assert ran == [["pkg.mod.x_f__mutmut_3"]]
-    assert "2 of 3 mutants kept from the previous run, 1 run" in out
-    assert "1 run again: not killed before" in out
+    assert ran == [["pkg.mod.x_f__mutmut_1", "pkg.mod.x_f__mutmut_3"]]
+    assert "1 of 3 mutants kept from the previous run, 2 run" in out
+    assert "1 run again: not killed before" in out and "1 run again: measured the tests (always runs)" in out
 
     ran.clear()
     monkeypatch.setattr(gate.kept, "function_prints", lambda *a: {"pkg.mod.x_f": "f2"})

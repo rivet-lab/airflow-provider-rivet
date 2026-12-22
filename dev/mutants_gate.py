@@ -139,6 +139,7 @@ def changed_globs(base: str) -> list[str]:
     return [glob for glob, moved in touched_functions(base) if not moved]
 
 
+SPINNER = tuple("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
 PROGRESS = re.compile(r"(\d+)/(\d+)(?=\s)")
 
 
@@ -326,14 +327,17 @@ def of_shard(names: list[str], shard: int | None) -> list[str]:
 
 
 def covering_tests(names: list[str]) -> dict[str, set[str]] | None:
-    """{mutmut's function name: the tests that run it} for the functions of the mutants, as mutmut measures them (it writes
-    `mutants/mutmut-stats.json`); `None` when the measure fails."""
-    done = subprocess.run([*MUTMUT, "print-time-estimates", *names], cwd=ROOT, env=mutmut_env(), capture_output=True, text=True)
+    """{mutmut's function name: the tests that run it} for the functions of the mutants, as mutmut measures them: a run of the
+    first mutant makes mutmut measure the tests and write `mutants/mutmut-stats.json`, which the run of the rest then reuses
+    (`mutmut print-time-estimates` measures in a tree where no test reaches a mutated function). `None` when it fails."""
+    done = subprocess.run([*MUTMUT, "run", names[0]], cwd=ROOT, env=mutmut_env(), capture_output=True, text=True)
     stats = ROOT / "mutants" / "mutmut-stats.json"
-    if done.returncode != 0 or not stats.is_file():
-        tail = "\n".join((done.stdout + done.stderr).splitlines()[-25:])
+    if not stats.is_file():
+        tail = [
+            line for line in (done.stdout + done.stderr).splitlines() if line.strip() and not line.lstrip().startswith(SPINNER)
+        ]
         print(
-            f"mutation gate: cache: mutmut print-time-estimates exited {done.returncode}, stats file {'there' if stats.is_file() else 'missing'}:\n{tail}",
+            f"mutation gate: cache: no test measure after mutmut run (exit {done.returncode}):\n" + "\n".join(tail[-25:]),
             flush=True,
         )
         return None
@@ -377,6 +381,10 @@ def reuse(names: list[str], file: Path | None) -> tuple[list[str], list[str], di
     differ = sorted(k for k in env.keys() | cache["environment"].keys() if env.get(k) != cache["environment"].get(k))
     now = now_of(names, covering, cache)
     reused, rerun, reasons = kept.split(names, cache, now, not differ)
+    if names[0] in reused:
+        reused.remove(names[0])
+        rerun.insert(0, names[0])
+        reasons["measured the tests (always runs)"] = 1
     note = why or (f"the environment changed ({', '.join(differ)})" if differ else "")
     print(
         f"mutation gate: cache: {len(reused)} of {len(names)} mutants kept from the previous run, {len(rerun)} run"
