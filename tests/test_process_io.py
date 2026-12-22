@@ -46,7 +46,7 @@ def test_d01_the_error_line_survives_any_utf8_in_its_message() -> None:
         line = json.dumps({"error": message, **TRANSIENT}, ensure_ascii=False)
         newline = "\r\n" if index % 2 else "\n"
         text = newline.join(["[INFO] connecting", line, "warning: trailing"]) + newline
-        found = errorline._error_line(text)
+        found = errorline.last_error_line(text)
         assert found is not None, f"D01: error line lost for message {message!r}"
         assert (found.get("code"), found.get("exit_class"), found.get("error")) == ("RIVET_SOURCE_CONNECT", 2, message)
 
@@ -247,12 +247,12 @@ if gap == "before_first_step":
         return pf
     flow.run_preflight = run_preflight
 else:
-    step = session._Session.step
+    step = session.Session.step
     def gated(self, name, argv, stdout_to=None, **kwargs):
         if name == "apply":
             stop_now()
         return step(self, name, argv, stdout_to, **kwargs)
-    session._Session.step = gated
+    session.Session.step = gated
 
 t0 = time.monotonic()
 try:

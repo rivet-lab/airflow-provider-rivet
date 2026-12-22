@@ -7,20 +7,57 @@ import fcntl
 import itertools
 import os
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Any, Protocol
 
 from .codes import Code
 from .events import Event
 from .exports import named_exports
-from .fsutil import LOCKS, WORK, _private_dir
+from .fsutil import LOCKS, WORK, private_dir
 from .names import hashed_name, keyed_name, path_name, warehouse_table
 from .result import SUBCOMMAND
 from .source_key import source_identity
 
-if TYPE_CHECKING:
-    from .invocation.session import _Session
+
+class LockRequest(Protocol):
+    """What a lock reads of the task's request."""
+
+    command: str
+    export: str | None
+    table: str | None
+    config: str
+    env: Any
+    lock_wait: int
+
+
+class LockPreflight(Protocol):
+    """What a lock reads of the task's preflight."""
+
+    state_dir: Path | None
+    config: Any
+
+
+class LockOwner(Protocol):
+    """The task a lock is taken for: its request, preflight, event sink, stop probe and the descriptors it holds."""
+
+    stopped: Callable[[], bool] | None
+    lock_fds: tuple[int, ...]
+
+    @property
+    def req(self) -> LockRequest:
+        """The task's request."""
+        ...
+
+    @property
+    def pf(self) -> LockPreflight:
+        """The task's preflight."""
+        ...
+
+    def emit(self, event: dict[str, Any], /) -> None:
+        """Record one structured event."""
+        ...
+
 
 LOCK_POLL = 0.2
 BUSY_CODE = Code.EXPORT_BUSY
@@ -49,11 +86,11 @@ class Busy(Exception):
 
 
 @contextlib.contextmanager
-def _query_files_lock(s: _Session, folder: Path) -> Iterator[None]:
+def query_files_lock(s: LockOwner, folder: Path) -> Iterator[None]:
     """Hold the lock of `folder`'s owners record and the query files copied beside it while a task claims and copies them:
     the claim is a read, a check and a write, and a second task between the read and the write passes the same check.
     Waited for like an export lock (`lock_wait`, then `Busy`), released by an explicit unlock before rivet starts."""
-    path = _private_dir(folder, WORK, LOCKS, "state") / "query-files.lock"
+    path = private_dir(folder, WORK, LOCKS, "state") / "query-files.lock"
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     try:
         _wait_for_lock(s, fd, path, f"the query files of {folder}")
@@ -65,12 +102,12 @@ def _query_files_lock(s: _Session, folder: Path) -> Iterator[None]:
         os.close(fd)
 
 
-def _lock_paths(s: _Session) -> list[tuple[Path, str]]:
+def _lock_paths(s: LockOwner) -> list[tuple[Path, str]]:
     """The locks a command's scope takes, with what each covers, sorted by path; none for `plan` or without a state directory."""
     scope = LOCK_SCOPE[s.req.command]
     if s.pf.state_dir is None or scope is None:
         return []
-    locks = _private_dir(s.pf.state_dir, WORK, LOCKS)
+    locks = private_dir(s.pf.state_dir, WORK, LOCKS)
     if scope == "load" and s.req.table:
         found = _table_locks(s, locks, s.req.table)
     else:
@@ -78,7 +115,7 @@ def _lock_paths(s: _Session) -> list[tuple[Path, str]]:
     return sorted({path: unit for path, unit in found}.items(), key=lambda entry: str(entry[0]))
 
 
-def _table_locks(s: _Session, locks: Path, table: str) -> list[tuple[Path, str]]:
+def _table_locks(s: LockOwner, locks: Path, table: str) -> list[tuple[Path, str]]:
     """The lock of one table: of the asked export, or of every export whose tables fold to it, so the whole config and an
     export (which lock each of their tables) exclude a table load that names no export; `` for a table no export holds."""
     held = (
@@ -88,14 +125,14 @@ def _table_locks(s: _Session, locks: Path, table: str) -> list[tuple[Path, str]]
     )
     return [
         (
-            _private_dir(locks, "table") / f"{hashed_name(name, table)}.lock",
+            private_dir(locks, "table") / f"{hashed_name(name, table)}.lock",
             f"table `{table}` of `{name}`" if name else f"table `{table}`",
         )
         for name in held
     ]
 
 
-def _export_locks(s: _Session, locks: Path, scope: str) -> list[tuple[Path, str]]:
+def _export_locks(s: LockOwner, locks: Path, scope: str) -> list[tuple[Path, str]]:
     """The export locks of a command without a table, each with the table locks inside it; the whole config takes all."""
     export = s.req.export
     exports = named_exports(s.pf.config)
@@ -103,18 +140,18 @@ def _export_locks(s: _Session, locks: Path, scope: str) -> list[tuple[Path, str]
         exports = [(export, next((tables for name, tables in exports if name == export), []))]
     if not exports:
         whole = hashed_name("config", os.path.abspath(s.req.config))
-        return [((_private_dir(locks, "run") if scope == "run" else locks) / f"{whole}.lock", "the config")]
+        return [((private_dir(locks, "run") if scope == "run" else locks) / f"{whole}.lock", "the config")]
     source = source_identity(s.pf.config.get("source"), s.req.env)
     found: list[tuple[Path, str]] = []
     for name, tables in exports:
         unit = f"export `{name}`" if export else f"export `{name}` of the config"
         if scope == "run":
-            found.append((_private_dir(locks, "run") / f"{keyed_name(name, source)}.lock", unit))
+            found.append((private_dir(locks, "run") / f"{keyed_name(name, source)}.lock", unit))
             continue
         found.append((locks / f"{path_name(name)}.lock", unit))
         found += [
             (
-                _private_dir(locks, "table") / f"{hashed_name(name, warehouse_table(t))}.lock",
+                private_dir(locks, "table") / f"{hashed_name(name, warehouse_table(t))}.lock",
                 f"table `{warehouse_table(t)}` of `{name}`",
             )
             for t in tables
@@ -123,7 +160,7 @@ def _export_locks(s: _Session, locks: Path, scope: str) -> list[tuple[Path, str]
 
 
 @contextlib.contextmanager
-def _export_lock(s: _Session) -> Iterator[None]:
+def export_lock(s: LockOwner) -> Iterator[None]:
     """Hold this task's exclusive locks while it runs rivet: each waited for up to `lock_wait` seconds, in the order
     `_lock_paths` gives (one order for every task, so two tasks never wait for each other), then `Busy`.
 
@@ -143,9 +180,9 @@ def _export_lock(s: _Session) -> Iterator[None]:
         yield
 
 
-def _wait_for_lock(s: _Session, fd: int, path: Path, unit: str) -> None:
+def _wait_for_lock(s: LockOwner, fd: int, path: Path, unit: str) -> None:
     """Take the exclusive lock on `fd`, polling every `LOCK_POLL` seconds for up to `lock_wait`; raise `Busy` after
-    it and `Stopped` when the task is stopped while waiting. Outside `_export_lock` so mutation testing reaches it."""
+    it and `Stopped` when the task is stopped while waiting. Outside `export_lock` so mutation testing reaches it."""
     started = time.monotonic()
     deadline = started + max(0, s.req.lock_wait)
     for attempt in itertools.count():
@@ -164,7 +201,7 @@ def _wait_for_lock(s: _Session, fd: int, path: Path, unit: str) -> None:
             time.sleep(LOCK_POLL)
 
 
-def _release_lock(s: _Session, fd: int) -> None:
+def _release_lock(s: LockOwner, fd: int) -> None:
     """Release by an explicit unlock, never by close alone: a copy of the descriptor elsewhere keeps a closed lock."""
     s.lock_fds = tuple(f for f in s.lock_fds if f != fd)
     fcntl.flock(fd, fcntl.LOCK_UN)

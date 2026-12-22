@@ -11,7 +11,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from airflow_provider_rivet import stderr
-from airflow_provider_rivet.invocation.errorline import _error_line
+from airflow_provider_rivet.invocation.errorline import last_error_line
 from airflow_provider_rivet.result import error_from_line
 from airflow_provider_rivet.stderr import lines_of, tail_lines
 
@@ -67,7 +67,7 @@ def test_a_value_nested_to_any_depth_is_skipped_by_the_classifier_never_raised(d
     """A line nested past the parser's depth is not an error object, and the classifier reads it as None, not a crash."""
     closer = "]" * depth + ("}" if opener.startswith("{") else "")
     line = '{"exit_class": 2, "error": ' + opener * depth + closer + "}"
-    found = _error_line([line])
+    found = last_error_line([line])
     if found is not None:
         assert "exit_class" in found
 
@@ -75,7 +75,7 @@ def test_a_value_nested_to_any_depth_is_skipped_by_the_classifier_never_raised(d
 @given(TEXT)
 def test_the_classifier_is_total_on_any_text_after_a_brace(text: str) -> None:
     """The classifier returns the object a line parses to when it has a contract key, and None for any other text."""
-    found = _error_line(["{" + text])
+    found = last_error_line(["{" + text])
     try:
         parsed = json.loads("{" + text)
     except ValueError:
@@ -90,7 +90,7 @@ def test_the_classifier_is_total_on_any_text_after_a_brace(text: str) -> None:
 )
 def test_the_last_error_object_of_the_lines_is_the_one_read(obj: dict[str, int], noise: list[str]) -> None:
     """The last line that is an object with a contract key is read, whatever lines come before or after it."""
-    found = _error_line([*noise, json.dumps(obj), *noise])
+    found = last_error_line([*noise, json.dumps(obj), *noise])
     keyed = any(key in obj for key in ("exit_class", "class", "retryable"))
     assert found == (obj if keyed else None)
 
@@ -102,6 +102,6 @@ def test_a_contract_error_object_read_from_stderr_is_read_as_the_direct_reader_r
     if "class" in obj:
         obj.pop("exit_class", None)
     line = f"  {json.dumps(obj)}  "
-    found = _error_line([line])
+    found = last_error_line([line])
     assert found == obj
     assert error_from_line(found, obj.get("exit_code")) == error_from_line(obj, obj.get("exit_code"))

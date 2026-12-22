@@ -21,7 +21,7 @@ class Killed(BaseException):
     """What a SIGTERM raises out of the task's wait: a BaseException, not an Exception."""
 
 
-def session(tmp_path: Path, command: str = "run", plan_file: str | None = None) -> inv_session._Session:
+def session(tmp_path: Path, command: str = "run", plan_file: str | None = None) -> inv_session.Session:
     config = tmp_path / "src" / "rivet.yaml"
     config.parent.mkdir(exist_ok=True)
     config.write_text("exports: []\n")
@@ -29,14 +29,14 @@ def session(tmp_path: Path, command: str = "run", plan_file: str | None = None) 
     state_dir.mkdir(exist_ok=True)
     pf = SimpleNamespace(state_dir=state_dir, state_kind="postgres", config={"exports": []}, binary="rivet")
     req = Request(command, str(config), {}, export="orders", label=("dag", "run", "task", 1), log_keep=None, plan_file=plan_file)
-    return inv_session._Session(req, pf, lambda e: None, None)  # type: ignore[arg-type]
+    return inv_session.Session(req, pf, lambda e: None, None)  # type: ignore[arg-type]
 
 
 def arg_after(argv: list[str], flag: str) -> Path:
     return Path(argv[argv.index(flag) + 1])
 
 
-def kill_after_writing(s: inv_session._Session, flag: str, *, to_stdout: bool = False):
+def kill_after_writing(s: inv_session.Session, flag: str, *, to_stdout: bool = False):
     """A step that writes the file its argv (or its stdout) names, then is killed."""
 
     def step(name: str, argv: list[str], stdout_to: Path | None = None) -> None:
@@ -120,7 +120,7 @@ def test_prune_removes_old_summary_and_result_files_and_keeps_young_ones(tmp_pat
     for path in (*old, young):
         path.write_text("{}")
         os.utime(path, (0, 0) if path in old else None)
-    plans._prune_stale(work)
+    plans.prune_stale(work)
     assert not any(p.exists() for p in old) and young.exists()
 
 
@@ -175,7 +175,7 @@ def test_prune_takes_the_time_it_is_given_for_every_kind_of_file(tmp_path: Path)
     fresh = [work / "a.summary.json", work / "b.result.json"]
     for path in fresh:
         path.write_text("{}")
-    plans._prune_stale(work, now=fresh[0].stat().st_mtime + fsutil.STALE_AFTER + 10)
+    plans.prune_stale(work, now=fresh[0].stat().st_mtime + fsutil.STALE_AFTER + 10)
     assert not any(p.exists() for p in fresh)
 
 
@@ -326,14 +326,14 @@ def test_a_config_copy_an_interrupt_cut_short_leaves_no_temp_file(tmp_path: Path
     folder.mkdir()
     monkeypatch.setattr(os, "replace", cut)
     with pytest.raises(Killed):
-        fsutil._write_atomic(folder / "rivet.yaml", b"exports: []\n")
+        fsutil.write_atomic(folder / "rivet.yaml", b"exports: []\n")
     assert list(folder.iterdir()) == []
 
 
 def test_a_config_copy_leaves_only_the_copy(tmp_path: Path) -> None:
     folder = tmp_path / "copies"
     folder.mkdir()
-    fsutil._write_atomic(folder / "rivet.yaml", b"exports: []\n")
+    fsutil.write_atomic(folder / "rivet.yaml", b"exports: []\n")
     assert [p.name for p in folder.iterdir()] == ["rivet.yaml"]
     assert (folder / "rivet.yaml").read_bytes() == b"exports: []\n"
 
@@ -347,5 +347,5 @@ def test_a_temp_file_a_killed_process_left_is_pruned_by_age_at_the_next_copy(tmp
     past = old.stat().st_mtime - 2 * fsutil.STALE_AFTER
     os.utime(old, (past, past))
     os.utime(other, (past, past))
-    fsutil._write_atomic(folder / "rivet.yaml", b"exports: []\n")
+    fsutil.write_atomic(folder / "rivet.yaml", b"exports: []\n")
     assert sorted(p.name for p in folder.iterdir()) == [".other.yaml.old1", ".rivet.yaml.new1", "rivet.yaml"]

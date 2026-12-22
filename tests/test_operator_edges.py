@@ -214,12 +214,12 @@ def test_a_replay_rivet_answers_already_applied_names_the_export_run_and_artifac
 
 
 def test_the_stderr_readers() -> None:
-    """(_lines 4, _error_line 12 13, _has_broken_object 6)"""
+    """(_lines 4, last_error_line 12 13, has_broken_object 6)"""
     assert stderr.lines_of("a\nb") == ["a", "b"]
     line = {"exit_class": 2, "error": "x"}
-    assert errorline._error_line([json.dumps(line), "{cut"]) == line
-    assert errorline._error_line([json.dumps(line), '{"other": 1}']) == line
-    assert errorline._has_broken_object(["plain", '{"a": 1}']) is False
+    assert errorline.last_error_line([json.dumps(line), "{cut"]) == line
+    assert errorline.last_error_line([json.dumps(line), '{"other": 1}']) == line
+    assert errorline.has_broken_object(["plain", '{"a": 1}']) is False
 
 
 def test_a_crash_ledger_that_cannot_be_written_names_the_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -228,7 +228,7 @@ def test_a_crash_ledger_that_cannot_be_written_names_the_error(tmp_path: Path, m
     def refuse(path: Path, data: bytes) -> str:
         raise PermissionError(path)
 
-    monkeypatch.setattr(ledger, "_write_atomic", refuse)
+    monkeypatch.setattr(ledger, "write_atomic", refuse)
     allowed, why = crashed_retry_allowed(tmp_path / "crashed" / "ledger", 1, 3, 1)
     assert allowed is False and "cannot be written (PermissionError)" in str(why)
 

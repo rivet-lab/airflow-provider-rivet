@@ -27,7 +27,7 @@ from airflow_provider_rivet.operators import (
     RivetLoadOperator,
     RivetRunOperator,
 )
-from airflow_provider_rivet.reading import Reading, _Step
+from airflow_provider_rivet.reading import Reading, Step
 
 REASON = "no new rows since cursor 'updated_at'"
 
@@ -56,7 +56,7 @@ def test_the_skip_reason_of_a_run_entry_reaches_the_payload_and_the_headline(
 def test_the_contract_fixture_of_a_skipped_run_entry_is_read_through_run_units() -> None:
     """tests/fixtures/scheduler/run_entry_skipped.json is rivet's own entry: every field the package reads is read."""
     entry = fixture("run_entry_skipped.json")
-    unit = Reading(set(), {}, "run").run_units(_Step(0, None, None), {"per_export": [entry]}, None, "countries")[0]
+    unit = Reading(set(), {}, "run").run_units(Step(0, None, None), {"per_export": [entry]}, None, "countries")[0]
     assert (unit.status, unit.skip_reason) == ("skipped", entry["skip_reason"])
 
 

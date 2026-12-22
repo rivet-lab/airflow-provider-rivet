@@ -16,13 +16,13 @@ from airflow_provider_rivet.invocation import Request, flow, process, workspace
 from airflow_provider_rivet.invocation import session as inv_session
 from airflow_provider_rivet.names import hashed_name, path_name
 from airflow_provider_rivet.preflight import STATE_URL_ENV, PreflightRefusal
-from airflow_provider_rivet.reading import Reading, _Step
+from airflow_provider_rivet.reading import Reading, Step
 from airflow_provider_rivet.result import ErrorObject, UnitResult
 
 LABEL = ("dag", "run", "task", 2)
 
 
-def session(tmp_path: Path, state: bool = True, stderr_dir: str | None = None, **pf: object) -> inv_session._Session:
+def session(tmp_path: Path, state: bool = True, stderr_dir: str | None = None, **pf: object) -> inv_session.Session:
     config = tmp_path / "src" / "rivet.yaml"
     config.parent.mkdir(exist_ok=True)
     config.write_text(pf.pop("text", "exports: []\n"))  # type: ignore[arg-type]
@@ -31,11 +31,11 @@ def session(tmp_path: Path, state: bool = True, stderr_dir: str | None = None, *
         state_dir.mkdir(exist_ok=True)
     fields = {"state_dir": state_dir, "state_kind": "postgres", "config": {"exports": []}}
     req = Request("load", str(config), {}, stderr_dir=stderr_dir, label=LABEL, log_keep=None)
-    return inv_session._Session(req, SimpleNamespace(**{**fields, **pf}), lambda e: None, None)  # type: ignore[arg-type]
+    return inv_session.Session(req, SimpleNamespace(**{**fields, **pf}), lambda e: None, None)  # type: ignore[arg-type]
 
 
 def test_a_session_names_its_files_by_run_task_and_try(tmp_path: Path) -> None:
-    """_Session.__init__ 7/25/26/31: the result files' name, the plan scratch name, the log file stem; no step has
+    """Session.__init__ 7/25/26/31: the result files' name, the plan scratch name, the log file stem; no step has
     written a stderr file yet."""
     s = session(tmp_path)
     assert s.stderr_path is None
@@ -46,7 +46,7 @@ def test_a_session_names_its_files_by_run_task_and_try(tmp_path: Path) -> None:
 
 
 def test_a_diskless_session_works_in_a_fresh_temp_folder_and_closing_removes_it_even_twice(tmp_path: Path) -> None:
-    """_Session.__init__ 45-47 and close 3/5/6."""
+    """Session.__init__ 45-47 and close 3/5/6."""
     s = session(tmp_path, state=False)
     assert s.tmp is not None and s.work == s.tmp and s.tmp.name.startswith("rivet-airflow-") and s.tmp.is_dir()
     shutil.rmtree(s.tmp)
@@ -55,7 +55,7 @@ def test_a_diskless_session_works_in_a_fresh_temp_folder_and_closing_removes_it_
 
 
 def test_closing_a_session_with_a_state_directory_prunes_old_ledgers(tmp_path: Path) -> None:
-    """_Session.__init__ 8: no scratch folder, so `close` prunes the state's airflow folder."""
+    """Session.__init__ 8: no scratch folder, so `close` prunes the state's airflow folder."""
     s = session(tmp_path)
     ledger = s.work / "crashed" / "old"
     ledger.parent.mkdir(parents=True)
@@ -66,10 +66,10 @@ def test_closing_a_session_with_a_state_directory_prunes_old_ledgers(tmp_path: P
 
 
 def test_the_ledger_an_operator_writes_is_one_a_session_prunes(tmp_path: Path) -> None:
-    """crashed_ledger and _Session.work name one folder: a ledger the operator keeps is pruned by the session's close,
+    """crashed_ledger and Session.work name one folder: a ledger the operator keeps is pruned by the session's close,
     whatever the DAG id's spelling (path_name hashes an upper-case one in both)."""
     for dag in ("dag", "Daily Orders"):
-        s = inv_session._Session(
+        s = inv_session.Session(
             Request("load", str(session(tmp_path).req.config), {}, label=(dag, "run", "task[3]", 1), log_keep=None),
             session(tmp_path).pf,
             lambda e: None,
@@ -85,14 +85,14 @@ def test_the_ledger_an_operator_writes_is_one_a_session_prunes(tmp_path: Path) -
 
 
 def test_a_stderr_directory_whose_parents_are_missing_is_created(tmp_path: Path) -> None:
-    """_Session.__init__ 48/50/53."""
+    """Session.__init__ 48/50/53."""
     logs = tmp_path / "a" / "b" / "logs"
     s = session(tmp_path, stderr_dir=str(logs))
     assert s.logs == logs / "dag" / hashed_name("task") and s.logs.is_dir()
 
 
 def test_an_existing_stderr_directory_is_used_with_the_task_folder_below_it(tmp_path: Path) -> None:
-    """_Session.__init__ 49/51/54/61/62."""
+    """Session.__init__ 49/51/54/61/62."""
     logs = tmp_path / "logs"
     logs.mkdir()
     s = session(tmp_path, stderr_dir=str(logs))
@@ -195,7 +195,7 @@ def test_the_preflight_is_told_whether_the_task_is_a_cdc_run_and_its_warnings_ar
         raise Stop
 
     monkeypatch.setattr(flow, "run_preflight", preflight)
-    monkeypatch.setattr(flow, "_Session", no_session)
+    monkeypatch.setattr(flow, "Session", no_session)
     events: list[dict] = []
     with pytest.raises(Stop):
         flow._invoke(Request(command, "c", {}), events.append, None, None)
@@ -212,15 +212,15 @@ def test_a_failed_unit_without_its_own_error_takes_the_one_rivet_printed() -> No
     """Reading.run_units 42: the process-level object rivet printed (its code), not one rebuilt from the exit."""
     from conftest import fixture
 
-    from airflow_provider_rivet.reading import EXIT_ZERO, _Step
+    from airflow_provider_rivet.reading import EXIT_ZERO, Step
     from airflow_provider_rivet.result import ErrorObject
 
     printed = ErrorObject.from_contract(fixture("error_object.json"))
     read = Reading(set(), {}, "run")
-    step = _Step(5, None, None)
+    step = Step(5, None, None)
     units = read.run_units(step, {"per_export": [{"export_name": "a", "status": "failed"}]}, printed, None)
     assert units[0].error == printed and printed.code
-    units = read.run_units(_Step(0, None, None), {"per_export": [{"export_name": "a", "status": "failed"}]}, None, None)
+    units = read.run_units(Step(0, None, None), {"per_export": [{"export_name": "a", "status": "failed"}]}, None, None)
     assert units[0].error == EXIT_ZERO and EXIT_ZERO.message == "rivet exited 0 and printed no error object"
 
 
@@ -249,11 +249,11 @@ def test_a_new_session_holds_no_lock_descriptor(tmp_path: Path) -> None:
 
 
 def test_an_error_on_a_unit_that_did_not_fail_leaves_the_task_without_an_error(tmp_path: Path) -> None:
-    """_Session.outcome: only a unit with status `failed` and an error makes the exit-zero task fail."""
+    """Session.outcome: only a unit with status `failed` and an error makes the exit-zero task fail."""
     s = session(tmp_path, marker=None, caps=SimpleNamespace(version_text="0.32.2"))
     error = ErrorObject("RIVET_X", None, "generic", 1, False, None, "boom")
     unit = UnitResult("orders", status="success", error=error)
-    out = s.outcome(_Step(0, None, None), [unit], None)
+    out = s.outcome(Step(0, None, None), [unit], None)
     assert out.error is None and "exit_zero_failed_unit" not in out.degraded
     s.close()
 
@@ -289,7 +289,7 @@ def test_apply_without_an_export_plans_the_empty_name(tmp_path: Path) -> None:
 
 
 def test_the_heartbeat_event_names_its_step_elapsed_time_and_stderr_size(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """_Session._follow: the progress event carries `elapsed`, `stderr_bytes`, `idle` and the stderr path."""
+    """Session._follow: the progress event carries `elapsed`, `stderr_bytes`, `idle` and the stderr path."""
     s = session(tmp_path)
     events: list[dict] = []
     s.emit = events.append

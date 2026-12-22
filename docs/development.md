@@ -48,7 +48,7 @@ killer then takes the runner), hands the mutated tree to the child Pythons of `t
 `tests/test_process_io.py` (the task processes those tests kill), and has mutmut select those tests for every
 mutant, since a child's calls are invisible to mutmut's test selection. A timeout is not a detection: a cluster of
 timeouts in one function is a finding about its loop or wait.
-mutmut does not mutate a decorated function (`Outcome.decision`, `_prctl`, `_export_lock`): their behaviour is
+mutmut does not mutate a decorated function (`Outcome.decision`, `_prctl`, `export_lock`): their behaviour is
 held by tests alone.
 
 When mutants run (`.github/workflows/mutation.yml`, on Linux, through `dev/mutants_gate.py mode`):
@@ -69,7 +69,7 @@ There is no full run on push to main and no nightly run. Every run is split into
 whose number ends in 0 … 9). Each shard prints `shard N: M of TOTAL mutants`, its progress as `shard N: done/M` and
 `shard N: tested T, killed K, not killed S`. The ratchet job prints the per-shard table and fails unless the shards
 graded every mutant exactly once (`sum(tested) == total`) and `survivors N <= ratchet M`. A survivor of a function
-every test passes through (`_Session.step`) runs the whole suite, so one runner would need most of a day.
+every test passes through (`Session.step`) runs the whole suite, so one runner would need most of a day.
 
 Moving the ratchet: it changes only through a full run on demand.
 `.mutmut-survivors` lists the survivors of that run by name (the ratchet job uploads it as `mutmut-survivors`); the

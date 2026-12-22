@@ -244,30 +244,30 @@ def test_a_run_of_the_whole_config_excludes_a_run_of_one_of_its_exports(tmp_path
     """Measured on 0.2.0: the whole config locked `run/<config>` and an export `run/<export>`, so a whole-config run and
     a run of one of its exports both started, side by side (rivet's own lease then refused one as busy). The whole
     config now takes the lock of every export it runs, sorted, and each export's own run waits for it."""
-    with lock_module._export_lock(run_session(tmp_path, None)):
+    with lock_module.export_lock(run_session(tmp_path, None)):
         for export in ("a", "b"):
             with pytest.raises(Busy):
-                with lock_module._export_lock(run_session(tmp_path, export)):
+                with lock_module.export_lock(run_session(tmp_path, export)):
                     pass
-    with lock_module._export_lock(run_session(tmp_path, "b")):
+    with lock_module.export_lock(run_session(tmp_path, "b")):
         with pytest.raises(Busy):
-            with lock_module._export_lock(run_session(tmp_path, None)):
+            with lock_module.export_lock(run_session(tmp_path, None)):
                 pass
 
 
 def test_a_whole_config_run_holds_every_lock_until_it_ends_and_rivet_inherits_them_all(tmp_path: Path) -> None:
     s = run_session(tmp_path, None)
-    with lock_module._export_lock(s):
+    with lock_module.export_lock(s):
         assert len(s.lock_fds) == 2  # each step passes them to rivet (`pass_fds`)
     assert s.lock_fds == ()
-    with lock_module._export_lock(run_session(tmp_path, "a")):
+    with lock_module.export_lock(run_session(tmp_path, "a")):
         pass  # released
 
 
 def test_the_lock_wait_of_a_whole_config_run_is_per_lock_not_for_the_task(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_export_lock: `lock_wait` bounds the wait for each lock, so a run of the whole config that waits for every one of
+    """export_lock: `lock_wait` bounds the wait for each lock, so a run of the whole config that waits for every one of
     its exports can wait N x `lock_wait`; docs/operators.md says so."""
     s = run_session(tmp_path, None)
     s.req.lock_wait = 60
@@ -289,7 +289,7 @@ def test_the_lock_wait_of_a_whole_config_run_is_per_lock_not_for_the_task(
     clock.sleep = sleep  # type: ignore[method-assign]
     monkeypatch.setattr(lock_module, "time", clock)
     try:
-        with lock_module._export_lock(s):
+        with lock_module.export_lock(s):
             assert len(s.lock_fds) == 2
     finally:
         for fd in holders.values():
