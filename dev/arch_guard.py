@@ -35,7 +35,7 @@ LAYERS = (
         "source_key",
         "stderr",
     ),
-    ("checks", "connections", "locks", "preflight", "reading", "sources", "tasklog"),
+    ("checks", "connections", "locks", "preflight", "reading", "sources", "sources_schema", "tasklog"),
     ("invocation",),
     ("operators",),
     ("callbacks", "dags"),

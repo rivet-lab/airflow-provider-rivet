@@ -12,22 +12,18 @@ import yaml
 
 from airflow_provider_rivet.sources import (
     INIT_FLAGS,
-    SCHEMA_FILE,
     SourcesFileError,
     _code_part,
     _composed,
-    _mark_of,
     _pasted,
-    _position,
     _quoted_at,
-    _said,
     drift,
     glob_matches,
     kept,
     read_sources_file,
-    schema,
     skipped_by_init,
 )
+from airflow_provider_rivet.sources_schema import SCHEMA_FILE, error_in_words, mark_of, position, schema
 
 ROOT = Path(__file__).resolve().parents[1]
 HEAD = "version: 1\nstate_root: /opt/airflow/rivet-state\nstate_connection: rivet_state\n"
@@ -365,14 +361,14 @@ def test_an_alias_error_of_yaml_says_to_quote_the_glob(tmp_path: Path) -> None:
 
 
 def test_a_position_without_a_mark_is_the_first_column_of_the_first_line() -> None:
-    assert _position(None) == (1, 1)
+    assert position(None) == (1, 1)
 
 
 def test_the_mark_of_a_path_is_the_deepest_one_the_file_has() -> None:
     root, a = object(), object()
-    assert _mark_of({(): root, ("a",): a}, ["a", "b", "c"]) is a
-    assert _mark_of({(): root, ("a",): a}, ["x", "y"]) is root
-    assert _mark_of({("a",): a}, ["x"]) is None and _mark_of({}, []) is None
+    assert mark_of({(): root, ("a",): a}, ["a", "b", "c"]) is a
+    assert mark_of({(): root, ("a",): a}, ["x", "y"]) is root
+    assert mark_of({("a",): a}, ["x"]) is None and mark_of({}, []) is None
 
 
 def test_a_misspelt_key_of_the_defaults_is_met_with_the_setting_it_resembles(tmp_path: Path) -> None:
@@ -439,7 +435,7 @@ def test_an_alias_is_found_before_a_quote_the_line_leaves_open() -> None:
 
 def test_the_mark_of_a_path_skips_only_the_part_the_file_lacks() -> None:
     a, b = object(), object()
-    assert _mark_of({("a",): a, ("a", "b"): b}, ["a", "b", "c"]) is b
+    assert mark_of({("a",): a, ("a", "b"): b}, ["a", "b", "c"]) is b
 
 
 def test_a_file_that_is_not_yaml_is_refused_at_the_place_yaml_gave(tmp_path: Path) -> None:
@@ -472,6 +468,6 @@ def test_a_quote_left_open_is_refused_where_yaml_found_the_end(tmp_path: Path) -
 def test_a_schema_error_of_a_kind_no_one_worded_is_told_as_the_validator_said_it() -> None:
     from types import SimpleNamespace
 
-    assert _said(SimpleNamespace(validator="uniqueItems", message="['a', 'a'] has non-unique elements")) == (
+    assert error_in_words(SimpleNamespace(validator="uniqueItems", message="['a', 'a'] has non-unique elements")) == (
         "['a', 'a'] has non-unique elements"
     )

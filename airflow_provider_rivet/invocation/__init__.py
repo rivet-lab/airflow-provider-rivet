@@ -1,9 +1,9 @@
 """The one place a rivet process is built, run, read and classified; it imports nothing from Airflow."""
 
+from ..connections.worker_env import CLOUD_ENV, ENV_ALLOWLIST, undeclared_state_variables, worker_environment
 from ..locks import Stopped
 from ..names import warehouse_table
 from ..reading import config_target
-from .environment import CLOUD_ENV, ENV_ALLOWLIST, undeclared_state_variables, worker_environment
 from .flow import PARAM_COMMANDS, invoke, refuse_param
 from .ledger import crashed_ledger, crashed_retry_allowed
 from .model import Emit, Outcome, Request, decision_of
