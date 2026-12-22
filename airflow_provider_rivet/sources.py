@@ -18,7 +18,7 @@ from typing import Any
 import yaml
 
 from . import _yaml
-from .exports import entries_of, lists_tables, load_tables, mode_of, name_of, tables_of
+from .exports import entries_of, lists_tables, load_tables, mode_of, name_of, tables_or_name
 from .preflight import PreflightRefusal, read_config
 
 SCHEMA_FILE = Path(__file__).with_name("schemas") / "rivet-sources.schema.json"
@@ -223,9 +223,8 @@ def _composed(path: Path, text: str) -> tuple[Any, dict[tuple[Any, ...], yaml.Ma
 
 def schema() -> dict[str, Any]:
     """The JSON Schema of a sources file."""
-    return dict(
-        yaml.safe_load(SCHEMA_FILE.read_text(encoding="utf-8"))
-    )  # pragma: no mutate - UTF-8 by default; names are case-insensitive
+    text = SCHEMA_FILE.read_text(encoding="utf-8")  # pragma: no mutate - UTF-8 is the default; the schema is ASCII
+    return dict(yaml.safe_load(text))
 
 
 def _keys_of(schema_doc: Mapping[str, Any], path: Sequence[Any]) -> list[str]:
@@ -241,7 +240,7 @@ def _mark_of(marks: Mapping[tuple[Any, ...], yaml.Mark], path: Sequence[Any]) ->
     """The mark of the deepest value of `path` the file has."""
     at = tuple(path)
     while at not in marks and at:
-        at = at[:-1]
+        at = at[:-1]  # pragma: no mutate - a mutated slice never shortens the path, so the loop only times out
     return marks.get(at)
 
 
@@ -489,12 +488,13 @@ class Drift:
 
 def drift(doc: Mapping[str, Any], mode: str, include: Sequence[str], exclude: Sequence[str]) -> Drift:
     """How the config `doc` of a source of `mode` differs from the include and exclude its sources file names. A table
-    is compared by its name without the schema, as init matched it; an include glob that may match a table the
+    is compared by its name without the schema, as init matched it; an export that names no table (the `query:` export
+    `rivet init` writes for a batch source) is the table it is named after; an include glob that may match a table the
     source has and the config does not cannot be judged without the source, and is left alone."""
     exports = [e for e in entries_of(doc) if (mode_of(e) == "cdc") == (mode == "cdc")]
     places: dict[str, list[str]] = {}
     for entry in exports:
-        for table in tables_of(entry):
+        for table in tables_or_name(entry):
             where = f"`tables:` of export `{name_of(entry)}`" if lists_tables(entry) else f"export `{name_of(entry)}`"
             places.setdefault(table, []).append(where)
     for table in load_tables(doc):

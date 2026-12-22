@@ -36,6 +36,7 @@ from .connections import (
     build_environment,
     connection_url,
     database_ref,
+    kind_of,
     missing_variable,
     resolve_database,
     with_database,
@@ -826,11 +827,27 @@ class RivetInitOperator(_SourceTask):
         finally:
             draft.unlink(missing_ok=True)
 
+    def _warehouse_login(self) -> list[str]:
+        """`--clickhouse-user <login>` of the ClickHouse Connection the task names, when `init_args` name a ClickHouse
+        endpoint and no user: `rivet init` would write `user: default`, and the load would be refused by a server that
+        knows the Connection's login only (#169). The login is no secret."""
+        if not any(a == "--clickhouse-url" or a.startswith("--clickhouse-url=") for a in self.init_args):
+            return []
+        if any(a == "--clickhouse-user" or a.startswith("--clickhouse-user=") for a in self.init_args):
+            return []
+        for conn_id in self.connections:
+            conn = get_connection(conn_id)
+            if kind_of(conn) == "clickhouse" and conn.login:
+                self.log.info("rivet init --clickhouse-user %s: the login of Connection `%s`", conn.login, conn_id)
+                return ["--clickhouse-user", str(conn.login)]
+        return []
+
     def _drafted(self, draft: Path, target: Path, env: Mapping[str, str], binary: str) -> dict[str, Any]:
         """`rivet init` and `rivet check` into the draft, then the draft's copy at `target` unless one is there already."""
         work = draft.parent
         mode = ["--mode", "cdc"] if self.mode == "cdc" else []
-        self._rivet(binary, ["init", "--source-env", self.init_source_env, *mode, "-o", str(draft), *self.init_args], env, work)
+        init_args = [*self.init_args, *self._warehouse_login()]
+        self._rivet(binary, ["init", "--source-env", self.init_source_env, *mode, "-o", str(draft), *init_args], env, work)
         self._rivet(binary, ["check", "--config", str(draft)], env, work)
         doc = read_config(str(draft))
         make_shared_folder(target.parent)

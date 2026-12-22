@@ -55,9 +55,15 @@ When mutants run (`.github/workflows/mutation.yml`, on Linux, through `dev/mutan
 
 | change | what runs | fails when |
 |---|---|---|
-| a pull request changes `airflow_provider_rivet/` code | the mutants of every function it touches | one that mutates a line the pull request changed is not killed (the other survivors of those functions are listed, not failed) |
+| a pull request changes `airflow_provider_rivet/` code | the mutants of every function it touches | one that mutates a line the pull request changed is not killed (the other survivors of those functions are listed, not failed; a survivor that only rewrites the words of a message is listed, not failed, see below) |
 | a pull request changes only tests, docs or the harness | nothing | — |
 | on demand (workflow_dispatch) | the full run | as above |
+
+A survivor that only rewrites prose is not held to a test: `dev/mutants_gate.py` leaves a `survived` mutant alone when its
+only change from the original is a string literal with a space in it, or the text of an f-string (a message, a log
+line, a fix hint). A test of the exact words tests the wording, not the behaviour. A single-word string (a key, a mode,
+a status, a flag), a changed argument, operator or condition still has to be killed. The full run and its ratchet are
+unchanged.
 
 There is no full run on push to main and no nightly run. Every run is split into ten parallel shards (the mutants
 whose number ends in 0 … 9). Each shard prints `shard N: M of TOTAL mutants`, its progress as `shard N: done/M` and
@@ -70,6 +76,31 @@ Moving the ratchet: it changes only through a full run on demand.
 two are committed together.
 Lowering it (after tests kill survivors) is an ordinary PR; raising it needs a dated comment line in that file saying
 which mutants are accepted and why.
+
+## Smoke
+
+`examples/rivet_smoke.py` is the canonical smoke: a batch DAG (`users` full, `orders` incremental, `events` full) and a CDC DAG
+(one stream over the same three tables, baseline snapshot) against the rivet repo's stand. `dev/smoke.py` runs both with
+`dag.test()` and fails unless each run succeeds and each table's Parquet has the same fingerprint as its source query (row count, distinct `id`, non-null counts, numeric sums, text lengths: rivet's `dev/correctness/verify_export.py`, read from `RIVET_SRC`). It needs a `rivet` binary and the stand's PostgreSQL
+(5432) and CDC PostgreSQL (5434, `docker compose --profile cdc up -d postgres-cdc`); minutes, not the gate's hours.
+
+```bash
+RIVET_PG_URL=postgresql://rivet:rivet@127.0.0.1:5432/rivet RIVET_PG_CDC_URL=postgresql://rivet:rivet@127.0.0.1:5434/rivet \
+  uv run --group gate python dev/smoke.py
+```
+
+With `--clickhouse` the same DAGs extract to the stand's MinIO (bucket `rivet-smoke`) and load into the stand's ClickHouse (a fresh
+database per DAG, `smoke_batch` and `smoke_cdc`); each ClickHouse table is read back as Parquet and fingerprinted against the
+source (a CDC table through its view, without deleted keys). It needs `RIVET_CLICKHOUSE_URL`, `RIVET_CLICKHOUSE_PASSWORD` and `RIVET_SMOKE_MINIO_ENDPOINT` (the MinIO address rivet
+writes to from the host) and refuses to run without them: a default port may be a tunnel to another host. The smoke writes
+copies of the configs with these addresses spelled out (rivet reads some config paths unresolved, and a placeholder there
+fails its loopback check), so the MinIO address must be loopback. The address ClickHouse reads MinIO at is the named
+collection `rivet_stand_minio`'s own. `RIVET_BIN` defaults to the `rivet` of the venv the smoke runs in; set it only for another
+binary: a `rivet` older than the package's minimum is refused with `RIVET_AIRFLOW_BINARY_TOO_OLD`.
+
+```bash
+RIVET_CLICKHOUSE_PASSWORD=rivet RIVET_CLICKHOUSE_URL=http://127.0.0.1:8123 RIVET_SMOKE_MINIO_ENDPOINT=http://127.0.0.1:9000 <the two URLs above> uv run --group gate python dev/smoke.py --clickhouse
+```
 
 ## Live gate
 

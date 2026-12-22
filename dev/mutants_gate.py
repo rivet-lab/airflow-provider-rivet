@@ -19,11 +19,14 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+import textwrap
+import tokenize
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -170,10 +173,9 @@ def sharded(globs: list[str], shard: int | None) -> list[str]:
     return globs if shard is None else [f"{g}{shard}" for g in globs]
 
 
-def mutated_line(name: str) -> tuple[str, int] | None:
-    """(source path, line) a mutant changes: the first line where its function in mutmut's tree differs from the
-    function's `__mutmut_orig` copy, counted from the function's `def` in the source (mutmut copies the body as written).
-    `None` when the copies cannot be found."""
+def mutant_copies(name: str) -> tuple[str, str, list[str] | None, list[str] | None] | None:
+    """(source path, mutmut's function name, the function's `__mutmut_orig` lines, the mutant's lines) in mutmut's
+    tree; a copy it cannot find is `None`, the whole answer `None` when the file is not there."""
     *modules, mangled = name.rpartition("__mutmut_")[0].partition(".")[2].split(".")
     path = f"{PACKAGE}/{'/'.join(modules) or '__init__'}.py"
     mutated = ROOT / "mutants" / path
@@ -185,7 +187,43 @@ def mutated_line(name: str) -> tuple[str, int] | None:
         for node in ast.walk(ast.parse(text))
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith(mangled)
     }
-    orig, mutant = found.get(f"{mangled}__mutmut_orig"), found.get(f"{mangled}__mutmut_{name.rpartition('__mutmut_')[2]}")
+    return path, mangled, found.get(f"{mangled}__mutmut_orig"), found.get(f"{mangled}__mutmut_{name.rpartition('__mutmut_')[2]}")
+
+
+def text_only(name: str) -> bool:
+    """Whether the mutant only rewrites prose (token 1, the function's own name, differs between the copies and is skipped): a string literal with a space in it, or the text of an f-string (a message,
+    a log line, a fix hint). A test that pins the exact words of a message tests the wording, not the behaviour, so the
+    gate leaves such a mutant alone; a single-word string (a key, a mode, a status, a flag) is not prose and still counts."""
+    copies = mutant_copies(name)
+    if copies is None or copies[2] is None or copies[3] is None:
+        return False
+
+    def tokens(lines: list[str]) -> list[tokenize.TokenInfo]:
+        return list(tokenize.generate_tokens(io.StringIO(textwrap.dedent("\n".join(lines)) + "\n").readline))
+
+    def prose(token: tokenize.TokenInfo) -> bool:
+        return token.type == tokenize.FSTRING_MIDDLE or (token.type == tokenize.STRING and " " in token.string)
+
+    try:
+        orig, mutant = tokens(copies[2]), tokens(copies[3])
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return False
+    if len(orig) != len(mutant):
+        return False
+    differ = [
+        (a, b) for i, (a, b) in enumerate(zip(orig, mutant, strict=True)) if i != 1 and (a.type, a.string) != (b.type, b.string)
+    ]
+    return bool(differ) and all(a.type == b.type and prose(a) for a, b in differ)
+
+
+def mutated_line(name: str) -> tuple[str, int] | None:
+    """(source path, line) a mutant changes: the first line where its function in mutmut's tree differs from the
+    function's `__mutmut_orig` copy, counted from the function's `def` in the source (mutmut copies the body as written).
+    `None` when the copies cannot be found."""
+    copies = mutant_copies(name)
+    if copies is None:
+        return None
+    path, mangled, orig, mutant = copies
     tree = ast.parse((ROOT / path).read_text())
     defs = {f"x_{n.name}": n.lineno for n in tree.body if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)}
     defs |= {
@@ -223,7 +261,11 @@ def gate_pr(base: str, shard: int | None) -> int:
     changed = changed_lines(base)
     where = {name: mutated_line(name) for name in left}
     red = sorted(n for n, at in where.items() if at is None or at[1] in changed.get(at[0], set()))
-    for name in sorted(set(left) - set(red)):
+    words = [n for n in red if left[n] == "survived" and text_only(n)]
+    red = [n for n in red if n not in words]
+    for name in words:
+        print(f"  {left[name]:10} {name}  (rewrites only the words of a message; not held to a test)")
+    for name in sorted(set(left) - set(red) - set(words)):
         print(f"  {left[name]:10} {name}  (line {where[name][1]}, not changed by this pull request)")
     if red:
         print(f"mutation gate: {len(red)} mutant(s) on changed lines not killed:")
