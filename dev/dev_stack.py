@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -88,8 +89,10 @@ MEMORY_MB = {
     "minio": 256,
     "clickhouse": 1024,
 }
-LIMIT_MB = {"mssql": 3072, "mssql-cdc": 3072, "oracle": 4096}
-LIMIT_FACTOR = 2
+CAP_MB = {"mssql": 3072, "mssql-cdc": 3072, "oracle": 4096}
+FLOOR_MB = {"mssql": 2560, "mssql-cdc": 2560, "oracle": 2560}
+CAP_FACTOR = 2
+FLOOR_FACTOR = 1.25
 HEADROOM_MB = 768
 DISK_BASE_GB = 5
 DISK_PER_SERVICE_GB = 1
@@ -275,26 +278,26 @@ def compose_env(ports: dict[str, int], extra: dict[str, int]) -> dict[str, str]:
     return {**os.environ, **{PORT_VARS[s]: str(p) for s, p in ports.items()}, **{k: str(v) for k, v in extra.items()}}
 
 
-def own_override(services: list[str]) -> str:
-    """The compose override of this command's containers: a name of their own where the stand fixes one, and a memory limit each."""
+def own_override(limits: dict[str, int]) -> str:
+    """The compose override of this command's containers: a name of their own where the stand fixes one, and the memory limit of each."""
     lines = ["services:"]
-    for service in services:
+    for service, limit in limits.items():
         lines.append(f"  {service}:")
         if service in OWN_NAMES:
             lines.append(f"    container_name: {OWN_NAMES[service]}")
-        lines.append(f"    mem_limit: {limit_mb(service)}m")
+        lines.append(f"    mem_limit: {limit}m")
     return "\n".join(lines) + "\n"
 
 
-def start(services: list[str], env: dict[str, str] | None = None, own_names: bool = False) -> None:
+def start(services: list[str], env: dict[str, str] | None = None, limits: dict[str, int] | None = None) -> None:
     """Start the services under this command's own compose project, never recreating one that exists."""
     src = rivet_src()
     command = ["docker", "compose", "-p", PROJECT, "--project-directory", str(src), "-f", str(src / "docker-compose.yaml")]
     print(f"dev: starting {', '.join(services)} (the first run pulls images: minutes)", flush=True)
     with tempfile.TemporaryDirectory() as scratch:
-        if own_names:
+        if limits:
             override = Path(scratch) / "override.yaml"
-            override.write_text(own_override(services))
+            override.write_text(own_override(limits))
             command += ["-f", str(override)]
         done = subprocess.run([*command, "--profile", "cdc", "up", "-d", "--no-deps", "--no-recreate", *services], env=env)
     if done.returncode:
@@ -333,20 +336,46 @@ def docker_memory_mb() -> int:
     return int(docker("info", "--format", "{{.MemTotal}}").strip()) // 2**20
 
 
-def used_memory_mb() -> float:
-    """The memory every running container uses now, in MiB."""
-    lines = docker("stats", "--no-stream", "--format", "{{.MemUsage}}").splitlines()
+def stats_mb(ids: list[str]) -> float:
+    """The memory the running containers use now, in MiB."""
+    if not ids:
+        return 0.0
+    lines = docker("stats", "--no-stream", "--format", "{{.MemUsage}}", *ids).splitlines()
     return sum(unit_mb(line.split("/")[0]) for line in lines if line)
 
 
-def need_mb(services: list[str]) -> int:
-    """The memory the services need when they run."""
-    return sum(MEMORY_MB[s] for s in services)
+def claimed_mb() -> float:
+    """The memory already claimed in Docker: what other containers use now plus the whole limit of each container of this command (it may grow to it)."""
+    running = containers()
+    others = [c.id for c in running if c.project != PROJECT]
+    reserved = 0.0
+    for c in running:
+        if c.project == PROJECT:
+            limit = int(docker("inspect", "-f", "{{.HostConfig.Memory}}", c.id).strip() or 0) / 2**20
+            reserved += limit or cap_mb(c.service)
+    return stats_mb(others) + reserved
 
 
-def limit_mb(service: str) -> int:
-    """The memory limit of this command's container of a service: past it Docker kills that container, not a neighbour."""
-    return LIMIT_MB.get(service, MEMORY_MB[service] * LIMIT_FACTOR)
+def cap_mb(service: str) -> int:
+    """The most memory a container of the service is given: past it Docker kills that container, not a neighbour."""
+    return CAP_MB.get(service, MEMORY_MB[service] * CAP_FACTOR)
+
+
+def floor_mb(service: str) -> int:
+    """The least memory a container of the service lives with."""
+    return FLOOR_MB.get(service, math.ceil(MEMORY_MB[service] * FLOOR_FACTOR))
+
+
+def allocate(services: list[str], room: float) -> dict[str, int] | None:
+    """The memory limit of each service so that the limits together stay within `room`: the caps when they fit, else squeezed toward the floors, or None when even the floors do not fit."""
+    caps = {s: cap_mb(s) for s in services}
+    floors = {s: floor_mb(s) for s in services}
+    if sum(caps.values()) <= room:
+        return caps
+    if sum(floors.values()) > room:
+        return None
+    spare = (room - sum(floors.values())) / (sum(caps.values()) - sum(floors.values()))
+    return {s: floors[s] + int((caps[s] - floors[s]) * spare) for s in services}
 
 
 def disk_free_gb() -> float:
@@ -355,15 +384,22 @@ def disk_free_gb() -> float:
     return shutil.disk_usage(root if root.is_dir() else Path.home()).free / 1e9
 
 
-def shortage(services: list[str], total: int, used: float, free_gb: float) -> str:
+def shortage(services: list[str], total: int, claimed: float, free_gb: float) -> str:
     """Why the services cannot start now (memory or disk, with the numbers), or an empty string."""
-    room = total - used - HEADROOM_MB
-    if need_mb(services) > room:
-        return f"{', '.join(services)} need about {need_mb(services)} MB, Docker has {max(room, 0):.0f} MB free (total {total} MB, running containers use {used:.0f} MB, {HEADROOM_MB} MB kept back)"
+    room = total - claimed - HEADROOM_MB
+    floors = sum(floor_mb(s) for s in services)
+    if allocate(services, room) is None:
+        return f"{', '.join(services)} need at least {floors} MB, Docker has {max(room, 0):.0f} MB to give (total {total} MB, {claimed:.0f} MB used or reserved by running containers, {HEADROOM_MB} MB kept back)"
     disk = DISK_BASE_GB + DISK_PER_SERVICE_GB * len(services)
     if free_gb < disk:
         return f"{', '.join(services)} need about {disk} GB of disk for images and data, {free_gb:.0f} GB is free (docker system prune removes what is unused)"
     return ""
+
+
+def comfortable(services: list[str], total: int, claimed: float) -> bool:
+    """Whether every service gets at least its usual memory within Docker's room."""
+    limits = allocate(services, total - claimed - HEADROOM_MB)
+    return limits is not None and all(limits[s] >= MEMORY_MB[s] for s in services)
 
 
 def groups(engines: list[str], clickhouse: bool, shared: bool, one_by_one: bool, ready: set[str]) -> list[list[str]]:
@@ -373,7 +409,8 @@ def groups(engines: list[str], clickhouse: bool, shared: bool, one_by_one: bool,
     if one_by_one:
         return [[e] for e in engines]
     services = [s for s in services_for(engines, clickhouse) if s not in ready]
-    if shared or not shortage(services, docker_memory_mb(), used_memory_mb(), disk_free_gb()):
+    total, claimed = docker_memory_mb(), claimed_mb()
+    if shared or (comfortable(services, total, claimed) and not shortage(services, total, claimed, disk_free_gb())):
         return [engines]
     print(
         "dev: not enough memory for all engines at once: running them one by one (each is started, smoked and removed)",
@@ -384,11 +421,10 @@ def groups(engines: list[str], clickhouse: bool, shared: bool, one_by_one: bool,
 
 def trouble(container: Container, service: str) -> str:
     """Why this command's container cannot become healthy (killed for memory, restarting in a loop, exited), or an empty string."""
-    template = "{{.State.Status}}\t{{.State.OOMKilled}}\t{{.State.ExitCode}}\t{{.RestartCount}}"
-    status, oom, code, restarts = docker("inspect", "-f", template, container.id).strip().split("\t")
+    template = "{{.State.Status}}\t{{.State.OOMKilled}}\t{{.State.ExitCode}}\t{{.RestartCount}}\t{{.HostConfig.Memory}}"
+    status, oom, code, restarts, memory = docker("inspect", "-f", template, container.id).strip().split("\t")
     if oom == "true":
-        total, used = docker_memory_mb(), used_memory_mb()
-        return f"{service} was killed for lack of memory (limit {limit_mb(service)} MB; Docker has {total} MB, containers use {used:.0f} MB): free memory, raise Docker's, or run the engines one by one"
+        return f"{service} was killed for lack of memory (its limit {int(memory) // 2**20} MB; Docker has {docker_memory_mb()} MB, {claimed_mb():.0f} MB used or reserved): free memory, raise Docker's, or run the engines one by one"
     if status in ("exited", "dead") or status == "restarting" or int(restarts) >= RESTARTS_LIMIT:
         tail = docker("logs", "--tail", "4", container.id) if status != "dead" else ""
         return f"{service} {'restarts in a loop' if int(restarts) else 'stopped'} ({restarts} restarts, exit code {code}): docker logs {container.name}\n{tail}".rstrip()
@@ -440,7 +476,7 @@ def bring_up(engines: list[str], clickhouse: bool, shared: bool) -> tuple[int, d
     if warning:
         print("dev: " + warning, flush=True)
     todo = [s.service for s in steps if s.action == "start"]
-    lack = shortage(todo, docker_memory_mb(), used_memory_mb(), disk_free_gb()) if todo else ""
+    lack = shortage(todo, docker_memory_mb(), claimed_mb(), disk_free_gb()) if todo else ""
     if lack:
         print(
             f"dev: not starting: {lack}\ndev: run the engines in parts (make dev ENGINES=<one>, then the next) or with ONE_BY_ONE=1",
@@ -448,7 +484,8 @@ def bring_up(engines: list[str], clickhouse: bool, shared: bool) -> tuple[int, d
         )
         return 2, {}
     if todo:
-        start(todo, compose_env(ports, extra) if not shared else None, own_names=not shared)
+        limits = None if shared else allocate(todo, docker_memory_mb() - claimed_mb() - HEADROOM_MB)
+        start(todo, compose_env(ports, extra) if not shared else None, limits)
     find = (lambda s: containers(f"publish={DEFAULT_PORTS[s]}")) if shared else (lambda s: ours(s))
     wait_healthy(find, services)
     return 0, ports

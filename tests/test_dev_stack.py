@@ -166,7 +166,7 @@ def test_docker_stats_sizes_are_read_in_mib() -> None:
 
 def test_a_shortage_names_the_need_and_what_docker_has() -> None:
     text = stack.shortage(["mssql", "mssql-cdc"], 6144, 3000.0, 100.0)
-    assert "3600 MB" in text and "2376 MB free" in text and "6144" in text and "3000" in text
+    assert "at least 5120 MB" in text and "2376 MB" in text and "6144" in text and "3000" in text
     assert stack.shortage(["postgres"], 6144, 1000.0, 100.0) == ""
 
 
@@ -177,7 +177,7 @@ def test_a_nearly_full_disk_is_a_shortage_with_its_numbers() -> None:
 
 def test_engines_that_do_not_fit_together_run_one_by_one(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(stack, "docker_memory_mb", lambda: 6144)
-    monkeypatch.setattr(stack, "used_memory_mb", lambda: 1500.0)
+    monkeypatch.setattr(stack, "claimed_mb", lambda: 1500.0)
     monkeypatch.setattr(stack, "disk_free_gb", lambda: 100.0)
     assert stack.groups(["postgres", "mongo"], False, False, False, set()) == [["postgres", "mongo"]]
     assert stack.groups(["mssql", "oracle"], False, False, False, set()) == [["mssql"], ["oracle"]]
@@ -187,7 +187,7 @@ def test_engines_that_do_not_fit_together_run_one_by_one(monkeypatch: pytest.Mon
 
 
 def test_the_override_names_the_clickhouse_container_and_limits_every_container() -> None:
-    text = stack.own_override(["postgres", "clickhouse", "mssql"])
+    text = stack.own_override({"postgres": 512, "clickhouse": 2048, "mssql": 3072})
     assert "container_name: rivet-provider-dev-clickhouse" in text
     assert "  postgres:\n    mem_limit: 512m\n" in text
     assert "  mssql:\n    mem_limit: 3072m\n" in text
@@ -197,23 +197,23 @@ def test_the_override_names_the_clickhouse_container_and_limits_every_container(
 def inspected(monkeypatch: pytest.MonkeyPatch, line: str) -> None:
     monkeypatch.setattr(stack, "docker", lambda *a: line if a[0] == "inspect" else "log line")
     monkeypatch.setattr(stack, "docker_memory_mb", lambda: 6144)
-    monkeypatch.setattr(stack, "used_memory_mb", lambda: 100.0)
+    monkeypatch.setattr(stack, "claimed_mb", lambda: 100.0)
 
 
 def test_a_container_killed_for_memory_is_named_with_the_numbers(monkeypatch: pytest.MonkeyPatch) -> None:
-    inspected(monkeypatch, "restarting\ttrue\t137\t1")
+    inspected(monkeypatch, "restarting\ttrue\t137\t1\t3221225472")
     text = stack.trouble(box("mssql", stack.PROJECT), "mssql")
-    assert "killed for lack of memory" in text and "6144" in text and "one by one" in text
+    assert "killed for lack of memory" in text and "limit 3072 MB" in text and "6144" in text and "one by one" in text
 
 
 def test_a_container_that_restarts_in_a_loop_stops_the_wait_with_its_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:
-    inspected(monkeypatch, "restarting\tfalse\t1\t5")
+    inspected(monkeypatch, "restarting\tfalse\t1\t5\t0")
     text = stack.trouble(box("mysql", stack.PROJECT, "m1"), "mysql")
     assert "restarts in a loop" in text and "5 restarts" in text and "exit code 1" in text and "docker logs m1" in text
 
 
 def test_a_healthy_container_is_no_trouble(monkeypatch: pytest.MonkeyPatch) -> None:
-    inspected(monkeypatch, "running\tfalse\t0\t0")
+    inspected(monkeypatch, "running\tfalse\t0\t0\t0")
     assert stack.trouble(box("mysql", stack.PROJECT), "mysql") == ""
 
 
@@ -223,3 +223,40 @@ def test_the_wait_ends_at_once_on_trouble_and_never_asks_about_a_stand_it_does_n
         stack.wait_healthy(lambda s: [box(s, stack.PROJECT)], ["mssql"])
     monkeypatch.setattr(stack, "health", lambda c: "healthy")
     stack.wait_healthy(lambda s: [box(s, "rivet")], ["mssql"])
+
+
+def test_the_limits_of_the_containers_never_add_up_to_more_than_the_room() -> None:
+    services = ["mssql", "mssql-cdc", "oracle", "mysql", "mysql-cdc", "postgres", "postgres-cdc", "mongo", "mongo-rs"]
+    for room in (6000, 8000, 10000, 12000, 20000):
+        limits = stack.allocate(services, room)
+        assert limits is None or sum(limits.values()) <= room
+        assert limits is None or all(stack.floor_mb(s) <= v <= stack.cap_mb(s) for s, v in limits.items())
+
+
+def test_the_caps_are_given_when_they_fit_and_the_floors_when_they_just_fit() -> None:
+    caps = {s: stack.cap_mb(s) for s in ("mssql", "postgres")}
+    assert stack.allocate(["mssql", "postgres"], sum(caps.values())) == caps
+    floors = sum(stack.floor_mb(s) for s in ("mssql", "postgres"))
+    assert stack.allocate(["mssql", "postgres"], floors) == {s: stack.floor_mb(s) for s in ("mssql", "postgres")}
+    assert stack.allocate(["mssql", "postgres"], floors - 1) is None
+
+
+def test_a_squeeze_lowers_the_limits_of_the_big_ones_first_and_keeps_every_floor() -> None:
+    limits = stack.allocate(["mssql", "postgres"], 3200)
+    assert limits is not None
+    assert limits["postgres"] >= stack.floor_mb("postgres") and limits["mssql"] >= stack.floor_mb("mssql")
+    assert limits["mssql"] < stack.cap_mb("mssql") and sum(limits.values()) <= 3200
+
+
+def test_engines_whose_usual_memory_does_not_fit_run_one_by_one_even_when_the_floors_fit() -> None:
+    assert not stack.comfortable(["mssql", "mssql-cdc", "oracle"], 8000, 0.0)
+    assert stack.comfortable(["postgres", "postgres-cdc"], 4000, 0.0)
+
+
+def test_memory_claimed_counts_the_whole_limit_of_this_commands_containers_and_the_use_of_others(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    running = [box("mssql", stack.PROJECT, "m"), box("db", "shop", "shop-db-1")]
+    monkeypatch.setattr(stack, "containers", lambda *a, **k: running)
+    monkeypatch.setattr(stack, "docker", lambda *a: "3221225472" if a[0] == "inspect" else "400MiB / 6GiB")
+    assert stack.claimed_mb() == 3072 + 400
