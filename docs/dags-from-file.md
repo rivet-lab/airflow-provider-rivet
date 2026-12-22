@@ -140,7 +140,8 @@ source), is:
 - **a FAIL while the stream has not started** (no checkpoint in the state folder): nothing is lost yet, and the run
   stops before the baseline. Move the config aside; the next run's `init` writes it again with the file's include and
   exclude.
-- **a WARN once it has**, and the run ends red: the stream goes on and loads what the config describes, then the `drift` task fails
+- **a WARN once it has** (a PostgreSQL stream keeps its position in the slot, not in a file, so it counts as possibly
+  started: a WARN, never this FAIL), and the run ends red: the stream goes on and loads what the config describes, then the `drift` task fails
   the run naming the tables (`drift: warn` leaves the WARN alone). Edit the config at the places the line names (`rivet check` it; the DAG
   follows at the next parse), or give the file the tables the config captures. Whether a stream accepts a changed
   table list is rivet's decision.
