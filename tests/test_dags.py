@@ -291,7 +291,7 @@ def test_a_config_dag_over_a_config_it_cannot_read_fails_its_own_task_and_ends_n
     odd = tmp_path / "odd.yaml"
     odd.write_text("exports:\n  - {name: s, mode: cdc, tables: 5}\n")
     assert says(refused_text(build_config_dag("o", config=str(odd))), "RIVET_AIRFLOW_CONFIG_UNBUILDABLE", str(odd), "ScalarInt")
-    with pytest.raises(ValueError, match="operator_kwargs may not set `trigger_rule`"):
+    with pytest.raises(ValueError, match="may not set `trigger_rule`"):
         build_config_dag("k", config=str(broken), operator_kwargs={"trigger_rule": "all_done"})
 
 

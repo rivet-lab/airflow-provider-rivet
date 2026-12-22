@@ -95,7 +95,7 @@ def test_skipped_tables_with_different_reasons_name_each_reason_once(rig: Rig) -
     rows = (skipped("t1", "full_load"), skipped("t2", "nothing_to_compact"), skipped("t3", "full_load"))
     rig.scenario(compact={"summary": compact_summary(*rows)})
     exc, ti = rig.run(rig.operator(RivetCompactOperator, export="orders"))
-    assert str(exc) == "compact skipped: full_load; nothing_to_compact"
+    assert says(str(exc), "compact skipped:", "full_load", "nothing_to_compact") and str(exc).count("full_load") == 1
     assert payload_of(ti)["skip_reason"] == "full_load; nothing_to_compact"
 
 
@@ -289,7 +289,7 @@ def test_a_cdc_run_stopped_while_waiting_for_its_lock_names_rivet_run(
         os.close(holder)
     assert waits == [(held, True)], "the stop was met while waiting for the held run lock"
     assert isinstance(exc, AirflowException)
-    assert str(exc) == "the task was stopped before rivet run started; rivet run was not run"
+    assert says(str(exc), "before rivet run started", "rivet run was not run")
     assert payload_of(ti)["stopped_before"] == "run"
     assert says(log.shown()[0], "WARNING", "orders_cdc", "STOPPED")
 

@@ -115,7 +115,7 @@ def test_a_recommendation_without_its_export_name_is_not_a_plan() -> None:
 )
 def test_a_single_plan_naming_another_export_is_refused(plan: dict) -> None:
     """plan_layout 9/11/15/16/18-20."""
-    with pytest.raises(ValueError, match="^the plan's recommendation names another export$"):
+    with pytest.raises(ValueError, match="names another export"):
         invocation.plan_layout(plan)
 
 
@@ -128,7 +128,7 @@ def test_a_campaign_without_ordered_exports_makes_every_export_heavy() -> None:
 def test_a_campaign_whose_waves_are_empty_is_refused() -> None:
     """plan_layout 82-84."""
     plan = [{"prioritization": {"campaign": {"waves": [{"wave": 1, "exports": []}], "ordered_exports": []}}}]
-    with pytest.raises(ValueError, match="^the plan has no wave with an export$"):
+    with pytest.raises(ValueError, match="no wave with an export"):
         invocation.plan_layout(plan)
 
 

@@ -1,23 +1,10 @@
 {
  "exact-text": {
-  "tests/test_cdc_per_source_example.py": 2,
-  "tests/test_connection_fields.py": 1,
-  "tests/test_dags.py": 1,
-  "tests/test_dags_from_file.py": 3,
   "tests/test_error_text.py": 3,
-  "tests/test_first_run.py": 4,
-  "tests/test_invocation_config.py": 2,
-  "tests/test_invocation_session.py": 1,
-  "tests/test_message_truth.py": 2,
-  "tests/test_operator_contract.py": 1,
-  "tests/test_operator_logic.py": 3,
-  "tests/test_operators.py": 2,
-  "tests/test_preflight_edges.py": 1,
+  "tests/test_first_run.py": 1,
   "tests/test_slack_alert_text.py": 2,
   "tests/test_source_dag_refusals.py": 2,
-  "tests/test_source_dags.py": 16,
-  "tests/test_sources_file.py": 1,
-  "tests/test_unsearchable_paths.py": 1
+  "tests/test_source_dags.py": 2
  },
  "package-duplicate": {
   "airflow_provider_rivet/operators/base.py | airflow_provider_rivet/operators/run.py": 2

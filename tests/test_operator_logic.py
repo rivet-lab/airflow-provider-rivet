@@ -51,10 +51,7 @@ def test_a_source_the_task_passes_no_connection_for_is_skipped_by_name() -> None
     assert preflight_logic.no_source_entry("SRC") == [
         Check("source", SKIP, "env_from_connections names no `SRC` entry, so the source was not reached")
     ]
-    assert (
-        preflight_logic.no_source_entry("")[0].detail
-        == "env_from_connections names no `source` entry, so the source was not reached"
-    )
+    assert says(preflight_logic.no_source_entry("")[0].detail, "env_from_connections", "`source`")
 
 
 def test_a_connection_of_another_type_is_named_and_skipped() -> None:
@@ -152,7 +149,7 @@ def test_the_folder_checks_name_the_config_folder_and_the_state_folder(tmp_path:
 def test_a_warehouse_refusal_is_the_log_line_that_could_not_confirm_with_a_denial(tmp_path: Path) -> None:
     log = tmp_path / "check.log"
     log.write_text("WARN ok\nWARN could not confirm database `d` exists: HTTP 403 Forbidden\n")
-    assert preflight_logic.warehouse_refusal(log) == "WARN could not confirm database `d` exists: HTTP 403 Forbidden"
+    assert says(preflight_logic.warehouse_refusal(log), "WARN", "database `d`", "HTTP 403")
     for word in ("401", "authentication failed", "forbidden"):
         log.write_text(f"  Could Not Confirm x: {word}  \n")
         assert preflight_logic.warehouse_refusal(log) == f"Could Not Confirm x: {word}"
@@ -596,7 +593,7 @@ def test_a_stop_asked_for_before_the_discovery_starts_none_and_names_the_step(tm
 
     op = _discovering(tmp_path)
     op.on_kill()
-    with pytest.raises(Stopped, match="stopped before rivet init started") as stop:
+    with pytest.raises(Stopped, match="before rivet init started") as stop:
         op._baseline("rivet", {}, tmp_path)
     assert stop.value.step == "init"
 

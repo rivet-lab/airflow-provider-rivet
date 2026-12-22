@@ -206,7 +206,7 @@ def test_an_aws_session_setting_is_refused_with_its_reason(tmp_path: Path, sessi
 
 def test_the_kind_refusals_name_the_connections(tmp_path: Path) -> None:
     twice = refusal(cloud_environment, [conn("a", "aws", login="1"), conn("b", "aws", login="2")], tmp_path)
-    assert said(twice) == "connections `a` and `b` are both aws: one task reads one aws credential"
+    assert says(said(twice), "`a`", "`b`", "aws")
     unknown = refusal(cloud_environment, [conn("h", "http")], tmp_path)
     assert says(said(unknown), "http", "rivet_kind", "conn_type", "azure", "clickhouse", "gcp", "snowflake")
     no_account = refusal(cloud_environment, [conn("sf", "snowflake")], tmp_path)

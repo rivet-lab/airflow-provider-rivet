@@ -114,7 +114,7 @@ def test_the_crashed_record_says_whether_airflow_has_a_try_left(rig: Rig) -> Non
         "airflow_tries_left": True,
         "ledger_problem": None,
     }
-    assert str(exc) == "crashed (orders): rivet was killed by signal 9"
+    assert says(str(exc), "crashed (orders)", "signal 9")
 
 
 def test_a_crash_on_a_pod_keeps_no_ledger_in_the_state_directory(rig: Rig) -> None:

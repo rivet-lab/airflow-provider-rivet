@@ -173,7 +173,7 @@ def test_the_parent_death_signal_asks_prctl_for_sigterm_with_zero_padding(monkey
 
 def test_an_unknown_command_is_named_in_the_error() -> None:
     """invoke 2."""
-    with pytest.raises(ValueError, match=r"^unknown rivet command 'bogus'$"):
+    with pytest.raises(ValueError, match="unknown rivet command 'bogus'"):
         invocation.invoke(Request("bogus", "c", {}), lambda e: None)
 
 

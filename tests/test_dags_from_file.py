@@ -156,7 +156,7 @@ def test_a_config_that_cannot_be_built_leaves_a_dag_whose_one_task_names_why(tmp
 
 
 def test_a_relative_sources_file_is_refused_naming_the_absolute_form(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match=r"rivet_sources.yaml is relative; .*Path\(__file__\).with_name\('rivet_sources.yaml'\)"):
+    with pytest.raises(ValueError, match=r"rivet_sources.yaml is relative"):
         build_dags_from_file("rivet_sources.yaml")
 
 
@@ -190,7 +190,7 @@ def test_a_batch_sources_file_builds_batch_dags(tmp_path: Path) -> None:
 
 def test_a_file_this_reader_refuses_is_an_import_error_naming_the_line(tmp_path: Path) -> None:
     folder = dags_folder(tmp_path, spec=SOURCES_FILE.replace("tls: disable", "tls: off"))
-    with pytest.raises(SourcesFileError, match=r"rivet_sources.yaml:11:8: `defaults.tls`: `off` is not one of"):
+    with pytest.raises(SourcesFileError, match=r"yaml:11:8: `defaults.tls`: `off`"):
         parse(folder)
 
 
@@ -214,7 +214,7 @@ def test_state_database_none_keeps_the_connection_s_own_database(tmp_path: Path)
 
 
 def test_globs_are_given_once(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match=r"init_args set \['--include'\] beside `include`/`exclude`"):
+    with pytest.raises(ValueError, match=r"\['--include'\] beside `include`"):
         build_source_dags(
             ["shop"],
             mode="cdc",

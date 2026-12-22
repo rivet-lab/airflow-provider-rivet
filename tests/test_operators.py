@@ -248,7 +248,7 @@ def test_one_failed_and_one_successful_export_in_one_summary(rig: Rig) -> None:
     assert run[:3] == ["run", "--config", str(rig.copy())] and "--export" not in run
     assert run[3] == "--summary-output" and run[5:] == ["--reconcile", "--json-errors", "--no-notify", "--lock-wait", "600"]
     assert not Path(run[4]).exists(), "the summary file is removed after it is read"
-    assert isinstance(exc, AirflowFailException) and str(exc) == "generic (orders): db error: relation missing"
+    assert isinstance(exc, AirflowFailException) and says(str(exc), "generic (orders)", "relation missing")
     payload = ti.store[("task", "return_value")]
     assert [(u["export"], u["status"], u["rows"]) for u in payload["units"]] == [
         ("users", "success", 500),
@@ -373,7 +373,7 @@ def test_a_plan_without_a_layout_is_a_final_internal_failure_and_a_new_layout_fi
     target = rig.tmp / "pg.plan.json"
     rig.scenario(plan_list=[])
     exc, ti = rig.run(rig.operator(RivetPlanOperator, plan_file=str(target)))
-    assert str(exc) == "internal: rivet plan printed no plan layout"
+    assert says(str(exc), "internal:", "rivet plan printed no plan layout")
     error = {"code": None, "kind": None, "class": "internal", "exit_code": 6, "retryable": False, "action": None}
     payload = ti.store[("task", "return_value")]
     assert isinstance(exc, AirflowFailException) and payload["error"] == error and payload["units"] == [failed_unit(error)]

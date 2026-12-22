@@ -455,6 +455,8 @@ def test_a_quote_left_open_is_refused_where_yaml_found_the_end(tmp_path: Path) -
 def test_a_schema_error_of_a_kind_no_one_worded_is_told_as_the_validator_said_it() -> None:
     from types import SimpleNamespace
 
-    assert error_in_words(SimpleNamespace(validator="uniqueItems", message="['a', 'a'] has non-unique elements")) == (
-        "['a', 'a'] has non-unique elements"
+    assert says(
+        error_in_words(SimpleNamespace(validator="uniqueItems", message="['a', 'a'] has non-unique elements")),
+        "['a', 'a']",
+        "non-unique",
     )

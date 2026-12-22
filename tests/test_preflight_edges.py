@@ -300,7 +300,7 @@ def test_a_checkpoint_in_neither_place_or_in_both_is_not_left_behind(rig: Rig) -
     config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": "s.ckpt"}}]}
     assert check_nothing_left_beside_config(str(rig.config), config, rig.state_dir, False, None) is None
     (origin / "s.ckpt").write_text("old")
-    with pytest.raises(PreflightRefusal, match=r"^\[RIVET_AIRFLOW_CHECKPOINT_BESIDE_CONFIG\] the checkpoint of `s`"):
+    with pytest.raises(PreflightRefusal, match=r"^\[RIVET_AIRFLOW_CHECKPOINT_BESIDE_CONFIG\]"):
         check_nothing_left_beside_config(str(rig.config), config, rig.state_dir, False, None)
     (rig.state_dir / "s.ckpt").write_text("moved")
     assert check_nothing_left_beside_config(str(rig.config), config, rig.state_dir, False, None) is None

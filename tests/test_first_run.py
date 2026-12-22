@@ -185,7 +185,7 @@ def test_a_folder_is_writable_or_created_in_its_nearest_existing_parent(tmp_path
     assert checks.folder("f", later) == Check("f", PASS, f"{tmp_path} is writable; {later} is created there")
     assert not later.exists()
     gone = checks.folder("f", later, must_exist=True)
-    assert gone.status == FAIL and gone.fix == "mount the volume at this path in every Airflow service"
+    assert gone.status == FAIL and says(gone.fix, "mount the volume")
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root writes into a read-only folder")
@@ -629,7 +629,7 @@ def test_a_dataset_away_from_the_bucket_is_a_warning_and_a_missing_one_says_how_
     found = checks.bigquery("p", "d", "EU", client=BigQuery("US"))
     assert [c.status for c in found] == [PASS, WARN] and "the dataset is in US, the bucket in EU" in found[1].detail
     (missing,) = checks.bigquery("p", "d", None, client=BigQuery(None))
-    assert missing.status == FAIL and missing.fix == "bq mk --dataset --location=<the bucket's> p:d"
+    assert missing.status == FAIL and says(missing.fix, "bq mk --dataset", "p:d")
     (denied,) = checks.bigquery("p", "d", None, client=BigQuery("US", ddl_error=PermissionError("403")))
     assert denied.status == FAIL and "roles/bigquery.dataEditor" in denied.fix
 
@@ -1076,7 +1076,7 @@ def test_a_clean_check_log_passes_and_a_warning_about_something_else_does_not_fa
     assert warehouse_refusal(log) is None
     assert warehouse_refusal(tmp_path / "missing.log") is None
     log.write_text("x\nWARN check: could not confirm ClickHouse database `d` exists (HTTP 403 Forbidden)\n")
-    assert warehouse_refusal(log) == "WARN check: could not confirm ClickHouse database `d` exists (HTTP 403 Forbidden)"
+    assert says(warehouse_refusal(log), "WARN check:", "ClickHouse database `d`", "HTTP 403")
 
 
 def test_a_stream_whose_config_names_no_checkpoint_only_warns_of_drift(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
