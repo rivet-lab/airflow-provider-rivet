@@ -55,7 +55,7 @@ When mutants run (`.github/workflows/mutation.yml`, on Linux, through `dev/mutan
 
 | change | what runs | fails when |
 |---|---|---|
-| a pull request changes `airflow_provider_rivet/` code | the mutants of every function it touches | one that mutates a line the pull request changed is not killed (the other survivors of those functions are listed, not failed; a survivor that only rewrites the words of a message is listed, not failed, see below) |
+| a pull request changes `airflow_provider_rivet/` code | the mutants of the lines it changed, in every function it touches except one it only carried to another place unchanged (same name, class, decorators, arguments and body somewhere in the package at the merge base) | one is not killed; a mutant off the changed lines, one in a carried function and one that only rewrites the words of a message is not run, since none of them can fail the gate (see below) |
 | a pull request changes only tests, docs or the harness | nothing | — |
 | a draft pull request | nothing until it is marked ready for review, which starts the run | — |
 | on demand (workflow_dispatch) | the full run | as above |
