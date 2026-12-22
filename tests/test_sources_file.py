@@ -527,3 +527,9 @@ def test_a_project_of_a_load_that_is_not_bigquery_is_not_a_bigquery_project(tmp_
     config = tmp_path / "shop.yaml"
     config.write_text("load: {target: clickhouse, project: p}\nexports: []\n")
     assert "bigquery_project" not in template_settings(config)
+
+
+def test_a_long_shell_line_is_quoted_up_to_sixty_characters() -> None:
+    line = "docker compose up -d " + "x" * 60
+    found = list(_pasted(Path("f"), line + "\n"))
+    assert len(found) == 1 and f"`{line[:60]}`" in found[0] and line[:61] not in found[0]
