@@ -708,16 +708,7 @@ class Leg:
 
     def source_rows(self, stand: Any) -> dict[str, list[dict[str, Any]]]:
         """Every source row of every table, read by DuckDB's postgres scanner."""
-        con = oracle.connect(stand.source_dsn)
-        try:
-            out = {}
-            for table, (_, cols) in self.tables.items():
-                cur = con.execute(f"SELECT {', '.join(cols)} FROM src.public.{table}")
-                names = [d[0] for d in cur.description]
-                out[table] = [dict(zip(names, row, strict=True)) for row in cur.fetchall()]
-            return out
-        finally:
-            con.close()
+        return oracle.postgres_rows(stand.source_dsn, {table: cols for table, (_, cols) in self.tables.items()})
 
     def grade(self, stand: Any, v: Any, name: str, deleted: Mapping[str, int]) -> None:
         """Every warehouse read back by a second client and compared with the source.

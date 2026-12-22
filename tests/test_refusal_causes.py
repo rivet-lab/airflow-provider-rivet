@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CAUSES = ROOT / "docs" / "refusal-causes.yaml"
 PACKAGE = ROOT / "airflow_provider_rivet"
 CELL = re.compile(r"^test: (tests/[\w/]+\.py)::(\w+)$")
-INJECTED = frozenset({"_raising"})
+INJECTED = frozenset({"raising"})
 GENERIC = frozenset({"tests/test_failure_surfaces.py", "tests/test_refusal_codes.py", "tests/test_failure_surface_matrix.py"})
 
 

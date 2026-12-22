@@ -8,7 +8,7 @@
     python dev/mutants_gate.py ratchet DIR           # the ten shard files under DIR, judged against the ratchet
     python dev/mutants_gate.py pr [BASE] --shard D   # the PR gate, one shard
 
-CI runs the shards in parallel: a mutant of a function every test passes through (`_Session.step`) runs the whole
+CI runs the shards in parallel: a mutant of a function every test passes through (`Session.step`) runs the whole
 suite when it survives, so one runner would need most of a day for the package.
 
 A mutant "survives" here when mutmut reports anything but `killed`: `survived`, `no tests`, `timeout`,

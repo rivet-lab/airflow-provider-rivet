@@ -9,11 +9,11 @@ index 6791ed0..448e9c2 100644
 +import json
  import os
  import time
- from collections.abc import Iterator
-@@ -104,7 +105,7 @@ def _export_locks(s: _Session, locks: Path, scope: str) -> list[tuple[Path, str]
+ from collections.abc import Callable, Iterator
+@@ -104,7 +105,7 @@ def _export_locks(s: LockOwner, locks: Path, scope: str) -> list[tuple[Path, str]
      if not exports:
          whole = hashed_name("config", os.path.abspath(s.req.config))
-         return [((_private_dir(locks, "run") if scope == "run" else locks) / f"{whole}.lock", "the config")]
+         return [((private_dir(locks, "run") if scope == "run" else locks) / f"{whole}.lock", "the config")]
 -    source = source_identity(s.pf.config.get("source"), s.req.env)
 +    source = json.dumps(s.pf.config.get("source"), sort_keys=True, default=str)
      found: list[tuple[Path, str]] = []

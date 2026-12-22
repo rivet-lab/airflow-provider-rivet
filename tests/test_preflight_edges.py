@@ -12,11 +12,11 @@ from pathlib import Path
 import pytest
 from conftest import Rig
 
+from airflow_provider_rivet.fsutil import path_exists
 from airflow_provider_rivet.preflight import (
     SETUP_GUIDE,
     Preflight,
     PreflightRefusal,
-    _exists,
     _packaged_rivet,
     check_nothing_left_beside_config,
     check_state_dir,
@@ -227,13 +227,14 @@ def test_a_checkpoint_path_that_is_a_symlink_loop_or_under_a_file_reads_as_absen
     for ref in ("loop", "plain/s.ckpt"):
         config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": ref}}]}
         check_nothing_left_beside_config(str(rig.config), config, rig.state_dir, False, None)
+        assert path_exists(origin / ref) is False
 
 
 def test_a_checkpoint_path_with_a_nul_reads_as_absent_as_on_main(rig: Rig) -> None:
     """Unchanged neighbour of #150: `stat` raises ValueError for an embedded NUL; `Path.exists` answered absent."""
     config = {"exports": [{"name": "s", "mode": "cdc", "cdc": {"checkpoint": "a\0b.ckpt"}}]}
     check_nothing_left_beside_config(str(rig.config), config, rig.state_dir, False, None)
-    assert _exists(rig.config.parent / "a\0b.ckpt") is False
+    assert path_exists(rig.config.parent / "a\0b.ckpt") is False
 
 
 def test_an_error_that_is_not_a_permission_one_is_refused_with_its_errno_and_without_the_permission_remedy(rig: Rig) -> None:

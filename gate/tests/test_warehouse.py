@@ -17,6 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
+from rows import gone, orders
 
 from gate import scenario, warehouse
 from gate.scenario import TABLES, Verdicts
@@ -35,19 +36,10 @@ SOURCE = {
         {"id": 1, "name": "customer 1", "tier": "pro", "updated_at": T0},
         {"id": 2, "name": "customer 2", "tier": "team", "updated_at": T0 + timedelta(seconds=1)},
     ],
-    "gate_orders": [
-        {"id": 1, "customer_id": 2, "amount": Decimal("1.37"), "status": "new", "updated_at": T0},
-        {
-            "id": 2,
-            "customer_id": 3,
-            "amount": Decimal("13.70"),
-            "status": "shipped",
-            "updated_at": T0 + timedelta(microseconds=1),
-        },
-    ],
+    "gate_orders": orders(T0),
 }
 #: A key the source has deleted: the batch view keeps it (an incremental extract cannot see a delete), CDC flags it.
-GONE = {"id": 9, "customer_id": 1, "amount": Decimal("2.00"), "status": "new", "updated_at": T0}
+GONE = gone(T0)
 
 
 def shape(wh: str, row: dict) -> dict:

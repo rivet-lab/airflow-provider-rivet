@@ -33,6 +33,12 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+      - id: arch-guard
+        name: arch_guard (import cycles and layers, private imports, sizes, engine branches, duplicates, weak tests; baseline only shrinks)
+        entry: python3 dev/arch_guard.py --base origin/main
+        language: system
+        pass_filenames: false
+        always_run: true
       - id: pytest
         name: pytest (uv.lock environment)
         entry: uv run --locked pytest -q

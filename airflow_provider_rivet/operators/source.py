@@ -12,7 +12,7 @@ from .._compat import (
     AirflowFailException,
 )
 from ..checks import not_writable, write_probe
-from ..fsutil import _open_private
+from ..fsutil import open_private
 from ..invocation import (
     spawn,
 )
@@ -87,7 +87,7 @@ class _SourceTask(_RivetTask):
             raise Stopped(argv[0])
         output = cwd / f"{argv[0]}.log"
         try:
-            with _open_private(output) as out:
+            with open_private(output) as out:
                 code = spawn([binary, *argv], out, subprocess.STDOUT, env, str(cwd), self._hold)
         except BaseException:
             output.unlink(missing_ok=True)

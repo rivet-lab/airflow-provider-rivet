@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from airflow_provider_rivet import exports
 from airflow_provider_rivet.checks import FAIL, PASS, SKIP, WARN, Check
 from airflow_provider_rivet.operators import config_files, init_logic, preflight_logic
 
@@ -70,7 +71,7 @@ def test_a_mysql_source_is_checked_with_the_tls_mode_the_config_or_the_init_args
         seen.append((conn, server_id, tls))
         return [Check("mysql", PASS, "ok")]
 
-    monkeypatch.setattr(preflight_logic.checks, "mysql_source", mysql_source)
+    monkeypatch.setattr("airflow_provider_rivet.checks.engines.mysql_source", mysql_source)
     conn = SimpleNamespace(conn_type="mysql")
     assert preflight_logic.source_checks(conn, "c", {"source": {"tls": {"mode": "skip"}}}, ["--tls", "off"]) == [
         Check("mysql", PASS, "ok")
@@ -89,10 +90,12 @@ def test_a_mysql_source_is_checked_with_the_tls_mode_the_config_or_the_init_args
 @pytest.mark.parametrize("kind", ["postgres", "postgresql"])
 def test_a_postgres_source_is_checked_with_the_configs_slot(kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[Any] = []
-    monkeypatch.setattr(preflight_logic.checks, "postgres_source", lambda conn, slot: seen.append((conn, slot)) or [])
+    monkeypatch.setattr(
+        "airflow_provider_rivet.checks.engines.postgres_source", lambda conn, slot: seen.append((conn, slot)) or []
+    )
     conn = SimpleNamespace(conn_type=kind)
     assert preflight_logic.source_checks(conn, "c", {"slot": "s1"}, []) == []
-    assert seen == [(conn, preflight_logic.slot_of({"slot": "s1"}))]
+    assert seen == [(conn, exports.slot_of({"slot": "s1"}))]
 
 
 def test_without_a_gcs_bucket_the_staging_check_is_skipped() -> None:

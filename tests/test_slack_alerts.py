@@ -19,7 +19,6 @@ ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "examples" / "rivet_slack_alerts.py"
 WEBHOOK_MODULE = "airflow.providers.slack.hooks.slack_webhook"
 BOT_MODULE = "airflow.providers.slack.hooks.slack"
-PLANTED = "pl4nted-s3cret-value"
 
 
 def unit(code: str | None, cls: str, retryable: bool, export: str = "users", action: str | None = None) -> dict:
@@ -57,17 +56,6 @@ def raised(message: str) -> BaseException:
         raise RuntimeError(message)
     except RuntimeError as exc:
         return exc
-
-
-@pytest.fixture
-def planted() -> Any:
-    """A value registered with Airflow's secrets masker, as a Connection's password is when a task reads it."""
-    try:
-        from airflow.sdk.log import mask_secret
-    except ImportError:
-        from airflow.utils.log.secrets_masker import mask_secret
-    mask_secret(PLANTED)
-    return PLANTED
 
 
 # rivet 04c4a712's `--json-errors` line for a source nobody listens on (a stand's plan.stderr.log, 2026-10-16)

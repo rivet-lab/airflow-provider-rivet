@@ -29,18 +29,18 @@ def mode(path: Path) -> int:
 
 
 def test_a_private_directory_that_exists_with_another_mode_is_tightened_to_0700(tmp_path: Path) -> None:
-    """_private_dir 19: an existing 0701 directory (one bit off) is made 0700."""
+    """private_dir 19: an existing 0701 directory (one bit off) is made 0700."""
     (tmp_path / "a").mkdir(mode=0o701)
     os.chmod(tmp_path / "a", 0o701)
-    assert fsutil._private_dir(tmp_path, "a", "b") == tmp_path / "a" / "b"
+    assert fsutil.private_dir(tmp_path, "a", "b") == tmp_path / "a" / "b"
     assert (mode(tmp_path / "a"), mode(tmp_path / "a" / "b")) == (0o700, 0o700)
 
 
 def test_a_private_directory_that_cannot_be_created_is_refused_with_its_code_and_cause(tmp_path: Path) -> None:
-    """_private_dir 9/10/13/14/15: a file where the directory goes."""
+    """private_dir 9/10/13/14/15: a file where the directory goes."""
     (tmp_path / "f").write_text("")
     with pytest.raises(PreflightRefusal) as refused:
-        fsutil._private_dir(tmp_path, "f", "x")
+        fsutil.private_dir(tmp_path, "f", "x")
     assert refused.value.code == "RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE"
     assert (
         str(refused.value) == f"[RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE] cannot create {tmp_path / 'f' / 'x'}: NotADirectoryError"
@@ -50,7 +50,7 @@ def test_a_private_directory_that_cannot_be_created_is_refused_with_its_code_and
 def test_a_private_directory_that_cannot_be_tightened_is_refused_with_its_code_and_cause(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_private_dir 25-31: another user's 0755 directory cannot be chmod-ed."""
+    """private_dir 25-31: another user's 0755 directory cannot be chmod-ed."""
     (tmp_path / "theirs").mkdir(mode=0o755)
     os.chmod(tmp_path / "theirs", 0o755)
 
@@ -59,7 +59,7 @@ def test_a_private_directory_that_cannot_be_tightened_is_refused_with_its_code_a
 
     monkeypatch.setattr(flow.os, "chmod", chmod)
     with pytest.raises(PreflightRefusal) as refused:
-        fsutil._private_dir(tmp_path, "theirs")
+        fsutil.private_dir(tmp_path, "theirs")
     assert (
         str(refused.value) == f"[RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE] cannot make {tmp_path / 'theirs'} private: PermissionError"
     )
@@ -67,11 +67,11 @@ def test_a_private_directory_that_cannot_be_tightened_is_refused_with_its_code_a
 
 
 def test_a_private_file_is_opened_for_binary_writing_with_mode_0600(tmp_path: Path) -> None:
-    """_open_private 19: the handle writes bytes; an earlier 0644 file of the name becomes 0600."""
+    """open_private 19: the handle writes bytes; an earlier 0644 file of the name becomes 0600."""
     path = tmp_path / "err.log"
     path.write_text("old")
     os.chmod(path, 0o644)
-    with fsutil._open_private(path) as handle:
+    with fsutil.open_private(path) as handle:
         handle.write(b"new")
     assert (path.read_bytes(), mode(path)) == (b"new", 0o600)
 
@@ -79,13 +79,13 @@ def test_a_private_file_is_opened_for_binary_writing_with_mode_0600(tmp_path: Pa
 def test_an_atomic_write_renames_a_hidden_temp_file_from_the_target_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_write_atomic 4-7: the temp file lies beside the target, named `.<name>.*`, so a reader of the directory never
+    """write_atomic 4-7: the temp file lies beside the target, named `.<name>.*`, so a reader of the directory never
     takes a partial copy for the file and the rename never crosses a file system."""
     renamed = []
     replace = os.replace
     monkeypatch.setattr(flow.os, "replace", lambda src, dst: (renamed.append(Path(src)), replace(src, dst)))
     target = tmp_path / "cfg.yaml"
-    assert fsutil._write_atomic(target, b"x") == str(target)
+    assert fsutil.write_atomic(target, b"x") == str(target)
     [src] = renamed
     assert src.parent == tmp_path and src.name.startswith(".cfg.yaml.") and target.read_bytes() == b"x"
 
@@ -162,17 +162,17 @@ def temp_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_the_temp_base_is_this_users_0700_directory_when_it_exists(temp_root: Path) -> None:
-    """_temp_base 13/15/18: our own 0700 directory is used as it is."""
+    """temp_base 13/15/18: our own 0700 directory is used as it is."""
     temp_root.mkdir(mode=0o700)
     os.chmod(temp_root, 0o700)
-    assert fsutil._temp_base() == temp_root
+    assert fsutil.temp_base() == temp_root
 
 
 @pytest.mark.parametrize("shape", ["file", "loose_dir", "other_owner"])
 def test_a_temp_base_name_that_is_not_safely_ours_gives_a_fresh_random_directory(
     temp_root: Path, monkeypatch: pytest.MonkeyPatch, shape: str
 ) -> None:
-    """_temp_base 12/20-22: a file of that name (mode 0700, ours), a 0755 directory, or another user's directory."""
+    """temp_base 12/20-22: a file of that name (mode 0700, ours), a 0755 directory, or another user's directory."""
     if shape == "file":
         temp_root.write_text("")
         os.chmod(temp_root, 0o700)
@@ -186,7 +186,7 @@ def test_a_temp_base_name_that_is_not_safely_ours_gives_a_fresh_random_directory
             "lstat",
             lambda p: SimpleNamespace(st_mode=real(p).st_mode, st_uid=os.getuid() + 1) if Path(p) == temp_root else real(p),
         )
-    fresh = fsutil._temp_base()
+    fresh = fsutil.temp_base()
     assert fresh != temp_root and fresh.parent == temp_root.parent and fresh.name.startswith("rivet-airflow-")
     assert fresh.is_dir() and mode(fresh) == 0o700
 
@@ -200,15 +200,15 @@ def write_plan(path: Path, expires: str) -> Path:
 
 
 def test_a_naive_expiry_is_read_as_utc(tmp_path: Path) -> None:
-    """_unexpired 16/17/18: a time without a zone is UTC, an hour ahead is unexpired, an hour ago expired."""
+    """unexpired 16/17/18: a time without a zone is UTC, an hour ahead is unexpired, an hour ago expired."""
     ahead = (datetime.now(UTC) + timedelta(hours=1)).replace(tzinfo=None).isoformat()
     ago = (datetime.now(UTC) - timedelta(hours=1)).replace(tzinfo=None).isoformat()
-    assert plans._unexpired(write_plan(tmp_path / "a.json", ahead)) is True
-    assert plans._unexpired(write_plan(tmp_path / "b.json", ago)) is False
+    assert plans.unexpired(write_plan(tmp_path / "a.json", ahead)) is True
+    assert plans.unexpired(write_plan(tmp_path / "b.json", ago)) is False
 
 
 def test_a_plan_expiring_this_instant_is_expired(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """_unexpired 19: `expires_at` equal to now is no longer ahead."""
+    """unexpired 19: `expires_at` equal to now is no longer ahead."""
     instant = datetime(2026, 10, 17, 12, 0, tzinfo=UTC)
 
     class Frozen(datetime):
@@ -217,8 +217,8 @@ def test_a_plan_expiring_this_instant_is_expired(tmp_path: Path, monkeypatch: py
             return instant
 
     monkeypatch.setattr(plans, "datetime", Frozen)
-    assert plans._unexpired(write_plan(tmp_path / "p.json", "2026-10-17T12:00:00Z")) is False
-    assert plans._unexpired(write_plan(tmp_path / "q.json", "2026-10-17T12:00:00.000001Z")) is True
+    assert plans.unexpired(write_plan(tmp_path / "p.json", "2026-10-17T12:00:00Z")) is False
+    assert plans.unexpired(write_plan(tmp_path / "q.json", "2026-10-17T12:00:00.000001Z")) is True
 
 
 # --- names ----------------------------------------------------------------------------------------------------------
@@ -261,12 +261,8 @@ def test_a_hashed_name_joins_its_parts_with_two_underscores_and_keeps_80_readabl
 # --- the plan inputs digest -----------------------------------------------------------------------------------------
 
 
-def plan_session(config: Path, exports: list) -> SimpleNamespace:
-    return SimpleNamespace(req=SimpleNamespace(config=str(config)), pf=SimpleNamespace(config={"exports": exports}))
-
-
 def test_the_plan_inputs_digest_is_16_hex_of_length_prefixed_parts(tmp_path: Path) -> None:
-    """_plan_inputs 33/36: SHA-256 over each part with its length in 8 big-endian bytes, 16 hex digits."""
+    """plan_inputs 33/36: SHA-256 over each part with its length in 8 big-endian bytes, 16 hex digits."""
     config = tmp_path / "rivet.yaml"
     config.write_bytes(b"exports: []\n")
     (tmp_path / "q.sql").write_bytes(b"select 1")
@@ -274,17 +270,17 @@ def test_the_plan_inputs_digest_is_16_hex_of_length_prefixed_parts(tmp_path: Pat
     digest = hashlib.sha256()
     for part in (str(config.resolve()).encode(), b"exports: []\n", b"select 1"):
         digest.update(len(part).to_bytes(8, "big") + part)
-    assert plans._plan_inputs(plan_session(config, exports), "orders") == digest.hexdigest()[:16]
+    assert plans.plan_inputs(str(config), {"exports": exports}, "orders") == digest.hexdigest()[:16]
 
 
 def test_an_unreadable_query_file_counts_as_an_empty_one(tmp_path: Path) -> None:
-    """_plan_inputs 24/25: a query file that cannot be read is an empty part, the digest of an empty file."""
+    """plan_inputs 24/25: a query file that cannot be read is an empty part, the digest of an empty file."""
     config = tmp_path / "rivet.yaml"
     config.write_bytes(b"x")
     exports = [{"name": "orders", "query_file": "q.sql"}]
-    missing = plans._plan_inputs(plan_session(config, exports), "orders")
+    missing = plans.plan_inputs(str(config), {"exports": exports}, "orders")
     (tmp_path / "q.sql").write_bytes(b"")
-    assert plans._plan_inputs(plan_session(config, exports), "orders") == missing
+    assert plans.plan_inputs(str(config), {"exports": exports}, "orders") == missing
 
 
 # --- pruning --------------------------------------------------------------------------------------------------------
@@ -300,18 +296,18 @@ def aged(path: Path, body: str, mtime: float) -> Path:
 
 
 def test_pruning_uses_the_given_now_and_keeps_a_file_exactly_at_the_cutoff(tmp_path: Path) -> None:
-    """_prune_stale 4/15: `now` is the given one, not the clock; a file touched exactly STALE_AFTER ago stays."""
+    """prune_stale 4/15: `now` is the given one, not the clock; a file touched exactly STALE_AFTER ago stays."""
     cutoff = NOW - fsutil.STALE_AFTER
     at_cutoff = aged(tmp_path / "crashed" / "a", "[[1, 2]]", cutoff)
     older = aged(tmp_path / "crashed" / "b", "[[1, 2]]", cutoff - 1)
-    plans._prune_stale(tmp_path, now=NOW)
+    plans.prune_stale(tmp_path, now=NOW)
     assert at_cutoff.exists() and not older.exists()
 
 
 def test_pruning_reads_each_kind_by_its_own_rule_and_goes_on_past_a_kept_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_prune_stale 18/24: a crashed file that is not a ledger stays (not read as a plan); after an unexpired plan
+    """prune_stale 18/24: a crashed file that is not a ledger stays (not read as a plan); after an unexpired plan
     the next expired plan is still removed."""
     real = Path.rglob
     monkeypatch.setattr(Path, "rglob", lambda self, pattern: iter(sorted(real(self, pattern))))
@@ -321,12 +317,12 @@ def test_pruning_reads_each_kind_by_its_own_rule_and_goes_on_past_a_kept_file(
     dead = aged(tmp_path / "plans" / "r1" / "b.json", json.dumps({"expires_at": "2001-01-01T00:00:00Z"}), old)
     dead2 = aged(tmp_path / "plans" / "r1" / "c.json", json.dumps({"expires_at": "2001-01-01T00:00:00Z"}), old)
     ledger = aged(tmp_path / "crashed" / "y", "[[1, 2]]", old)
-    plans._prune_stale(tmp_path, now=NOW)
+    plans.prune_stale(tmp_path, now=NOW)
     assert not_ledger.exists() and live.exists() and not dead.exists() and not dead2.exists() and not ledger.exists()
 
 
 def test_a_run_folder_is_removed_only_when_it_was_idle_before_the_pass(tmp_path: Path) -> None:
-    """_prune_stale / _idle_folders: an empty folder touched within STALE_AFTER is a live run's (a task made it and plans
+    """prune_stale / idle_folders: an empty folder touched within STALE_AFTER is a live run's (a task made it and plans
     into it next); an idle one, and one whose last expired artifact this pass removes, go; a file among them stays."""
     old = NOW - fsutil.STALE_AFTER - 10
     plan_dir = tmp_path / "plans"
@@ -340,31 +336,31 @@ def test_a_run_folder_is_removed_only_when_it_was_idle_before_the_pass(tmp_path:
     for folder in (idle, emptied, crashed_dir):
         os.utime(folder, (old, old))
     os.utime(fresh, (NOW, NOW))
-    plans._prune_stale(tmp_path, now=NOW)
+    plans.prune_stale(tmp_path, now=NOW)
     assert fresh.is_dir() and not idle.exists() and not emptied.exists() and (plan_dir / "stray").exists()
     assert crashed_dir.is_dir()
 
 
 def test_a_folder_exactly_at_the_cutoff_is_still_live(tmp_path: Path) -> None:
-    """_idle_folders: the same boundary as a file's."""
+    """idle_folders: the same boundary as a file's."""
     folder = tmp_path / "plans" / "r"
     folder.mkdir(parents=True)
     cutoff = NOW - fsutil.STALE_AFTER
     os.utime(folder, (cutoff, cutoff))
-    plans._prune_stale(tmp_path, now=NOW)
+    plans.prune_stale(tmp_path, now=NOW)
     assert folder.is_dir()
     os.utime(folder, (cutoff - 1, cutoff - 1))
-    plans._prune_stale(tmp_path, now=NOW)
+    plans.prune_stale(tmp_path, now=NOW)
     assert not folder.exists()
 
 
 def test_a_plans_folder_that_cannot_be_listed_leaves_every_run_folder_alone(tmp_path: Path) -> None:
-    """_idle_folders: no folder list, no removal, no error."""
-    assert fsutil._idle_folders(tmp_path / "missing", NOW) == []
+    """idle_folders: no folder list, no removal, no error."""
+    assert fsutil.idle_folders(tmp_path / "missing", NOW) == []
 
 
 def test_a_kind_that_cannot_be_listed_does_not_stop_the_other_kind_from_being_pruned(tmp_path: Path) -> None:
-    """_prune_stale 16: listing `plans` fails; the old crashed ledger is still removed."""
+    """prune_stale 16: listing `plans` fails; the old crashed ledger is still removed."""
 
     class Unlistable(type(tmp_path)):  # type: ignore[misc]
         def rglob(self, pattern: str, **kwargs: object):  # type: ignore[override]
@@ -373,7 +369,7 @@ def test_a_kind_that_cannot_be_listed_does_not_stop_the_other_kind_from_being_pr
             return super().rglob(pattern, **kwargs)
 
     ledger = aged(tmp_path / "crashed" / "l", "[[1, 2]]", NOW - fsutil.STALE_AFTER - 10)
-    plans._prune_stale(Unlistable(tmp_path), now=NOW)
+    plans.prune_stale(Unlistable(tmp_path), now=NOW)
     assert not ledger.exists()
 
 
@@ -389,9 +385,9 @@ def test_entries_that_are_not_a_list_are_dropped_and_recorded() -> None:
 
 def test_tightening_a_file_rivet_did_not_write_is_left_to_the_step_that_reads_it(tmp_path: Path) -> None:
     """A missing artifact is not an error here: the step that reads it reports it."""
-    from airflow_provider_rivet.fsutil import _tighten
+    from airflow_provider_rivet.fsutil import tighten
 
-    _tighten(tmp_path / "absent.json")
+    tighten(tmp_path / "absent.json")
     (tmp_path / "plan.json").write_text("{}")
-    _tighten(tmp_path / "plan.json")
+    tighten(tmp_path / "plan.json")
     assert (tmp_path / "plan.json").stat().st_mode & 0o777 == 0o600
