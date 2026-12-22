@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from urllib.parse import unquote, urlsplit
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -26,12 +27,10 @@ def test_the_url_holds_the_host_and_the_credentials_or_refuses_the_host(
         conn_id="c", conn_type="postgres", host=host, login=login, password=password, port=port, schema="app", extra_dejson={}
     )
     if any(char in host for char in DANGEROUS):
-        try:
+        with pytest.raises(PreflightRefusal) as refusal:
             connection_url(conn)
-        except PreflightRefusal as refusal:
-            assert refusal.code == UNSUPPORTED
-            return
-        raise AssertionError(f"host {host!r} holds a URL delimiter and was not refused")
+        assert refusal.value.code == UNSUPPORTED
+        return
     parts = urlsplit(connection_url(conn))
     assert parts.hostname == host.lower()
     assert (parts.port or None) == port

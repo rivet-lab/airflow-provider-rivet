@@ -260,7 +260,7 @@ class TaskLog:
         what = f": {', '.join(counts)}" if counts else ""
         return f"{head} OK{what} in {took}{run}"
 
-    def _failure(
+    def _failure(  # noqa: PLR0913
         self,
         head: str,
         error: dict[str, Any],

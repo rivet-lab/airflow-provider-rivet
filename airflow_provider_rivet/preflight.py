@@ -299,7 +299,7 @@ def _refuse_pod(kind: str, is_cdc: bool) -> None:
         )
 
 
-def _prepare_local_state(
+def _prepare_local_state(  # noqa: PLR0913
     result: Preflight,
     *,
     config_path: str,
@@ -336,7 +336,7 @@ def _prepare_local_state(
     result.warnings.append(("sqlite_single_host", f"SQLite state in {state_db}: this setup is single-host; see {SETUP_GUIDE}"))
 
 
-def run_preflight(
+def run_preflight(  # noqa: PLR0913
     *,
     rivet_bin: str,
     config_path: str,

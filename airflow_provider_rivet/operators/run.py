@@ -70,7 +70,7 @@ class RivetBaseOperator(_RivetTask):
         "cwd",
     )
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         *,
         config: str,

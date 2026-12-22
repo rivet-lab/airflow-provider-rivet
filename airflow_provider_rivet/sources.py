@@ -288,7 +288,7 @@ def _position(mark: yaml.Mark | None) -> tuple[int, int]:
     return (mark.line + 1, mark.column + 1) if mark else (1, 1)
 
 
-def _said(error: Any) -> str:
+def _said(error: Any) -> str:  # noqa: PLR0911
     """A schema error in words an operator reads."""
     kind = error.validator
     if kind == "required":
