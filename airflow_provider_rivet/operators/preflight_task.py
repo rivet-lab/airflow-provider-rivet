@@ -13,12 +13,14 @@ from ..connections import (
     database_ref,
 )
 from ..exports import checkpoints, entries_of, mode_of, name_of
+from ..fsutil import path_exists
 from ..invocation import (
     spawn,
 )
+from ..jsonio import json_of
 from ..locks import Stopped
-from ..preflight import STATE_URL_ENV, PreflightRefusal, _exists, read_config
-from ..reading import _json_of
+from ..preflight import STATE_URL_ENV, read_config
+from ..refusal import PreflightRefusal
 from .config_files import config_present, make_shared_folder
 from .preflight_logic import (
     binary_checks,
@@ -90,7 +92,7 @@ class RivetPreflightOperator(_SourceTask):
                 out.append(self._baseline(binary, env, state_dir))
         marks = checkpoints(doc, state_dir)
         unmarked = any(mode_of(e) == "cdc" and name_of(e) not in marks for e in entries_of(doc))
-        started = unmarked or any(_exists(path) for path in marks.values())
+        started = unmarked or any(path_exists(path) for path in marks.values())
         if doc:
             out.append(Check("bucket and dataset", SKIP, "the config exists; the preflight before `init` wrote to them"))
             out.append(self._drift(doc, started))
@@ -133,7 +135,7 @@ class RivetPreflightOperator(_SourceTask):
             make_shared_folder(work)
             with found.open("w") as out, err.open("w") as log:
                 code = spawn([binary, *argv], out, log, env, str(work), self._hold)
-            doc = _json_of(found.read_bytes()) if code == 0 else None
+            doc = json_of(found.read_bytes()) if code == 0 else None
             lines = err.read_text(errors="replace").splitlines()
         except OSError as exc:
             return Check(

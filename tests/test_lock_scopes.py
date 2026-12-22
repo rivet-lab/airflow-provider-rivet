@@ -43,9 +43,9 @@ def scope_session(
 
 def holds(s: SimpleNamespace, other: SimpleNamespace) -> bool:
     """True when `other` is Busy while `s` holds its locks."""
-    with locks._export_lock(s):
+    with locks.export_lock(s):
         try:
-            with locks._export_lock(other):
+            with locks.export_lock(other):
                 return False
         except Busy:
             return True
@@ -130,8 +130,8 @@ def test_a_run_lock_and_its_busy_text_carry_no_part_of_the_source_url(tmp_path: 
     events: list[dict] = []
     held, waiting = (scope_session(tmp_path, "run", "orders", source=source) for _ in range(2))
     held.emit = waiting.emit = events.append
-    with locks._export_lock(held):
-        with pytest.raises(Busy, match="stayed held for 0 s") as busy, locks._export_lock(waiting):
+    with locks.export_lock(held):
+        with pytest.raises(Busy, match="stayed held for 0 s") as busy, locks.export_lock(waiting):
             pass
     text = (str(busy.value) + json.dumps(events)).replace(str(tmp_path), "").lower()
     names = " ".join(p.name for p, _ in locks._lock_paths(held)).lower()
@@ -279,7 +279,7 @@ def test_a_source_that_names_no_url_env_reads_no_environment_variable() -> None:
     assert source_identity({"type": "postgres", "url_file": "/run/url"}, _NamedOnly()) == "postgres:url_file=/run/url"
 
 
-def real_session(tmp_path: Path, command: str, export: str | None, table: str | None) -> session._Session:
+def real_session(tmp_path: Path, command: str, export: str | None, table: str | None) -> session.Session:
     config = tmp_path / "rivet.yaml"
     config.write_text("")
     (tmp_path / "state").mkdir(exist_ok=True)
@@ -290,7 +290,7 @@ def real_session(tmp_path: Path, command: str, export: str | None, table: str | 
     request = Request(
         command, str(config), {}, export=export, table=table, label=("dag", "run", "task", 1), log_keep=None, lock_wait=0
     )
-    return session._Session(request, pf, lambda e: None, None)  # type: ignore[arg-type]
+    return session.Session(request, pf, lambda e: None, None)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("command", ["load", "compact"])

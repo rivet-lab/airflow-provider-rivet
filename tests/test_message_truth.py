@@ -27,7 +27,7 @@ from airflow_provider_rivet.operators import (
     RivetLoadOperator,
     RivetRunOperator,
 )
-from airflow_provider_rivet.reading import Reading, _Step
+from airflow_provider_rivet.reading import Reading, Step
 
 REASON = "no new rows since cursor 'updated_at'"
 
@@ -56,7 +56,7 @@ def test_the_skip_reason_of_a_run_entry_reaches_the_payload_and_the_headline(
 def test_the_contract_fixture_of_a_skipped_run_entry_is_read_through_run_units() -> None:
     """tests/fixtures/scheduler/run_entry_skipped.json is rivet's own entry: every field the package reads is read."""
     entry = fixture("run_entry_skipped.json")
-    unit = Reading(set(), {}, "run").run_units(_Step(0, None, None), {"per_export": [entry]}, None, "countries")[0]
+    unit = Reading(set(), {}, "run").run_units(Step(0, None, None), {"per_export": [entry]}, None, "countries")[0]
     assert (unit.status, unit.skip_reason) == ("skipped", entry["skip_reason"])
 
 
@@ -188,43 +188,54 @@ def render(events: list[dict[str, Any]], payload: dict[str, Any], clock_ticks: l
         tasklog.clock = original
 
 
-def test_the_busy_headline_names_the_lock_that_timed_out_not_the_first_one_waited_for() -> None:
+COUNTRIES, USERS = "export `countries` of the config", "export `users` of the config"
+
+
+@pytest.mark.parametrize(
+    ("events", "stops", "held"),
+    [
+        pytest.param(
+            [wait(COUNTRIES), acquired(COUNTRIES, 0.3), wait(USERS)],
+            [0.0, 2.0],
+            "export `users` of the config stayed held for 1 s",
+            id="the lock that timed out, not the first one waited for",
+        ),
+        pytest.param([wait("export `users`", 5)], [0.0, 5.0], "export `users` stayed held for 5 s", id="one lock"),
+    ],
+)
+def test_the_busy_headline_names_the_lock_that_timed_out(events: list, stops: list[float], held: str) -> None:
     """A run of the whole config takes one lock per export: `countries` was held for a while and released, `users` stayed
-    held. The exception names `users`; the headline named `countries`, which was free."""
-    events = [wait("export `countries` of the config"), acquired("export `countries` of the config", 0.3)]
-    events.append(wait("export `users` of the config"))
+    held. The headline names `users`, the lock that stayed held."""
     payload = {"command": "run", "decision": "retry", "busy": "RIVET_AIRFLOW_EXPORT_BUSY", "units": []}
-    (level, text), *_ = render(events, payload, [0.0, 2.0])
+    (level, text), *_ = render(events, payload, stops)
     assert level == logging.WARNING
     assert text == (
-        "rivet run → BUSY [RIVET_AIRFLOW_EXPORT_BUSY]: the lock of export `users` of the config stayed held for 1 s; "
-        "rivet was not started, Airflow retries it (try 1 of 3)"
+        f"rivet run → BUSY [RIVET_AIRFLOW_EXPORT_BUSY]: the lock of {held}; rivet was not started, Airflow retries it (try 1 of 3)"
     )
 
 
-def test_the_busy_headline_of_one_lock_is_unchanged() -> None:
-    payload = {"command": "run", "decision": "retry", "busy": "RIVET_AIRFLOW_EXPORT_BUSY", "units": []}
-    (_, text), *_ = render([wait("export `users`", 5)], payload, [0.0, 5.0])
-    assert text == (
-        "rivet run → BUSY [RIVET_AIRFLOW_EXPORT_BUSY]: the lock of export `users` stayed held for 5 s; "
-        "rivet was not started, Airflow retries it (try 1 of 3)"
-    )
-
-
-def test_the_success_headline_counts_the_wait_for_every_lock_it_took() -> None:
-    """`countries` released after 0.9 s and `users` after 1.5 s: 2.4 s of the 4.1 s task was waiting, not work."""
-    one, two = "export `countries` of the config", "export `users` of the config"
-    events = [wait(one, 10), acquired(one, 0.9), wait(two, 10), acquired(two, 1.5)]
+@pytest.mark.parametrize(
+    ("events", "end", "text"),
+    [
+        pytest.param(
+            [wait(COUNTRIES, 10), acquired(COUNTRIES, 0.9), wait(USERS, 10), acquired(USERS, 1.5)],
+            4.1,
+            f"1 row in 1.7 s, after 2.4 s waiting for 2 locks ({COUNTRIES}, {USERS})",
+            id="two locks: the wait of both is counted",
+        ),
+        pytest.param(
+            [wait("export `countries`", 10), acquired("export `countries`", 0.9)],
+            4.0,
+            "1 row in 3.1 s, after 0.9 s waiting for the lock of export `countries`",
+            id="one lock",
+        ),
+    ],
+)
+def test_the_success_headline_counts_the_wait_for_every_lock_it_took(events: list, end: float, text: str) -> None:
+    """Two locks released after 0.9 s and 1.5 s: 2.4 s of the 4.1 s task was waiting, not work."""
     payload = {"command": "run", "decision": "success", "units": [{"export": "countries", "status": "success", "rows": 1}]}
-    (_, text), *_ = render(events, payload, [0.0, 4.1])
-    assert text == f"rivet run → OK: 1 row in 1.7 s, after 2.4 s waiting for 2 locks ({one}, {two})"
-
-
-def test_the_success_headline_of_one_lock_is_unchanged() -> None:
-    one = "export `countries`"
-    payload = {"command": "run", "decision": "success", "units": [{"export": "countries", "status": "success", "rows": 1}]}
-    (_, text), *_ = render([wait(one, 10), acquired(one, 0.9)], payload, [0.0, 4.0])
-    assert text == "rivet run → OK: 1 row in 3.1 s, after 0.9 s waiting for the lock of export `countries`"
+    (_, headline), *_ = render(events, payload, [0.0, end])
+    assert headline == f"rivet run → OK: {text}"
 
 
 # --- a stop before rivet starts names a rivet subcommand ---------------------------------------------------------------

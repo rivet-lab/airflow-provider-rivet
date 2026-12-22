@@ -1,12 +1,11 @@
 """Reading what one rivet process returned: its error line and result file, into units, recording each degradation.
 
-Nothing here starts a process or touches the state directory: `invocation` runs rivet and hands over a finished `_Step`
+Nothing here starts a process or touches the state directory: `invocation` runs rivet and hands over a finished `Step`
 and the result document; `Reading` judges them against ADR-0039 and keeps the degradations it met.
 """
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -14,8 +13,8 @@ from typing import Any
 
 from . import _yaml
 from .exports import entry_named, load_mode
+from .jsonio import json_of
 from .result import DIGEST_COUNTS, DIGEST_KEYS, STATUSES, ErrorObject, UnitResult, error_from_exit, error_from_line
-from .stderr import JSON_ERRORS
 
 # The `load:` keys that hold where a warehouse's tables are created, outermost first (rivet's src/config/load.rs).
 TARGET_CONTAINER = {"bigquery": ("project", "dataset"), "snowflake": ("database", "schema"), "clickhouse": ("database",)}
@@ -25,21 +24,13 @@ EXIT_ZERO = error_from_exit(0, None)
 
 
 @dataclass
-class _Step:
+class Step:
     """One finished rivet process."""
 
     exit_status: int | None
     signal: int | None
     line: dict[str, Any] | None
     broken: bool = False
-
-
-def _json_of(raw: str | bytes) -> Any:
-    """The JSON document of some text or bytes, `None` when they are not one (not UTF-8 included)."""
-    try:
-        return json.loads(raw)
-    except JSON_ERRORS:
-        return None
 
 
 def config_target(config: Mapping[str, Any], cmd: str, export: str | None, table: str | None) -> tuple[str | None, str | None]:
@@ -83,7 +74,7 @@ class Reading:
         self.degraded.add("result_malformed")
         return "failed"
 
-    def classify(self, step: _Step) -> ErrorObject | None:
+    def classify(self, step: Step) -> ErrorObject | None:
         """The process-level error object: read when rivet printed a well-formed one, built from the exit when not."""
         if step.signal is None and step.exit_status == 0:
             return None
@@ -96,13 +87,13 @@ class Reading:
             self.degraded.add("result_malformed")
         return error_from_exit(step.exit_status, step.signal)
 
-    def result_file(self, path: Path, step: _Step) -> Any:
+    def result_file(self, path: Path, step: Step) -> Any:
         """A `--summary-output` file rivet was asked for; on exit 0 an absent or non-JSON one is recorded (D18)."""
         try:
             raw: bytes | None = path.read_bytes()
         except OSError:
             raw = None
-        doc = None if raw is None else _json_of(raw)
+        doc = None if raw is None else json_of(raw)
         if step.signal is None and step.exit_status == 0:
             if raw is None:
                 self.degraded.add("result_missing")
@@ -120,7 +111,7 @@ class Reading:
         return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
 
     def unit_error(
-        self, step: _Step, error: ErrorObject | None, own: Any, export: str | None, table: str | None, said: Any = None
+        self, step: Step, error: ErrorObject | None, own: Any, export: str | None, table: str | None, said: Any = None
     ) -> ErrorObject:
         """A failed unit's object: its own, its `failures[]` entry, or the process-level one (recorded): rivet's printed
         object, else the exit's, else (exit 0) `EXIT_ZERO`; the process-level one speaks with the unit's own `said`
@@ -147,7 +138,7 @@ class Reading:
             self.degraded.discard("per_unit_error")
         return units
 
-    def run_units(self, step: _Step, summary: Any, error: ErrorObject | None, export: str | None) -> list[UnitResult]:
+    def run_units(self, step: Step, summary: Any, error: ErrorObject | None, export: str | None) -> list[UnitResult]:
         """Units of a `run` / `apply` process, from its summary file when it wrote one."""
         entries = self.entries(summary, "per_export")
         if not entries:
@@ -177,7 +168,7 @@ class Reading:
         return self.settled(units)
 
     def load_units(
-        self, step: _Step, doc: Any, error: ErrorObject | None, export: str | None, table: str | None
+        self, step: Step, doc: Any, error: ErrorObject | None, export: str | None, table: str | None
     ) -> list[UnitResult]:
         """Units of a `load` / `compact` process: one per `per_table` entry of its result (the asked table only), or the
         one the task asked for when the result has none."""

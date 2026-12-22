@@ -133,8 +133,14 @@ def test_exit_101_is_internal_and_not_retried(rig: Rig) -> None:
 @pytest.mark.parametrize("status", [1, 3, 4, 6])
 def test_exits_1_3_4_6_fail_without_retry(rig: Rig, status: int) -> None:
     rig.scenario(apply={"exit": status, "line": {"error": "boom", "exit_class": status}})
-    exc, _ = rig.run(rig.operator(RivetApplyOperator, export="orders"))
-    assert isinstance(exc, AirflowFailException)
+    exc, ti = rig.run(rig.operator(RivetApplyOperator, export="orders"))
+    error = ti.store[("task", "return_value")]["error"]
+    assert type(exc) is AirflowFailException
+    assert (error["class"], error["exit_code"], error["retryable"]) == (
+        {1: "generic", 3: "data_integrity", 4: "schema_drift", 6: "internal"}[status],
+        status,
+        False,
+    )
 
 
 def test_a_kill_is_retried_once_under_its_own_budget_across_tries(rig: Rig) -> None:
@@ -405,7 +411,7 @@ FAILURE |= {"exit_code": 5, "retryable": False, "action": None}
 )
 def test_a_failed_tables_error_is_its_own_entry_in_failures(rig: Rig, own: object, failures: list, malformed: bool) -> None:
     """A row without a readable error takes the `failures[]` entry of its own export AND table; anything unreadable
-    on the way is recorded as `result_malformed` (mutants _Session.unit_error 8, 14-15, 22-23, 30-31)."""
+    on the way is recorded as `result_malformed` (mutants Session.unit_error 8, 14-15, 22-23, 30-31)."""
     line = {"error": "x", "exit_class": 5, "class": "refusal", "retryable": False, "exit_code": 5, "failures": failures}
     rig.scenario(load={"exit": 5, "line": line, "summary": {"run_id": "r", "per_table": [{**ROW, "error": own}]}})
     _, ti = rig.run(rig.operator(RivetLoadOperator, export="events", table="events"))
@@ -1129,8 +1135,8 @@ def test_the_scratch_files_of_two_tries_tasks_or_runs_are_separate_files(rig: Ri
 def test_the_plan_scratch_file_is_not_shared_by_two_dags_refreshing_one_layout_file(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    opened, real = [], fsutil._open_private
-    monkeypatch.setattr(session, "_open_private", lambda path: (opened.append(Path(path)), real(path))[1])
+    opened, real = [], fsutil.open_private
+    monkeypatch.setattr(session, "open_private", lambda path: (opened.append(Path(path)), real(path))[1])
     campaign = {"waves": [{"wave": 1, "exports": ["orders", "users"]}], "ordered_exports": []}
     rig.scenario(plan_list=[{"export_name": n, "prioritization": {"campaign": campaign}} for n in ("orders", "users")])
     target = rig.tmp / "pg.plan.json"
@@ -1172,11 +1178,11 @@ def test_pruning_removes_only_this_tasks_own_files_and_never_an_older_layouts(ri
 
 def test_an_unchanged_config_copy_is_not_replaced_while_another_task_may_read_it(tmp_path: Path) -> None:
     target = tmp_path / "copy.yaml"
-    fsutil._write_atomic(target, b"a: 1\n")
+    fsutil.write_atomic(target, b"a: 1\n")
     inode = target.stat().st_ino
-    fsutil._write_atomic(target, b"a: 1\n")
+    fsutil.write_atomic(target, b"a: 1\n")
     assert target.stat().st_ino == inode, "the same bytes were renamed over the file a parallel task reads"
-    fsutil._write_atomic(target, b"a: 2\n")
+    fsutil.write_atomic(target, b"a: 2\n")
     assert target.read_bytes() == b"a: 2\n" and oct(target.stat().st_mode & 0o777) == "0o600"
 
 

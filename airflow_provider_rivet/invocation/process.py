@@ -47,7 +47,7 @@ def _parent_death_signal() -> Callable[[], None] | None:
     return arm
 
 
-def spawn(
+def spawn(  # noqa: PLR0913
     argv: list[str], out: Any, err: Any, env: Mapping[str, str], cwd: str, on_process: Callable | None, pass_fds: tuple = ()
 ) -> int:
     """Run one process to its end and return its exit code (negative: the signal). `on_process` gets it as `Running`, so

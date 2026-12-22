@@ -8,15 +8,16 @@ from pathlib import Path
 from ..fsutil import (
     CRASHED,
     WORK,
-    _private_dir,
-    _write_atomic,
+    path_exists,
+    private_dir,
+    write_atomic,
 )
 from ..names import path_name
-from ..preflight import PreflightRefusal, _exists
+from ..refusal import PreflightRefusal
 
 
 def crashed_ledger(state_dir: str | Path, dag_id: str, run_id: str, task_part: str) -> Path:
-    """The crashed-retry ledger of one task of one DAG run, in the DAG's work folder where `_prune_stale` finds it."""
+    """The crashed-retry ledger of one task of one DAG run, in the DAG's work folder where `prune_stale` finds it."""
     return Path(state_dir) / WORK / path_name(dag_id) / CRASHED / f"{path_name(run_id, task_part)}.json"
 
 
@@ -25,8 +26,8 @@ def crashed_retry_allowed(ledger: Path | None, try_number: int, max_tries: int, 
     if ledger is None:
         return try_number <= budget, None
     try:
-        _private_dir(ledger.parent.parent, ledger.parent.name)
-        seen = json.loads(ledger.read_text()) if _exists(ledger) else []
+        private_dir(ledger.parent.parent, ledger.parent.name)
+        seen = json.loads(ledger.read_text()) if path_exists(ledger) else []
     except (OSError, PreflightRefusal) as exc:
         return False, f"crashed ledger {ledger} cannot be written ({type(exc).__name__}): no crash retry is granted"
     except ValueError:
@@ -36,7 +37,7 @@ def crashed_retry_allowed(ledger: Path | None, try_number: int, max_tries: int, 
         return False, f"crashed ledger {ledger} is unreadable: no crash retry is granted until it is deleted"
     earlier = [t for t, series in seen if series == max_tries and t < try_number]
     try:
-        _write_atomic(ledger, json.dumps(sorted({*map(tuple, seen), (try_number, max_tries)})).encode())
+        write_atomic(ledger, json.dumps(sorted({*map(tuple, seen), (try_number, max_tries)})).encode())
     except OSError as exc:
         return False, f"crashed ledger {ledger} cannot be written ({type(exc).__name__}): no crash retry is granted"
     return len(earlier) < budget, None

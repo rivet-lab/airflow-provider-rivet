@@ -9,22 +9,22 @@ from typing import Any
 
 from .. import _yaml
 from ..events import Event
-from ..fsutil import _open_private, _write_atomic
-from ..locks import Stopped, _query_files_lock
+from ..fsutil import open_private, write_atomic
+from ..locks import Stopped, query_files_lock
 from ..names import hashed_name, path_name
 from ..preflight import Preflight
-from ..reading import Reading, _Step
+from ..reading import Reading, Step
 from ..result import ErrorObject, UnitResult, worst
 from ..stderr import Follower, tail_lines
-from .errorline import _error_line, _has_broken_object
+from .errorline import has_broken_object, last_error_line
 from .lockset import LockSet
 from .model import Emit, Outcome, Request
 from .process import spawn
-from .queryfiles import _copy_query_files, _query_refs, copy_name
+from .queryfiles import copy_name, copy_query_files, query_refs
 from .workspace import Workspace
 
 
-class _Session:
+class Session:
     """One task's invocation: its preflight result, working files and collected degradations."""
 
     def __init__(
@@ -52,7 +52,7 @@ class _Session:
 
     @property
     def lock_fds(self) -> tuple[int, ...]:
-        """The locks `_export_lock` holds; every step passes them to rivet."""
+        """The locks `export_lock` holds; every step passes them to rivet."""
         return self.locks.fds
 
     @lock_fds.setter
@@ -95,10 +95,10 @@ class _Session:
         target_dir = self.pf.state_dir
         if target_dir is None or source.parent == target_dir.resolve():
             return str(source)
-        if _query_refs(self.pf.config):
-            with _query_files_lock(self, target_dir):
-                _copy_query_files(self.pf.config, source, named, target_dir, self.req.export)
-        return _write_atomic(target_dir / copy_name(named), source.read_bytes())
+        if query_refs(self.pf.config):
+            with query_files_lock(self, target_dir):
+                copy_query_files(self.pf.config, source, named, target_dir, self.req.export)
+        return write_atomic(target_dir / copy_name(named), source.read_bytes())
 
     def globals_for(self) -> list[str]:
         """The global flags of every rivet step (rivet >= 0.32.2 has all three on every subcommand)."""
@@ -107,7 +107,7 @@ class _Session:
             flags.append("--no-notify")
         return [*flags, "--lock-wait", str(self.req.lock_wait)]
 
-    def step(self, name: str, argv: list[str], stdout_to: Path | None = None) -> _Step:
+    def step(self, name: str, argv: list[str], stdout_to: Path | None = None) -> Step:
         """Run one rivet process with stdout and stderr sent to private files, and read its error line.
 
         A stop Airflow requested before this step raises `Stopped` instead of starting rivet: on Airflow 3 the SIGTERM
@@ -121,7 +121,7 @@ class _Session:
         stdout_path = stdout_to or self.logs / f"{self.log_name}.{name}.stdout.log"
         self.emit({"event": Event.START, "step": name, "argv": _yaml.redacted_argv(argv), "stderr_path": str(stderr_path)})
         cwd = self.req.cwd or str(Path(self.req.config).resolve().parent)
-        with _open_private(stdout_path) as out, _open_private(stderr_path) as err, self._follow(name, stderr_path):
+        with open_private(stdout_path) as out, open_private(stderr_path) as err, self._follow(name, stderr_path):
             code = spawn(argv, out, err, self.req.env, cwd, self.on_process, self.lock_fds)
         self.emit(
             {
@@ -134,7 +134,7 @@ class _Session:
         self.stderr_path = str(stderr_path)
         lines, truncated = tail_lines(stderr_path)
         signal = -code if code < 0 else None
-        return _Step(None if signal else code, signal, _error_line(lines), truncated or _has_broken_object(lines))
+        return Step(None if signal else code, signal, last_error_line(lines), truncated or has_broken_object(lines))
 
     def _follow(self, name: str, stderr_path: Path) -> Follower:
         """The follower of a step's stderr: its lines when the task streams them, and a heartbeat every `progress_every` s."""
@@ -156,7 +156,7 @@ class _Session:
 
         return Follower(stderr_path, line if self.req.stream_stderr else None, beat, self.req.progress_every)
 
-    def step_with_result(self, name: str, argv: list[str], result: Path) -> tuple[_Step, ErrorObject | None, Any]:
+    def step_with_result(self, name: str, argv: list[str], result: Path) -> tuple[Step, ErrorObject | None, Any]:
         """Run a step asked to write `result`, classify its exit and read the file (removed by `close`)."""
         self.own(result)
         step = self.step(name, argv)
@@ -164,7 +164,7 @@ class _Session:
         doc = self.read.result_file(result, step)
         return step, error, doc
 
-    def outcome(self, step: _Step, units: list[UnitResult], error: ErrorObject | None) -> Outcome:
+    def outcome(self, step: Step, units: list[UnitResult], error: ErrorObject | None) -> Outcome:
         """Assemble the task's result and log one structured line per unit; a failed unit fails the task."""
         failed = [u.error for u in units if u.status == "failed" and u.error is not None]
         if error is None and failed:

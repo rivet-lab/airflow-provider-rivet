@@ -8,13 +8,13 @@ from __future__ import annotations
 
 import copy
 import json
-from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import yaml
+from rows import gone, orders
 from test_stand_hygiene import Loader, compose_view, laid_out, written_specs
 
 from gate import __main__ as gate_main
@@ -377,18 +377,9 @@ def test_a_part_dropped_from_the_bucket_fails_the_delta(con, tmp_path: Path, mon
 
 SOURCE = {
     "gate_customers": [{"id": 1, "name": "c1", "tier": "pro", "updated_at": T0}],
-    "gate_orders": [
-        {"id": 1, "customer_id": 2, "amount": Decimal("1.37"), "status": "new", "updated_at": T0},
-        {
-            "id": 2,
-            "customer_id": 3,
-            "amount": Decimal("13.70"),
-            "status": "shipped",
-            "updated_at": T0 + timedelta(microseconds=1),
-        },
-    ],
+    "gate_orders": orders(T0),
 }
-GONE = {"id": 9, "customer_id": 1, "amount": Decimal("2.00"), "status": "new", "updated_at": T0}
+GONE = gone(T0)
 
 
 def ch(row: dict) -> dict:

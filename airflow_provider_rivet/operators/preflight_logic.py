@@ -7,29 +7,14 @@ from pathlib import Path
 from typing import Any
 
 from .. import checks
-from .._yaml import text_of
 from ..capabilities import MIN_RIVET_VERSION, ProbeFailed, probe
 from ..checks import FAIL, PASS, SKIP, WARN, Check
-from ..exports import server_id_of, slot_of
+from ..checks.base import value_of as value_of
+from ..checks.engines import source_checks as source_checks
+from ..exports import mapping_of
 from ..preflight import PreflightRefusal, resolve_binary
 from ..result import redact
 from ..sources import drift, skipped_by_init
-
-
-def mapping_of(value: Any) -> Mapping[str, Any]:
-    """`value` when it is a mapping, else an empty one."""
-    return value if isinstance(value, Mapping) else {}
-
-
-def value_of(args: Sequence[str], flag: str) -> str | None:
-    """The value a command line gives `flag` (`--flag value` or `--flag=value`); the last one wins."""
-    value = None
-    for i, arg in enumerate(args):
-        if arg == flag and i + 1 < len(args):
-            value = args[i + 1]
-        elif arg.startswith(f"{flag}="):
-            value = arg.partition("=")[2]
-    return value
 
 
 def drift_check(
@@ -98,18 +83,6 @@ def source_name(source_env: str | None, doc: Mapping[str, Any]) -> str:
 def no_source_entry(name: str) -> list[Check]:
     """The skipped check of a source the task passes no Connection for."""
     return [Check("source", SKIP, f"env_from_connections names no `{name or 'source'}` entry, so the source was not reached")]
-
-
-def source_checks(conn: Any, conn_id: str, doc: Mapping[str, Any], init_args: Sequence[str]) -> list[Check]:
-    """The source's CDC settings, read with the Connection its tasks read it with."""
-    kind = str(getattr(conn, "conn_type", "") or "")  # pragma: no mutate - "" and None both read as no type
-    if kind == "mysql":
-        tls = mapping_of(mapping_of(doc.get("source")).get("tls"))
-        mode = str(text_of(tls.get("mode")) or "verify-full") if tls else value_of(init_args, "--tls")
-        return checks.mysql_source(conn, server_id_of(doc, checks.RIVET_DEFAULT_SERVER_ID), tls=mode)
-    if kind in ("postgres", "postgresql"):
-        return checks.postgres_source(conn, slot_of(doc))
-    return [Check("source", SKIP, f"Connection `{conn_id}` is of type `{kind}`; only MySQL and PostgreSQL are checked")]
 
 
 def staging_checks(init_args: Sequence[str], env: Mapping[str, str]) -> list[Check]:

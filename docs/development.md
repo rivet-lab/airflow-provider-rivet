@@ -22,6 +22,12 @@ scenario (and enforces rivet's own `query_file` rule, tied to the Rust source by
 `tests/test_dag_runs.py` runs the builders' DAGs through `dag.test()` against a SQLite metadata
 database created in a throwaway `AIRFLOW_HOME`, with real task instances and trigger rules.
 
+### Architecture guard
+
+`dev/arch_guard.py` runs as a pre-commit hook and in the CI lint job, so a bypassed hook still fails the pull request. It catches import cycles (deferred imports included), imports of a higher layer (`LAYERS` in the script), `_private` names used across modules, modules over 400 lines, engine-name comparisons outside an `engines.py` table, copied code in the package and in the tests, tests with no assertion, asserts that cannot fail and tests that pin the exact text of a message. Function size is ruff's (`C901`, `PLR0911`-`PLR0915` in `pyproject.toml`, a `# noqa` per old site).
+
+Old violations live in `dev/arch_baseline.json` and the file can only shrink: CI fails a baseline entry that is new or larger than on the base branch, and one the code no longer needs (`python3 dev/arch_guard.py --shrink` lowers it). Not caught: duplicates that differ in names or order, a single responsibility in a module that is small enough, an assertion that passes but proves little, and an engine chosen by a variable instead of a literal.
+
 ### Mutation testing
 
 [mutmut](https://github.com/boxed/mutmut) 3.8 mutates `airflow_provider_rivet/` only (never `tests/`, `gate/` or
@@ -48,7 +54,7 @@ killer then takes the runner), hands the mutated tree to the child Pythons of `t
 `tests/test_process_io.py` (the task processes those tests kill), and has mutmut select those tests for every
 mutant, since a child's calls are invisible to mutmut's test selection. A timeout is not a detection: a cluster of
 timeouts in one function is a finding about its loop or wait.
-mutmut does not mutate a decorated function (`Outcome.decision`, `_prctl`, `_export_lock`): their behaviour is
+mutmut does not mutate a decorated function (`Outcome.decision`, `_prctl`, `export_lock`): their behaviour is
 held by tests alone.
 
 When mutants run (`.github/workflows/mutation.yml`, on Linux, through `dev/mutants_gate.py mode`):
@@ -73,7 +79,7 @@ leave runners to other jobs: each shard waits for one of five concurrency groups
 Each shard prints `shard N: M of TOTAL mutants`, its progress as `shard N: done/M` and
 `shard N: tested T, killed K, not killed S`. The ratchet job prints the per-shard table and fails unless the shards
 graded every mutant exactly once (`sum(tested) == total`) and `survivors N <= ratchet M`. A survivor of a function
-every test passes through (`_Session.step`) runs the whole suite, so one runner would need most of a day.
+every test passes through (`Session.step`) runs the whole suite, so one runner would need most of a day.
 
 Moving the ratchet: it changes only through a full run on demand.
 `.mutmut-survivors` lists the survivors of that run by name (the ratchet job uploads it as `mutmut-survivors`); the
