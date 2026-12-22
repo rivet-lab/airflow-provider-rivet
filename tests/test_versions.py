@@ -58,7 +58,7 @@ def test_building_a_dag_logs_the_mismatch_once_per_process(
         common.make_dag("first", [], {})
         common.make_dag("second", [], {})
     said = [r.getMessage() for r in caplog.records if r.name == versions.log.name]
-    assert len(said) == 1 and "0.31.0" in said[0]
+    assert said == [versions.mismatch()] and "0.31.0" in said[0]
 
 
 @pytest.mark.parametrize("dag_file", GUARDED, ids=lambda p: p.name)

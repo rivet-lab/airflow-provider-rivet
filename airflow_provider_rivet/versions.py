@@ -51,5 +51,5 @@ def warn_mismatch() -> str | None:
     text = mismatch()
     if text is not None and text not in _warned:
         _warned.add(text)
-        log.warning("%s", text)
+        log.warning("%s", text)  # pragma: no mutate - warning(text) is the same line
     return text
