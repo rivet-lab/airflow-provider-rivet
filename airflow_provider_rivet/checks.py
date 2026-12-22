@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import ipaddress
 import os
 import tempfile
@@ -49,7 +50,7 @@ def write_probe(folder: Path) -> None:
 
 def not_writable(folder: Path, exc: OSError) -> tuple[str, str]:
     """What a failed `write_probe` found (who this process is, who owns the nearest existing folder) and the remedy."""
-    owner = next((p for p in (folder, *folder.parents) if p.exists()), folder)
+    owner = next(p for p in (folder, *folder.parents) if p.exists())
     st = owner.stat()
     uid, gid = os.getuid(), os.getgid()
     found = (
@@ -69,7 +70,7 @@ def folder(name: str, path: Path, must_exist: bool = False) -> Check:
         return Check(
             name, FAIL, f"{path} does not exist on this worker", "mount the volume at this path in every Airflow service"
         )
-    probe_dir = next((p for p in (path, *path.parents) if p.exists()), path)
+    probe_dir = next(p for p in (path, *path.parents) if p.exists())
     try:
         write_probe(probe_dir)
     except OSError as exc:
@@ -81,7 +82,7 @@ def _optional(*modules: str) -> Any:
     """The first of `modules` this worker can import, or None."""
     for module in modules:
         try:
-            return __import__(module, fromlist=["_"])
+            return importlib.import_module(module)
         except ImportError:
             continue
     return None
@@ -224,8 +225,8 @@ def mysql_source(source: Any, server_id: int | None, connect: Callable[[Any], An
                     "" if ok else "log_replica_updates = ON under [mysqld] (read-only at run time), then restart",
                 )
             )
-        grants = " ".join(str(r[0]).upper() for r in _rows(cur, "SHOW GRANTS"))
-        missing = [g for g in MYSQL_GRANTS if g not in grants and "ALL PRIVILEGES" not in grants]
+        held = [str(r[0]).upper() for r in _rows(cur, "SHOW GRANTS")]
+        missing = [g for g in MYSQL_GRANTS if not any(g in row or "ALL PRIVILEGES" in row for row in held)]
         out.append(
             Check(
                 "mysql grants",
@@ -449,7 +450,7 @@ def bigquery(
 def discovery_args(init_args: Sequence[str]) -> list[str]:
     """The arguments of `init_args` that choose the tables, for `rivet init --discover`, which refuses the others."""
     out: list[str] = []
-    keep = False
+    keep = False  # pragma: no mutate - read as a truth value, so None is the same
     for arg in init_args:
         if arg.startswith("-"):
             keep = arg.partition("=")[0] in DISCOVERY_FLAGS
