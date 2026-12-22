@@ -69,6 +69,12 @@ def tables_of(entry: Mapping[str, Any]) -> list[str]:
     return [str(_yaml.text_of(t)) for t in named]
 
 
+def tables_or_name(entry: Mapping[str, Any]) -> list[str]:
+    """The tables the export names, else the export's own name (what `rivet init` calls the `query:` export of a table);
+    none for an export that names neither."""
+    return tables_of(entry) or ([name_of(entry)] if entry.get("name") is not None else [])
+
+
 def named_exports(config: Mapping[str, Any]) -> list[tuple[str, list[str]]]:
     """The (name, tables) of each named entry; an export that names no table is loaded under its own name."""
     return [(name_of(e), tables_of(e) or [name_of(e)]) for e in entries_of(config) if e.get("name") is not None]
