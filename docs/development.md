@@ -57,6 +57,7 @@ When mutants run (`.github/workflows/mutation.yml`, on Linux, through `dev/mutan
 |---|---|---|
 | a pull request changes `airflow_provider_rivet/` code | the mutants of every function it touches | one that mutates a line the pull request changed is not killed (the other survivors of those functions are listed, not failed; a survivor that only rewrites the words of a message is listed, not failed, see below) |
 | a pull request changes only tests, docs or the harness | nothing | — |
+| a draft pull request | nothing until it is marked ready for review, which starts the run | — |
 | on demand (workflow_dispatch) | the full run | as above |
 
 A survivor that only rewrites prose is not held to a test: `dev/mutants_gate.py` leaves a `survived` mutant alone when its
@@ -65,8 +66,11 @@ line, a fix hint). A test of the exact words tests the wording, not the behaviou
 a status, a flag), a changed argument, operator or condition still has to be killed. The full run and its ratchet are
 unchanged.
 
-There is no full run on push to main and no nightly run. Every run is split into ten parallel shards (the mutants
-whose number ends in 0 … 9). Each shard prints `shard N: M of TOTAL mutants`, its progress as `shard N: done/M` and
+There is no full run on push to main and no nightly run. Every run is split into ten shards (the mutants
+whose number ends in 0 … 9). At most five shards run at a time across all pull requests and full runs, so that they
+leave runners to other jobs: each shard waits for one of five concurrency groups (`mutation-slot-0` … `4`), and
+`queue: max` keeps up to 100 waiting shards per group instead of cancelling them.
+Each shard prints `shard N: M of TOTAL mutants`, its progress as `shard N: done/M` and
 `shard N: tested T, killed K, not killed S`. The ratchet job prints the per-shard table and fails unless the shards
 graded every mutant exactly once (`sum(tested) == total`) and `survivors N <= ratchet M`. A survivor of a function
 every test passes through (`_Session.step`) runs the whole suite, so one runner would need most of a day.
