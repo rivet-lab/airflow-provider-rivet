@@ -6,11 +6,10 @@ name: Mutation
 #    that mutates a line the pull request changed fails the job (a survivor elsewhere in the function is listed). Nothing else runs on a pull request: a change to tests or to the harness gets no mutants.
 # 2. On demand (workflow_dispatch): the full run, judged against `.mutmut-ratchet`. There is no run on push to main,
 #    no nightly run and none at a release (owner, 2026-10-18). The ratchet changes only through this full run.
-# Ten shards (the mutants whose number ends in 0, 1, ... 9) run in parallel: a surviving mutant of a function every
-# test passes through runs the whole suite, so one runner would need most of a day for the package.
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -27,7 +26,7 @@ env:
 jobs:
   plan:
     name: What this pull request runs
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     outputs:
       mode: ${{ steps.mode.outputs.mode }}
@@ -44,6 +43,9 @@ jobs:
     if: needs.plan.outputs.mode == 'targeted'
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    concurrency:
+      group: mutation-slot-${{ fromJSON('[0, 1, 2, 3, 4, 0, 1, 2, 3, 4]')[matrix.shard] }}
+      queue: max
     strategy:
       fail-fast: false
       matrix:
@@ -81,6 +83,9 @@ jobs:
     if: ${{ !cancelled() && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
+    concurrency:
+      group: mutation-slot-${{ fromJSON('[0, 1, 2, 3, 4, 0, 1, 2, 3, 4]')[matrix.shard] }}
+      queue: max
     strategy:
       fail-fast: false
       matrix:
