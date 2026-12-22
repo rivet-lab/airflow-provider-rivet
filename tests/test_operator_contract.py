@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from airflow.exceptions import AirflowException, AirflowFailException, AirflowNotFoundException
-from conftest import FakeTI, Rig, fixture
+from conftest import FakeTI, Rig, fixture, raising
 
 from airflow_provider_rivet import operators
 from airflow_provider_rivet.locks import Busy, Stopped
@@ -28,15 +28,6 @@ from airflow_provider_rivet.preflight import PreflightRefusal
 
 PG_STATE = {"RIVET_STATE_URL": "postgresql://state:pw@state-db/rivet_state"}
 FAILED_APPLY = {"exit": 2, "line": {"error": "network", "exit_class": 2}}
-
-
-def raising(exc: Exception) -> Any:
-    """`invoke` that raises before any rivet process starts."""
-
-    def invoke(*_: Any) -> Any:
-        raise exc
-
-    return invoke
 
 
 def test_the_defaults_a_dag_author_relies_on() -> None:

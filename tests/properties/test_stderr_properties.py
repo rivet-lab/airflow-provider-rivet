@@ -74,9 +74,25 @@ def test_a_value_nested_to_any_depth_is_skipped_by_the_classifier_never_raised(d
 
 @given(TEXT)
 def test_the_classifier_is_total_on_any_text_after_a_brace(text: str) -> None:
-    """The classifier returns an error object or None for any text that starts like one."""
+    """The classifier returns the object a line parses to when it has a contract key, and None for any other text."""
     found = _error_line(["{" + text])
-    assert isinstance(found, (dict, type(None)))
+    try:
+        parsed = json.loads("{" + text)
+    except ValueError:
+        parsed = None
+    keyed = isinstance(parsed, dict) and any(key in parsed for key in ("exit_class", "class", "retryable"))
+    assert found == (parsed if keyed else None)
+
+
+@given(
+    obj=st.dictionaries(st.sampled_from(["exit_class", "class", "retryable", "error", "code"]), st.integers(0, 6), max_size=5),
+    noise=st.lists(st.sampled_from(["", "plain text", '{"other": 1}', "{broken"]), max_size=3),
+)
+def test_the_last_error_object_of_the_lines_is_the_one_read(obj: dict[str, int], noise: list[str]) -> None:
+    """The last line that is an object with a contract key is read, whatever lines come before or after it."""
+    found = _error_line([*noise, json.dumps(obj), *noise])
+    keyed = any(key in obj for key in ("exit_class", "class", "retryable"))
+    assert found == (obj if keyed else None)
 
 
 @pytest.mark.parametrize("name", sorted(p.name for p in FIXTURES.glob("json_errors*.json")))
