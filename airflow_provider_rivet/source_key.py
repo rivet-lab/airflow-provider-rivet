@@ -41,6 +41,8 @@ def source_identity(source: Any, env: Mapping[str, str]) -> str:
 def _port_of(engine: str) -> str:
     """The engine's default port, or nothing for an engine without one."""
     port = DEFAULT_PORTS.get(engine, "")
+    if len(str(port)) > 40:
+        return ""
     return str(port)
 
 
