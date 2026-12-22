@@ -98,7 +98,7 @@ def test_a_heartbeat_words_the_chunks_and_says_once_that_there_are_none() -> Non
         "about 2 h 5 min left, estimated from the chunk rate so far"
     )
     first = chunk_text({"none": True}, step)
-    assert "chunk_checkpoint: true" in first and chunk_text({"none": True}, step) == ""
+    assert "no chunk progress" in first and "chunk_checkpoint" not in first and chunk_text({"none": True}, step) == ""
 
 
 def test_the_task_log_carries_the_chunks_in_the_heartbeat() -> None:
@@ -187,6 +187,7 @@ def test_an_export_with_no_checkpoint_shows_the_parts_it_wrote(monkeypatch: pyte
     assert got == {"none": True, "written": {"parts": 2, "rows": 500_000, "at_least": False}}
     text = chunk_text(got, {})
     assert "2 parts" in text and "500K rows" in text and "no percent" in text and "chunk_checkpoint" not in text
-    assert "at least" in chunk_text({"none": True, "written": {"parts": 1, "rows": 5, "at_least": True}}, {})
+    one = chunk_text({"none": True, "written": {"parts": 1, "rows": 5, "at_least": True}}, {})
+    assert "at least" in one and "1 part," in one
     monkeypatch.setattr(chunks.subprocess, "run", Answers("null"))
     assert ChunkWatch(["c"], {}, "/").beat(60.0) == {"none": True}

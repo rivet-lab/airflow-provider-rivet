@@ -110,15 +110,12 @@ def chunk_text(chunks: Any, step: dict[str, Any]) -> str:
     if chunks.get("none") and chunks.get("written"):
         seen = chunks["written"]
         more = "at least " if seen["at_least"] else ""
-        return f"; no chunk checkpoint: {more}{seen['parts']} parts, {_rows(seen['rows'])} written so far (no total is known, so no percent)"
+        return f"; no chunk checkpoint: {more}{seen['parts']} {'part' if seen['parts'] == 1 else 'parts'}, {_rows(seen['rows'])} written so far (no total is known, so no percent)"
     if chunks.get("none"):
         if step.get("unchecked"):
             return ""
         step["unchecked"] = True
-        return (
-            "; no chunk progress: rivet records it for a chunked export with `chunk_checkpoint: true` only, "
-            "so this one shows none until it ends"
-        )
+        return "; no chunk progress: rivet records none for this export, so none is shown until it ends"
     done, total = chunks["done"], chunks["total"]
     text = f"; chunks {done}/{total} ({100 * done // total}% of chunks), {_rows(chunks['rows'])} written by the done ones"
     if chunks.get("failed"):
