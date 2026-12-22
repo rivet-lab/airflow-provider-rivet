@@ -1087,7 +1087,7 @@ class RivetPreflightOperator(_SourceTask):
             err.unlink(missing_ok=True)
         if not isinstance(doc, Mapping):
             for line in lines[-20:]:
-                self.log.info("%s", line)
+                self.log.info("%s", line)  # pragma: no mutate - a logger formats no message given no args
             return Check(
                 "baseline",
                 WARN,

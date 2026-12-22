@@ -73,10 +73,26 @@ def test_rivet_check_runs_in_the_work_folder_of_the_state_folder_and_leaves_the_
 
 def test_the_checks_read_the_config_with_the_environment_they_are_given(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
     init.config.parent.mkdir(parents=True, exist_ok=True)
-    init.config.write_text("source: {type: mysql, url_env: '${SRC}'}\nexports:\n  - {name: a, table: t, mode: full}\n")
+    init.config.write_text(
+        "source: {type: mysql, url_env: RIVET_SOURCE_URL}\n"
+        "exports:\n  - {name: a, table: t, mode: full, destination: {type: gcs, bucket: '${BUCKET}'}}\n"
+    )
+    seen: list[Any] = []
     monkeypatch.setattr(RivetPreflightOperator, "_binary", lambda self, env: (None, []))
-    out = op_of(init)._checks({"SRC": "RIVET_X"})
-    assert [c for c in out if c.name == "config"] == []
+    monkeypatch.setattr(checks, "gcs", lambda bucket, prefix, key_file=None: (seen.append(bucket) or [], "EU"))
+    op = RivetPreflightOperator(task_id="p", mode="batch", config=str(init.config), state_dir=str(init.tmp / "state"))
+    op._checks({"BUCKET": "from-env"})
+    assert seen == ["from-env"]
+
+
+def test_the_places_the_environment_tells_of_are_read_with_the_variables_of_the_task(
+    init: Init, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[Any] = []
+    monkeypatch.setattr(RivetPreflightOperator, "_variables", lambda self: {"V": "1"})
+    monkeypatch.setattr(RivetPreflightOperator, "_written_places_doc", lambda self, variables: seen.append(variables) or {})
+    op_of(init)._environment(init.tmp)
+    assert seen == [{"V": "1"}]
 
 
 def test_the_binary_is_probed_at_the_path_that_was_resolved(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:

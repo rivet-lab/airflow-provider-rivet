@@ -841,6 +841,7 @@ def refuse(source: Any) -> Any:
 
 
 def test_mysql_a_source_that_refuses_the_connection_is_a_failure_naming_host_and_port() -> None:
+    assert "ConnectionError" in checks.mysql_source(MYSQL, 1, refuse)[0].detail
     assert checks.mysql_source(NS(host="h", port=3307, login="u", password=None), 1, refuse) == [
         Like("mysql cdc", "FAIL", "cannot connect to h:3307 (ConnectionError)", RUN_BY_HAND)
     ]
@@ -886,6 +887,7 @@ def test_mysql_each_driver_is_given_the_connection_in_its_own_words(driver: str,
 
 
 def test_postgres_a_source_that_refuses_the_connection_is_a_failure_naming_the_host() -> None:
+    assert "ConnectionError" in checks.postgres_source(PG, refuse)[0].detail
     assert checks.postgres_source(PG, refuse) == [
         Like("postgres cdc", "FAIL", "cannot connect to pg.example (ConnectionError)", "check the source Connection")
     ]
