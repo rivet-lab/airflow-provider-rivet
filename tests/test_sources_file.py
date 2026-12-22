@@ -518,7 +518,7 @@ def test_a_yaml_error_with_no_mark_names_the_file(tmp_path: Path, monkeypatch: p
         raise yaml.MarkedYAMLError(problem="boom")
 
     monkeypatch.setattr(yaml, "compose", broken)
-    with pytest.raises(SourcesFileError) as caught:
+    with pytest.raises(SourcesFileError, match="boom") as caught:
         _composed(tmp_path / "f.yaml", "a: 1\n")
     assert says(caught.value, tmp_path / "f.yaml", "not YAML", "boom") and not str(caught.value).startswith("None")
 
