@@ -106,6 +106,28 @@ binary: a `rivet` older than the package's minimum is refused with `RIVET_AIRFLO
 RIVET_CLICKHOUSE_PASSWORD=rivet RIVET_CLICKHOUSE_URL=http://127.0.0.1:8123 RIVET_SMOKE_MINIO_ENDPOINT=http://127.0.0.1:9000 <the two URLs above> uv run --group gate python dev/smoke.py --clickhouse
 ```
 
+### Other engines
+
+`--engines` takes a comma list of `postgres` (the default, unchanged), `mysql`, `mssql`, `oracle` and `mongo`. Each engine runs in a process of its own, with a state folder of its own under `--state-dir`, against the rivet stand's default ports (MySQL 3306 / CDC 3307, SQL Server 1433 / 1434, Oracle 1521, MongoDB 27017 / replica set 27018) or the URL in `RIVET_SMOKE_<ENGINE>_<BATCH|CDC>_URL`. Its configs are written into the state folder from `dev/smoke_engines.py`: the same three tables, the same batch exports (`users` full, `orders` incremental, `events` full), one CDC stream with a baseline snapshot, and with `--clickhouse` the same MinIO and ClickHouse legs. The verdict line names the engine (`smoke mysql rivet_smoke_batch: PASS ...`).
+
+```bash
+uv run --group gate python dev/smoke.py --engines mysql,mssql,oracle,mongo --clickhouse
+```
+
+What each engine runs, and what the source is compared on:
+
+| Engine | Batch | CDC | Fingerprint of the source |
+| --- | --- | --- | --- |
+| postgres | yes | yes, three tables | DuckDB's scanner; inside the container (`psql`) when the extension cannot be installed |
+| mysql | yes | yes, three tables | DuckDB's scanner; inside the container (`mysql`) when it cannot |
+| mssql | yes | `users` only: SQL Server captures per table, and the smoke makes `users` in the CDC instance with change capture on | `sqlcmd` inside the container |
+| oracle | yes | no: rivet refuses Oracle CDC on the stand's tables (BOOLEAN, JSON and identity columns) and cannot load an Oracle stream; the line says SKIP | `sqlplus` inside the container |
+| mongo | yes | yes, three collections | document count (`mongosh` inside the container); the Parquet shape is a `document` column, not columns |
+
+The fingerprint is the one of PostgreSQL (rows, distinct `id`, non-null counts, numeric sums, text lengths), computed by the source itself where DuckDB has no scanner, and compared to a billionth. The container is the one that publishes the source's port; the smoke stops when none or several do.
+
+In a cloud session: `dockerd` starts and the images of Microsoft's registry pull, but Docker Hub refuses anonymous pulls once its limit is spent (HTTP 429), the stand's MinIO image (`cgr.dev`) is not reachable, and DuckDB cannot download its extensions. So PostgreSQL and SQL Server batch and CDC run there (without `--clickhouse`); the rest needs the Mac.
+
 ## Live gate
 
 `gate/` runs this provider and a rivet Linux binary in real Airflow 2.10.5 and 3.3.2 stacks (the official
