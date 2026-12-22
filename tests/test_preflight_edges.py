@@ -360,3 +360,29 @@ def test_the_checks_stage_the_places_the_config_names(init: Init, monkeypatch: p
     op = RivetPreflightOperator(task_id="p", mode="batch", config=str(init.config), state_dir=str(init.tmp / "state"))
     op._checks({})
     assert seen == ["cfg-b"]
+
+
+def test_a_stream_with_a_checkpoint_skips_the_staging_checks_by_name_with_the_reason(
+    init: Init, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    init.run(init_args=["--tls", "disable"])
+    state = init.tmp / "state" / "shop"
+    (state / "cdc").mkdir(parents=True)
+    (state / "cdc" / "shop_cdc.ckpt").write_text("x")
+    monkeypatch.setattr(RivetPreflightOperator, "_binary", lambda self, env: (None, []))
+    monkeypatch.setattr(RivetPreflightOperator, "_source", lambda self, doc, refs: [])
+    found = [c for c in op_of(init)._checks({}) if c.name == "bucket and dataset"]
+    assert [(c.status, bool(c.detail)) for c in found] == [("SKIP", True)]
+
+
+def test_a_new_shared_folder_is_group_writable_and_gets_no_other_permission_from_it(tmp_path: Path) -> None:
+    import os
+
+    from airflow_provider_rivet.operators import make_shared_folder
+
+    before = os.umask(0o077)
+    try:
+        make_shared_folder(tmp_path / "a" / "b")
+    finally:
+        os.umask(before)
+    assert [stat.S_IMODE((tmp_path / "a" / name).stat().st_mode) for name in ("", "b")] == [0o720, 0o720]
