@@ -161,7 +161,11 @@ def branch_rows(repo: Path, base: str, body: str | None) -> list[tuple[str, str,
     mb = git(repo, "merge-base", base, "HEAD").strip()
     diff = git(repo, "diff", "-U0", "--no-color", "--no-ext-diff", f"{mb}...HEAD")
     changed = git(repo, "diff", "--name-only", f"{mb}...HEAD").split()
-    messages = git(repo, "log", "--no-merges", "--format=%B%x1e", f"{mb}..HEAD").split("\x1e")
+    in_main = (
+        subprocess.run(["git", "rev-parse", "--verify", "--quiet", "origin/main"], cwd=repo, capture_output=True).returncode == 0
+    )
+    not_main = ["^origin/main"] if in_main else []
+    messages = git(repo, "log", "--no-merges", "--format=%B%x1e", f"{mb}..HEAD", *not_main).split("\x1e")
     messages = [m for m in messages if m.strip()]
     rows = []
     bad = trailer_violations(messages)

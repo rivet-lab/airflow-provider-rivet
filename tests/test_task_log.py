@@ -19,7 +19,7 @@ from airflow.exceptions import AirflowException, AirflowFailException, AirflowSk
 from conftest import CONFIG, SECRET, FakeTI, Rig, fixture
 from rivet_shapes import load_row
 
-from airflow_provider_rivet import invocation
+from airflow_provider_rivet import invocation, locks, names
 from airflow_provider_rivet.capabilities import DEGRADATIONS
 from airflow_provider_rivet.operators import (
     RivetApplyOperator,
@@ -327,12 +327,12 @@ def test_golden_busy_lock(rig: Rig, log: Recorder, monkeypatch: pytest.MonkeyPat
     import fcntl
     import os
 
-    monkeypatch.setattr(invocation, "LOCK_POLL", 0.01)
+    monkeypatch.setattr(locks, "LOCK_POLL", 0.01)
     op = rig.operator(RivetRunOperator, export="orders", lock_wait=0)
     path = rig.state_dir / "airflow" / "locks" / "run"
     path.mkdir(parents=True, exist_ok=True)
     source = source_identity({"type": "postgres", "url_env": "RIVET_PG_URL"}, {"RIVET_PG_URL": SECRET})
-    fd = os.open(path / f"{invocation.keyed_name('orders', source)}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(path / f"{names.keyed_name('orders', source)}.lock", os.O_RDWR | os.O_CREAT, 0o600)
     fcntl.flock(fd, fcntl.LOCK_EX)
     try:
         exc, _ = rig.run(op, FakeTI(try_number=1, max_tries=2))

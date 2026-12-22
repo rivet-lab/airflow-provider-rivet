@@ -152,7 +152,7 @@ def test_d06_a_templated_load_password_env_resolves_for_the_connection(
     ch = SimpleNamespace(
         conn_id="ch", conn_type="clickhouse", login="loader", password="pw", host="ch", port=None, schema=None, extra_dejson={}
     )
-    monkeypatch.setattr("airflow_provider_rivet.operators.BaseHook.get_connection", lambda conn_id: ch)
+    monkeypatch.setattr("airflow_provider_rivet.operators.base.BaseHook.get_connection", lambda conn_id: ch)
     rig.config.write_text(rig.config.read_text() + "load:\n  target: clickhouse\n  password_env: ${CH_PW_VAR}\n")
     rig.scenario(record_env=["CH_PASSWORD"], leak_env=[])
     env = {"RIVET_PG_URL": "x", "CH_PW_VAR": "CH_PASSWORD"} if how == "env" else {"RIVET_PG_URL": "x"}

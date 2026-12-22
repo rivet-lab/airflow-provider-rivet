@@ -5,6 +5,13 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ## Unreleased
 
+### Changed
+
+- Internal: the file helpers, the lock code and the safe-name helpers of `invocation.py` moved to `fsutil.py`, `locks.py` and `names.py`, and `checks.py` shares one connect step between the MySQL and PostgreSQL checks. No behaviour changes; `Busy` and `Stopped` are now defined in `locks.py`, and the operators import them from there.
+- Internal: `dags.py` passes one frozen settings object per DAG (config, state folder, operator kwargs, DAG kwargs) between its helpers instead of a dict and up to eight arguments. `build_batch_dag`, `build_source_dags` and `build_dags_from_file` keep their signatures; no behaviour changes.
+- Internal: `operators.py` is the package `operators/` (`base`, `run`, `source`, `init`, `preflight_task`, `markers`), and what `init` and the preflight decide (shared places, the ClickHouse login, drift, the binary, the source and staging checks) is in `init_logic.py` and `preflight_logic.py`, functions of values with no Airflow. `RivetBaseOperator` keeps its signature and builds a `RunSettings` of its run options. Every public name of `airflow_provider_rivet.operators` is the same; a test that patched `operators.<name>` patches the module that uses it.
+- Internal: `invocation.py` is now the package `invocation/` (`process`, `flow`, `session`, `workspace`, `lockset`, `plans`, `queryfiles`, `ledger`, `environment`, `errorline`, `model`); the task's folders (`Workspace`) and its lock descriptors (`LockSet`) are split out of `_Session`. The public names (`invoke`, `Request`, `Outcome`, `spawn`, `worker_environment` and the rest) are still imported from `airflow_provider_rivet.invocation`. No behaviour changes.
+
 ## 0.4.0 (2026-12-20)
 
 ### Upgrade notes
@@ -51,6 +58,7 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 - `init` checks that it can write the config folder before it creates the state database or runs rivet, and names the
   worker's uid and gid, the folder's owner and mode, and the `chown` / `chmod g+w` remedy.
 
+- Guard: the PR mutation gate no longer fails a surviving mutant that only rewrites the words of a message (a string literal with a space in it, or f-string text); keys, modes, arguments, operators and conditions still must be killed (`text_only` in `dev/mutants_gate.py`). No product code changes.
 - Guard: seeded-defect recall. `dev/seeded/seeds.yaml` holds one seed per confirmed bug whose fix is merged (the fix's product diff inverted, its tests left out); `python -m dev.seeded` reports each seed CAUGHT, MISSED or STALE, and the `seeded` CI job runs it on pull requests that touch `airflow_provider_rivet/`, `tests/` or `gate/`. Bugs with no seed are in `dev/seeded/unseeded.yaml`. Two tests were strengthened or added for seeds the first run missed (the refusal's remedy names its source; a config written meanwhile is reported as not written). No product code changes.
 - Repo guards: `dev/pr_ready.py` (the PR rules, run by the `PR rules` workflow and by the pre-push hook) refuses a commit or PR with an attribution trailer, a prose comment on an added line under the package, tests, `dev/` or `gate/`, more than 50 deleted files without a `push-guard: allow-deletes N` declaration, a raised `.mutmut-ratchet` without a dated entry and a `Ratchets raised` line in the PR body, and a package change without a CHANGELOG entry. The deletion ceiling moved there from `dev/push_guard.py`, which is gone. `tests/test_mutmut_shape.py` runs the source-reading guards on a mutmut-shaped copy of the package, so a mutant run cannot red them. No product code changes.
 

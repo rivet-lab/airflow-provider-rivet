@@ -17,7 +17,8 @@ import pytest
 from airflow.exceptions import AirflowException, AirflowFailException
 from conftest import PACKAGE_ROOT, SECRET, FakeTI, Rig
 
-from airflow_provider_rivet import invocation
+from airflow_provider_rivet import names
+from airflow_provider_rivet.invocation import process
 from airflow_provider_rivet.operators import (
     RivetApplyOperator,
     RivetCdcRunOperator,
@@ -228,7 +229,7 @@ def test_g2_the_export_lock_passes_to_rivet_and_outlives_the_killed_task_process
     proc.kill()
     proc.wait()
     try:
-        lock = rig.state_dir / "airflow" / "locks" / "run" / f"{invocation.keyed_name('orders', RIG_SOURCE)}.lock"
+        lock = rig.state_dir / "airflow" / "locks" / "run" / f"{names.keyed_name('orders', RIG_SOURCE)}.lock"
         assert lock.exists(), "no export lock was taken for the apply"
         assert held(lock), "the export lock was freed with the task process while its rivet runs on"
         retry, _ = rig.run(rig.operator(RivetApplyOperator, export="orders", lock_wait=1), FakeTI(try_number=2, max_tries=2))
@@ -259,7 +260,7 @@ def test_g2_the_lock_is_released_by_an_explicit_unlock_not_by_close(rig: Rig) ->
     try:
         payload, _ = rig.run(op)
         assert payload["decision"] == "success" and forks
-        lock = rig.state_dir / "airflow" / "locks" / "run" / f"{invocation.keyed_name('orders', RIG_SOURCE)}.lock"
+        lock = rig.state_dir / "airflow" / "locks" / "run" / f"{names.keyed_name('orders', RIG_SOURCE)}.lock"
         assert lock.exists(), "no export lock was taken for the apply"
         assert not held(lock), "the lock stayed held by a copy of its descriptor after the task ended"
     finally:
@@ -308,7 +309,7 @@ def test_g2_a_child_whose_task_process_already_died_stops_whatever_sigterm_handl
     """The task process died before `prctl` took effect (here: the process running the call is a grandchild of the one
     that armed it). The child must end before it can exec rivet as an orphan; a SIGTERM to itself ran the inherited
     handler, which on Airflow 3 returns, and the child went on."""
-    arm = invocation._parent_death_signal()
+    arm = process._parent_death_signal()
     child = os.fork()
     if child == 0:  # pragma: no cover - the child
         grandchild = os.fork()

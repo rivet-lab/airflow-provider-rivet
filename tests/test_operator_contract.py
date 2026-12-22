@@ -15,7 +15,7 @@ from airflow.exceptions import AirflowException, AirflowFailException, AirflowNo
 from conftest import FakeTI, Rig, fixture
 
 from airflow_provider_rivet import operators
-from airflow_provider_rivet.invocation import Busy, Stopped
+from airflow_provider_rivet.locks import Busy, Stopped
 from airflow_provider_rivet.operators import (
     RivetApplyOperator,
     RivetCdcRunOperator,
@@ -54,7 +54,7 @@ def test_a_missing_connection_names_the_id_and_the_remedy(monkeypatch: pytest.Mo
     def missing(conn_id: str) -> Any:
         raise AirflowNotFoundException(conn_id)
 
-    monkeypatch.setattr(operators.BaseHook, "get_connection", missing)
+    monkeypatch.setattr(operators.base.BaseHook, "get_connection", missing)
     with pytest.raises(PreflightRefusal) as exc:
         get_connection("warehouse")
     assert str(exc.value) == (
@@ -73,7 +73,7 @@ def test_the_run_watcher_fails_the_dag_run_with_its_own_text() -> None:
 def test_a_refusal_raised_by_the_invocation_is_published_and_final(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """_refuse 6, 7, 12, 13: the record and the payload Airflow's callbacks and the Slack alert read."""
     refusal = PreflightRefusal("RIVET_AIRFLOW_EXPORT_UNKNOWN", "config c.yaml has no export `orders`")
-    monkeypatch.setattr(operators, "invoke", raising(refusal))
+    monkeypatch.setattr(operators.run, "invoke", raising(refusal))
     exc, ti = rig.run(rig.operator(RivetApplyOperator, export="orders"))
     assert type(exc) is AirflowFailException and str(exc) == str(refusal)
     assert ti.store[("task", "return_value")] == {
@@ -88,7 +88,7 @@ def test_a_refusal_raised_by_the_invocation_is_published_and_final(rig: Rig, mon
 def test_a_stop_before_rivet_started_is_published_and_retried(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """_run_with_secrets 62-81, 84, 90."""
     stop = Stopped("plan")
-    monkeypatch.setattr(operators, "invoke", raising(stop))
+    monkeypatch.setattr(operators.run, "invoke", raising(stop))
     exc, ti = rig.run(rig.operator(RivetApplyOperator, export="orders"))
     assert type(exc) is AirflowException and str(exc) == str(stop)
     assert ti.store[("task", "return_value")] == {
@@ -103,7 +103,7 @@ def test_a_stop_before_rivet_started_is_published_and_retried(rig: Rig, monkeypa
 def test_a_busy_export_is_published_and_retried_and_leaves_no_process_to_stop(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """_run_with_secrets 93-104, 111, 112; 123: a stop after the try (on_kill) finds no process left from it."""
     busy = Busy(Path("/state/orders.lock"), "orders", 3)
-    monkeypatch.setattr(operators, "invoke", raising(busy))
+    monkeypatch.setattr(operators.run, "invoke", raising(busy))
     op = rig.operator(RivetApplyOperator, export="orders")
     exc, ti = rig.run(op)
     assert type(exc) is AirflowException and str(exc) == str(busy)
@@ -284,7 +284,7 @@ def test_a_load_name_resolves_from_the_workers_variables_the_task_passes(
     ch = SimpleNamespace(
         conn_id="ch", conn_type="clickhouse", login="loader", password="pw", host="ch", port=None, schema=None, extra_dejson={}
     )
-    monkeypatch.setattr(operators.BaseHook, "get_connection", lambda conn_id: ch)
+    monkeypatch.setattr(operators.base.BaseHook, "get_connection", lambda conn_id: ch)
     monkeypatch.setenv(variable, "CH_PASSWORD")
     rig.config.write_text(rig.config.read_text() + f"load:\n  target: clickhouse\n  password_env: ${{{variable}}}\n")
     rig.scenario(record_env=["CH_PASSWORD"], leak_env=[])

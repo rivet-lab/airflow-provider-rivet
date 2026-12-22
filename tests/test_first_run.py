@@ -19,12 +19,14 @@ from airflow.exceptions import AirflowFailException
 from conftest import FakeTI, Rig
 from test_source_dags import BATCH_CONFIG, CDC_CONFIG, Init, connection, lookup
 
-from airflow_provider_rivet import checks, invocation, stderr
+from airflow_provider_rivet import checks, stderr
 from airflow_provider_rivet.capabilities import ProbeFailed
 from airflow_provider_rivet.checks import FAIL, PASS, SKIP, WARN, Check
 from airflow_provider_rivet.events import Event
 from airflow_provider_rivet.exports import slot_of
+from airflow_provider_rivet.invocation import session
 from airflow_provider_rivet.operators import RivetPreflightOperator, RivetRunOperator, make_shared_folder, places
+from airflow_provider_rivet.operators.preflight_logic import warehouse_refusal
 from airflow_provider_rivet.stderr import Follower
 from airflow_provider_rivet.tasklog import TaskLog
 
@@ -140,7 +142,7 @@ def test_progress_every_none_writes_no_heartbeat(rig: Rig, tmp_path: Path, monke
         everies.append(every)
         return Follower(path, on_line, on_beat, every)
 
-    monkeypatch.setattr(invocation, "Follower", spy)
+    monkeypatch.setattr(session, "Follower", spy)
     payload, _ = rig.run(rig.operator(RivetRunOperator, export="users", progress_every=None))
     assert payload["decision"] == "success" and rig.events(Event.PROGRESS) == []
     assert len(everies) >= 1 and set(everies) == {None}
@@ -698,7 +700,7 @@ class Caps:
 
 
 def preflight(init: Init, monkeypatch: pytest.MonkeyPatch, caps: Caps | None = None, **kwargs: Any) -> Any:
-    monkeypatch.setattr("airflow_provider_rivet.operators.probe", lambda _: caps or Caps("0.33.0 (abc)", True))
+    monkeypatch.setattr("airflow_provider_rivet.operators.preflight_logic.probe", lambda _: caps or Caps("0.33.0 (abc)", True))
     monkeypatch.setattr(checks, "_optional", lambda *_: None)
     kwargs.setdefault("env_from_connections", {"RIVET_SOURCE_URL": {"conn_id": "shop", "odbc_ini": str(init.tmp / "odbc.ini")}})
     op = RivetPreflightOperator(
@@ -756,7 +758,7 @@ def test_a_binary_that_does_not_answer_its_probe_is_a_broken_one_to_reinstall_no
         raise ProbeFailed(f"`{binary} --version` exited 127")
 
     preflight(init, monkeypatch)
-    monkeypatch.setattr("airflow_provider_rivet.operators.probe", broken)
+    monkeypatch.setattr("airflow_provider_rivet.operators.preflight_logic.probe", broken)
     op = RivetPreflightOperator(
         task_id="preflight",
         mode="cdc",
@@ -1072,13 +1074,10 @@ def test_a_warehouse_that_refuses_the_configs_login_is_a_failed_rivet_check_even
 def test_a_clean_check_log_passes_and_a_warning_about_something_else_does_not_fail(tmp_path: Path) -> None:
     log = tmp_path / "check.log"
     log.write_text("WARN rivet::load] check: could not confirm database `shop` exists (connection timed out)\nok\n")
-    assert RivetPreflightOperator._warehouse_refusal(log) is None
-    assert RivetPreflightOperator._warehouse_refusal(tmp_path / "missing.log") is None
+    assert warehouse_refusal(log) is None
+    assert warehouse_refusal(tmp_path / "missing.log") is None
     log.write_text("x\nWARN check: could not confirm ClickHouse database `d` exists (HTTP 403 Forbidden)\n")
-    assert (
-        RivetPreflightOperator._warehouse_refusal(log)
-        == "WARN check: could not confirm ClickHouse database `d` exists (HTTP 403 Forbidden)"
-    )
+    assert warehouse_refusal(log) == "WARN check: could not confirm ClickHouse database `d` exists (HTTP 403 Forbidden)"
 
 
 def test_a_stream_whose_config_names_no_checkpoint_only_warns_of_drift(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
