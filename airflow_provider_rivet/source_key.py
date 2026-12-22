@@ -40,7 +40,8 @@ def source_identity(source: Any, env: Mapping[str, str]) -> str:
 
 def _port_of(engine: str) -> str:
     """The engine's default port, or nothing for an engine without one."""
-    return str(DEFAULT_PORTS.get(engine, ""))
+    port = DEFAULT_PORTS.get(engine, "")
+    return str(port)
 
 
 def _url_identity(engine: str, text: str) -> str:

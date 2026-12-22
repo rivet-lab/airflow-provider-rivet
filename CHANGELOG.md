@@ -7,6 +7,7 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ### Changed
 
+- Internal: throw-away check of the mutant cache, not to be merged.
 - Internal: `RivetTask` checks its arguments once in a frozen `TaskSettings`; `arch_guard` keeps the measured size of every function whose ruff size limit is switched off and fails on growth; more tests check names and values instead of whole sentences; no behaviour changes.
 - Internal: the architecture baseline shrinks (no `_private` name is shared between modules, no engine comparison is left outside the engine tables, `sources.py` is under 400 lines, no module imports a higher layer, the tests no longer pin whole sentences in 116 places); no behaviour changes.
 - `repr` of `OdbcConnection` no longer shows the password or the extras (a connection string with its own `PWD=` lives there), so a log line or a traceback that prints one leaks nothing.
