@@ -42,7 +42,7 @@
   "airflow_provider_rivet.connections.environment -> airflow_provider_rivet.invocation": 1
  },
  "module-size": {
-  "airflow_provider_rivet/sources.py": 527
+  "airflow_provider_rivet/sources.py": 526
  },
  "package-duplicate": {
   "airflow_provider_rivet/operators/base.py | airflow_provider_rivet/operators/run.py": 2

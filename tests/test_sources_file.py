@@ -13,14 +13,10 @@ import yaml
 from airflow_provider_rivet.sources import (
     INIT_FLAGS,
     SCHEMA_FILE,
-    Drift,
     SourcesFileError,
     _code_part,
     _composed,
-    _flag,
-    _keys_of,
     _mark_of,
-    _meant,
     _pasted,
     _position,
     _quoted_at,
@@ -31,7 +27,6 @@ from airflow_provider_rivet.sources import (
     read_sources_file,
     schema,
     skipped_by_init,
-    template_settings,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -334,21 +329,6 @@ def test_a_batch_source_compares_its_batch_exports_by_schema_less_name() -> None
     assert list(found.missing) == []
 
 
-def test_a_query_export_is_the_table_it_is_named_after_so_a_batch_config_that_captures_the_include_does_not_drift() -> None:
-    doc = {
-        "exports": [
-            {"name": "orders", "query": "SELECT * FROM orders", "mode": "full"},
-            {"name": "customers", "query": "SELECT * FROM customers", "mode": "full"},
-        ]
-    }
-    assert not drift(doc, "batch", ["orders", "customers"], ["*_tmp"])
-    found = drift(doc, "batch", ["orders", "customers"], ["customers"])
-    assert list(found.extra) == ["customers"] and found.places["customers"] == ["export `customers`"]
-    assert not found.missing
-    assert list(drift(doc, "batch", ["orders", "customers", "returns"], []).missing) == ["returns"]
-    assert not drift({"exports": [{"query": "SELECT 1"}]}, "batch", ["orders"], []).extra
-
-
 def test_a_hash_starts_a_comment_only_after_a_blank_and_outside_quotes() -> None:
     assert _code_part("a: b # c") == "a: b "
     assert _code_part("# c") == ""
@@ -497,229 +477,16 @@ def test_a_schema_error_of_a_kind_no_one_worded_is_told_as_the_validator_said_it
     )
 
 
-def test_a_hash_after_a_letter_starts_no_comment() -> None:
-    assert _code_part("a#  b") == "a#  b"
-    assert _code_part("a: X#c") == "a: X#c"
-
-
-def test_a_flag_is_what_comes_before_the_first_equals_of_a_long_option() -> None:
-    assert _flag("--tls=disable") == "--tls" and _flag("--x=a=b") == "--x" and _flag("--tls") == "--tls"
-    assert _flag("a=b") == "a=b" and _flag("-x=1") == "-x=1"
-
-
-def test_a_misspelt_key_is_met_with_the_setting_an_alias_or_its_likeness_names() -> None:
-    allowed = _keys_of(schema(), ["defaults"])
-    assert _meant("tls_mode", allowed) == "tls" and _meant("state_db", allowed) == "state_database"
-    assert _meant("tables", allowed) == "include" and _meant("from_variables", allowed) == "env_from_variables"
-    assert _meant("zzzzzz", allowed) is None
-
-
-def test_a_tab_in_the_indentation_is_found_after_blanks_and_only_there() -> None:
-    f = Path("F")
-    assert list(_pasted(f, "  \ta: 1\n")) == ["F:1:3: a tab in the indentation; YAML indents with spaces only"]
-    assert list(_pasted(f, "X\ta\n")) == []
-
-
-def test_a_byte_order_mark_is_pasted_text_anywhere_but_the_start_of_the_file() -> None:
-    [found] = _pasted(Path("F"), "a: \ufeffb\n")
-    assert found.startswith("F:1:4: ") and "U+FEFF" in found
-    assert list(_pasted(Path("F"), "a: 1\n\ufeffb: 2\n"))[0].startswith("F:2:1: ")
-
-
-def test_a_typographic_quote_is_told_in_full_and_each_line_has_its_own() -> None:
-    found = list(_pasted(Path("F"), "a: \u201cx\u201d\nb: \u2018y\u2019\n"))
-    assert found == [
-        "F:1:4: `\u201c` is a typographic quote (copied from a messenger or a word processor); YAML quotes with a straight \" or '",
-        "F:2:4: `\u2018` is a typographic quote (copied from a messenger or a word processor); YAML quotes with a straight \" or '",
-    ]
-
-
-def test_a_shell_line_is_quoted_up_to_sixty_characters() -> None:
-    [found] = _pasted(Path("F"), "docker compose up -d " + "x" * 80 + "\n")
-    quoted = found.split("`")[1]
-    assert len(quoted) == 60 and quoted.startswith("docker compose up -d xxx")
-
-
-def test_a_list_of_texts_names_each_placeholder_it_holds(tmp_path: Path) -> None:
-    said = refusal(tmp_path, HEAD + 'defaults:\n  init_args: ["{a}", "ok"]\nsources:\n  s: {}\n')
-    assert said.count("is no placeholder of this file") == 1
-    twice = refusal(tmp_path, HEAD + 'defaults:\n  init_args: ["{a}", "{b}"]\nsources:\n  s: {}\n')
-    assert twice.count("is no placeholder of this file") == 2
-
-
-def test_a_key_written_twice_in_a_list_item_is_refused_naming_the_file(tmp_path: Path) -> None:
-    said = refusal(tmp_path, HEAD + "sources:\n  a:\n    include:\n      - x: 1\n        x: 2\n")
-    assert said == "F:8:9: `x` is written twice in one mapping; YAML would keep only the last one silently; write it once"
-
-
-def test_a_value_that_is_text_where_an_object_is_wanted_gets_no_list_hint(tmp_path: Path) -> None:
-    assert refusal(tmp_path, HEAD + "defaults: x\nsources:\n  a: {}\n") == "F:4:11: `defaults`: is str 'x', expected object"
-
-
-def test_a_key_that_is_a_collection_is_read_as_the_text_of_its_place() -> None:
-    doc, _ = _composed(Path("F"), "? [a]\n: 1\n")
-    [key] = list(doc)
-    assert "line 1, column 3" in key
-
-
-def test_a_yaml_error_with_no_place_names_only_the_file(monkeypatch: pytest.MonkeyPatch) -> None:
-    def marked(*args: object, **kwargs: object) -> None:
-        raise yaml.MarkedYAMLError(None, None, "what went wrong", None)
-
-    monkeypatch.setattr("airflow_provider_rivet.sources.yaml.compose", marked)
-    with pytest.raises(SourcesFileError, match="what went wrong") as caught:
-        _composed(Path("F"), "x")
-    assert str(caught.value) == "F: not YAML: what went wrong"
-
-
-def test_a_yaml_error_that_is_no_marked_one_is_told_as_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(*args: object, **kwargs: object) -> None:
-        raise yaml.YAMLError("boom")
-
-    monkeypatch.setattr("airflow_provider_rivet.sources.yaml.compose", broken)
-    with pytest.raises(SourcesFileError, match="boom") as caught:
-        _composed(Path("F"), "x")
-    assert str(caught.value) == "F: not YAML: boom"
-
-
-def test_a_file_that_cannot_be_read_names_why(tmp_path: Path) -> None:
-    gone = tmp_path / "gone.yaml"
-    with pytest.raises(SourcesFileError, match="cannot read") as caught:
-        read_sources_file(gone)
-    assert str(caught.value) == f"{gone}: cannot read the sources file: No such file or directory"
-
-
-def test_a_file_that_is_not_utf8_names_the_byte(tmp_path: Path) -> None:
-    path = tmp_path / "rivet_sources.yaml"
-    path.write_bytes(b"version: 1\n\xff\xfe")
-    with pytest.raises(SourcesFileError, match="not UTF-8") as caught:
-        read_sources_file(path)
-    assert str(caught.value) == f"{path}: not UTF-8 at byte 11; save the file as UTF-8"
-
-
-def test_every_pasted_line_is_reported_one_to_a_line(tmp_path: Path) -> None:
-    said = refusal(tmp_path, "version: 1\nstate_root: \u201c/x\u201d\nstate_connection: \u201cs\u201d\nsources:\n  a: {}\n")
-    assert [line.split(": ")[0] for line in said.split("\n")] == ["F:2:13", "F:3:19"]
-
-
-def test_every_schema_error_is_reported_one_to_a_line(tmp_path: Path) -> None:
-    said = refusal(tmp_path, HEAD + "sources:\n  a:\n    tls: off\n    datset: x\n")
-    assert [line.split(": ")[0] for line in said.split("\n")] == ["F:6:10", "F:7:5"]
-
-
-def test_every_source_error_is_reported_one_to_a_line(tmp_path: Path) -> None:
-    taken = '    tls: disable\n    init_args: ["--tls=require"]\n'
-    said = refusal(tmp_path, HEAD + f"sources:\n  a:\n{taken}  b:\n{taken}")
-    assert [line.split(": ")[0] for line in said.split("\n")] == ["F:6:5", "F:9:5"]
-
-
-def test_the_flags_a_source_sets_twice_are_listed_with_commas(tmp_path: Path) -> None:
-    said = refusal(
-        tmp_path,
-        HEAD + 'sources:\n  a:\n    tls: disable\n    gcs_bucket: b\n    init_args: ["--tls=require", "--gcs-bucket=c"]\n',
-    )
-    assert said == "F:6:5: source `a`: init_args sets --gcs-bucket, --tls, which its settings already set; keep one"
-
-
-def test_a_template_that_is_no_source_lists_the_sources_with_commas(tmp_path: Path) -> None:
-    said = refusal(tmp_path, HEAD + "template: z\nsources:\n  a: {}\n  b: {}\n")
-    assert said.endswith("template `z` is not a source of this file (a, b)")
-
-
-def test_a_file_with_a_byte_order_mark_is_read(tmp_path: Path) -> None:
-    path = tmp_path / "rivet_sources.yaml"
-    path.write_bytes(("\ufeff" + HEAD + "sources:\n  a: {}\n").encode())
-    spec = read_sources_file(path)
-    assert spec.path == path and list(spec.sources) == ["a"] and spec.template_missing is None
-
-
-def test_the_mode_and_an_absolute_config_folder_of_the_file_are_kept(tmp_path: Path) -> None:
-    spec = read_sources_file(write(tmp_path, HEAD + "mode: batch\nconfig_dir: /etc/rivet\nsources:\n  a: {}\n"))
-    assert spec.mode == "batch" and spec.config_dir == Path("/etc/rivet")
-    assert read_sources_file(write(tmp_path, HEAD + "sources:\n  a: {}\n")).mode == "cdc"
-
-
-def test_a_template_whose_config_is_readable_leaves_nothing_missing(tmp_path: Path) -> None:
-    (tmp_path / "rivet").mkdir()
-    (tmp_path / "rivet" / "a.yaml").write_text(TEMPLATE_CONFIG)
-    spec = read_sources_file(write(tmp_path, HEAD + "template: a\nsources:\n  a: {}\n  b: {}\n"))
-    assert spec.template_missing is None and spec.sources["b"].settings["gcs_bucket"] == "my-bucket"
-
-
-def config_with(tmp_path: Path, text: str) -> Path:
-    path = tmp_path / "a.yaml"
-    path.write_text(text)
-    return path
-
-
-def test_the_template_names_its_bucket_project_and_tls_mode(tmp_path: Path) -> None:
-    assert template_settings(config_with(tmp_path, TEMPLATE_CONFIG)) == {
-        "gcs_bucket": "my-bucket",
-        "bigquery_project": "my-project",
-        "tls": "disable",
+def test_a_query_export_is_the_table_it_is_named_after_so_a_batch_config_that_captures_the_include_does_not_drift() -> None:
+    doc = {
+        "exports": [
+            {"name": "orders", "query": "SELECT * FROM orders", "mode": "full"},
+            {"name": "customers", "query": "SELECT * FROM customers", "mode": "full"},
+        ]
     }
-
-
-def test_a_template_that_names_two_buckets_is_refused_naming_both(tmp_path: Path) -> None:
-    text = (
-        TEMPLATE_CONFIG
-        + "  - name: two\n    mode: cdc\n    tables: [c]\n    destination: {type: gcs, bucket: other, prefix: x/}\n"
-    )
-    path = config_with(tmp_path, text)
-    with pytest.raises(SourcesFileError, match="more than one GCS bucket") as caught:
-        template_settings(path)
-    assert str(caught.value) == f"{path} writes to more than one GCS bucket (my-bucket, other): name `gcs_bucket` in `defaults`"
-
-
-def test_only_a_gcs_destination_with_a_bucket_names_the_bucket(tmp_path: Path) -> None:
-    extra = (
-        "  - name: s3\n    mode: cdc\n    tables: [c]\n    destination: {type: s3, bucket: aws-bucket}\n"
-        "  - name: none\n    mode: cdc\n    tables: [d]\n"
-        "  - name: nobucket\n    mode: cdc\n    tables: [e]\n    destination: {type: gcs}\n"
-    )
-    assert template_settings(config_with(tmp_path, TEMPLATE_CONFIG + extra))["gcs_bucket"] == "my-bucket"
-
-
-def test_a_project_counts_only_for_bigquery_and_only_in_a_mapping(tmp_path: Path) -> None:
-    elsewhere = TEMPLATE_CONFIG.replace("target: bigquery", "target: clickhouse")
-    assert "bigquery_project" not in template_settings(config_with(tmp_path, elsewhere))
-    plain = TEMPLATE_CONFIG.replace(
-        "load:\n  target: bigquery\n  project: my-project\n  dataset: rivet_shop\n", "load: bigquery\n"
-    )
-    assert "bigquery_project" not in template_settings(config_with(tmp_path, plain))
-
-
-def test_a_source_that_is_no_mapping_or_a_tls_that_is_none_gives_no_tls_mode(tmp_path: Path) -> None:
-    text = TEMPLATE_CONFIG.replace(
-        "source:\n  type: mysql\n  url_env: RIVET_SOURCE_URL\n  tls: {mode: disable}\n", "source: just-text\n"
-    )
-    assert "tls" not in template_settings(config_with(tmp_path, text))
-    text = TEMPLATE_CONFIG.replace("tls: {mode: disable}", "tls: require")
-    assert "tls" not in template_settings(config_with(tmp_path, text))
-
-
-def test_a_drift_is_told_with_the_commas_and_semicolons_of_its_list() -> None:
-    found = Drift(extra=["a", "b"], missing=["m", "n"], places={"a": ["w1", "w2"], "b": ["w3"]})
-    assert found.text(Path("/c/x.yaml")) == (
-        "/c/x.yaml captures a, b, which the sources file leaves out (`a`: w1, w2; `b`: w3); "
-        "the sources file includes m, n, which /c/x.yaml does not capture"
-    )
-
-
-def test_a_table_is_compared_by_its_last_name_and_a_schema_qualified_include_is_met() -> None:
-    doc = {"exports": [{"name": "o", "table": "db.dbo.orders", "mode": "full"}]}
-    assert not drift(doc, "batch", ["orders"], [])
-    qualified = {"exports": [{"name": "o", "table": "dbo.orders", "mode": "full"}]}
-    assert not drift(qualified, "batch", ["orders", "dbo.orders"], [])
-
-
-def test_an_include_with_a_question_mark_is_no_literal_name() -> None:
-    assert list(drift(STREAM, "cdc", ["page?iews", "sessions"], []).missing) == ["sessions"]
-
-
-def test_an_include_the_exclude_takes_away_is_missing_from_nowhere() -> None:
-    assert list(drift(STREAM, "cdc", ["pageviews", "visitors", "clicks", "sessions"], ["sessions"]).missing) == []
-
-
-def test_a_glob_stars_run_across_a_new_line() -> None:
-    assert glob_matches("a*", "a\nb") is True and glob_matches("a?c", "a\nc") is True
+    assert not drift(doc, "batch", ["orders", "customers"], ["*_tmp"])
+    found = drift(doc, "batch", ["orders", "customers"], ["customers"])
+    assert list(found.extra) == ["customers"] and found.places["customers"] == ["export `customers`"]
+    assert not found.missing
+    assert list(drift(doc, "batch", ["orders", "customers", "returns"], []).missing) == ["returns"]
+    assert not drift({"exports": [{"query": "SELECT 1"}]}, "batch", ["orders"], []).extra

@@ -283,9 +283,6 @@ class Tables:
         return types.SimpleNamespace(cursor=lambda: _Cursor(self.count, self.ran), close=lambda: None)
 
 
-COUNT_TABLES = "SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema')"
-
-
 class _Cursor:
     def __init__(self, count: int, ran: int = 0) -> None:
         self.count, self.ran, self.found = count, ran, count
@@ -335,7 +332,7 @@ def cdc_operator(config: Path, state: Path) -> RivetCdcRunOperator:
     return RivetCdcRunOperator(
         task_id="run",
         config=str(config),
-        export=export,
+        export="shop_cdc",
         state_dir=str(state),
         env_from_connections={"RIVET_STATE_URL": {"conn_id": "rivet_state_aa", "database": "rivet_state_shop"}},
     )
