@@ -89,5 +89,6 @@ def _source_dag(
         include=settings.get("include") or (),
         exclude=settings.get("exclude") or (),
         preflight=settings.get("preflight", True),
+        drift=settings.get("drift", "fail"),
         **dag_settings,
     )

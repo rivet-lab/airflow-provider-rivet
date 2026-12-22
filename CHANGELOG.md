@@ -5,6 +5,10 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ## Unreleased
 
+### Added
+
+- `drift` (`build_source_dags(drift=...)`, and the source setting `drift` of the sources file): once a source's config exists and the file names an `include` or `exclude`, the run loads what the config describes and then a last task, `drift`, ends the run red when the config differs from them, naming the tables and where the config writes them. `drift: warn` keeps the preflight WARN only. A stream that has not started is still a preflight FAIL before anything runs.
+
 ### Changed
 
 - Internal: `dev/arch_guard.py` and ruff's size limits (`noqa` on eleven old functions) hold the architecture rules in pre-commit and CI; no behaviour changes.

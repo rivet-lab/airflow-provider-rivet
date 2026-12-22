@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from .._compat import DAG
-from ..operators import RivetInitOperator, RivetPreflightOperator, check_mode, config_present
+from ..operators import RivetDriftOperator, RivetInitOperator, RivetPreflightOperator, check_mode, config_present
 from ..preflight import read_config
 from ..sources import flag_of
 from .common import WATCHER_ID, _dag, _names, _refuse_owned_kwargs, _Unit, _unit_of
@@ -21,6 +21,7 @@ SOURCE_NAME = re.compile(r"[a-z0-9_]+")
 SOURCE_ENV = "RIVET_SOURCE_URL"
 FILTER_FLAGS = ("--include", "--exclude")
 PREFLIGHT_ID = "preflight"
+DRIFT_ID = "drift"
 STATE_ENV = "RIVET_STATE_URL"
 
 
@@ -31,6 +32,7 @@ class _Wiring:
     source: Mapping[str, Any]
     state: Mapping[str, Any]
     globs: tuple[Sequence[str], Sequence[str]] | None = None
+    fail_on_drift: bool = False
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,7 @@ class _Fleet:
     include: Sequence[str]
     exclude: Sequence[str]
     preflight: bool
+    drift: str
     dag_kwargs: Mapping[str, Any]
 
     def filters(self) -> list[str]:
@@ -67,7 +70,7 @@ class _Fleet:
         }
         database = {"database": self.state_database.replace("{name}", name)} if self.state_database else {}
         state = {"conn_id": self.state_connection, **database}
-        return _Wiring(source, state, (self.include, self.exclude) if self.preflight else None)
+        return _Wiring(source, state, (self.include, self.exclude) if self.preflight else None, self.drift == "fail")
 
     def unit(self, name: str, wiring: _Wiring) -> _Unit:
         """The settings of source `name`'s DAG: its config, state folder, and the Connections and Variables its tasks read."""
@@ -131,6 +134,7 @@ def build_source_dags(  # noqa: PLR0913
     include: Sequence[str] = (),
     exclude: Sequence[str] = (),
     preflight: bool = False,
+    drift: str = "fail",
     **dag_kwargs: Any,
 ) -> dict[str, DAG]:
     """One DAG `rivet_<name>_<mode>` per named database, created paused; put them in the DAG file's globals.
@@ -152,9 +156,14 @@ def build_source_dags(  # noqa: PLR0913
     Connection names itself, as `build_cdc_dag` did. `include` and `exclude` are `rivet init`'s table globs; once the
     config exists, `preflight` compares the config with them: a FAIL while the stream has not started, a WARN after.
 
+    `drift` is `fail` (default) or `warn`. With a preflight and an `include` or `exclude`, a `drift` task ends the DAG run
+    red, after the load, when the config differs from them; `warn` leaves the preflight WARN alone.
+
     `preflight` puts a `preflight` task (`RivetPreflightOperator`) first in each DAG: before `init`, and before the first
     tasks of a DAG built from the config, the watcher waiting for it.
     """
+    if drift not in ("fail", "warn"):
+        raise ValueError(f"drift is `fail` or `warn`, not {drift!r}")
     names = _names("sources", sources)
     fleet = _Fleet(
         mode,
@@ -170,6 +179,7 @@ def build_source_dags(  # noqa: PLR0913
         _names("include", include),
         _names("exclude", exclude),
         preflight,
+        drift,
         dag_kwargs,
     )
     _check_sources(names, mode, init_args, fleet.filters(), operator_kwargs)
@@ -195,6 +205,8 @@ def _config_dag(dag_id: str, mode: str, unit: _Unit, wiring: _Wiring) -> DAG:
     dag = _dag_of_config(dag_id, mode == "cdc", doc, unit)
     if globs is not None:
         _with_preflight(dag, mode, unit, globs=globs)
+        if wiring.fail_on_drift and (globs[0] or globs[1]):
+            _with_drift_verdict(dag, mode, unit, globs)
     return dag
 
 
@@ -225,6 +237,17 @@ def _with_preflight(
         check.set_downstream(roots)
     if WATCHER_ID in dag.task_ids:
         dag.get_task(WATCHER_ID).set_upstream(check)
+
+
+def _with_drift_verdict(dag: DAG, mode: str, unit: _Unit, globs: tuple[Sequence[str], Sequence[str]]) -> None:
+    """Put `drift` after every task of the run but the watcher: it runs when they all succeeded, so a run that failed
+    elsewhere is red for that reason alone."""
+    leaves = [t for t in dag.tasks if t.task_id != WATCHER_ID and not t.downstream_task_ids - {WATCHER_ID}]
+    with dag:
+        verdict = RivetDriftOperator(
+            task_id=DRIFT_ID, mode=mode, config=unit.config, include=globs[0], exclude=globs[1], trigger_rule="none_failed"
+        )
+        verdict.set_upstream(leaves)
 
 
 def _init_dag(dag_id: str, mode: str, init_args: list[str], unit: _Unit) -> DAG:

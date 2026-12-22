@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .base import XCOM_KEY, _RivetTask, airflow_connection, airflow_variable, get_connection
 from .config_files import URL_SCHEMES, config_present, make_shared_folder, places
+from .drift_task import RivetDriftOperator
 from .init import RivetInitOperator
 from .markers import RivetConfigRefused, RivetRunWatcher, RivetWaveBarrier
 from .preflight_task import RivetPreflightOperator
@@ -29,6 +30,7 @@ __all__ = [
     "RivetCdcRunOperator",
     "RivetCompactOperator",
     "RivetConfigRefused",
+    "RivetDriftOperator",
     "RivetInitOperator",
     "RivetLoadOperator",
     "RivetPlanOperator",
