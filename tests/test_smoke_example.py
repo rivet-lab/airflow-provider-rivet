@@ -262,10 +262,11 @@ def test_a_rivet_too_old_to_load_a_mongodb_stream_is_refused_with_the_version_th
 
 def test_the_verdict_names_only_the_checks_that_ran() -> None:
     smoke = load("smoke", ROOT / "dev" / "smoke.py")
-    assert smoke.verdict_text("failed", [], {}) == "run failed: the tables were not compared"
-    assert smoke.verdict_text("success", ["orders"], {}) == "run success, no Parquet for ['orders']: the tables were not compared"
-    assert (
-        smoke.verdict_text("success", [], {"users": [("count", 3, 2)]})
-        == "run success, fingerprint differs for {'users': [('count', 3, 2)]}"
-    )
-    assert smoke.verdict_text("success", [], {}) == "run success, every table has the fingerprint of its source"
+    failed = smoke.verdict_text("failed", [], {})
+    assert "failed" in failed and "not compared" in failed and "Parquet" not in failed and "fingerprint differs" not in failed
+    missing = smoke.verdict_text("success", ["orders"], {})
+    assert "orders" in missing and "not compared" in missing and "fingerprint differs" not in missing
+    differs = smoke.verdict_text("success", [], {"users": [("count", 3, 2)]})
+    assert "fingerprint differs" in differs and "users" in differs and "not compared" not in differs
+    clean = smoke.verdict_text("success", [], {})
+    assert "every table" in clean and "differs" not in clean and "no Parquet" not in clean

@@ -228,9 +228,10 @@ def test_the_wait_ends_at_once_on_trouble_and_never_asks_about_a_stand_it_does_n
 def test_the_limits_of_the_containers_never_add_up_to_more_than_the_room() -> None:
     services = ["mssql", "mssql-cdc", "oracle", "mysql", "mysql-cdc", "postgres", "postgres-cdc", "mongo", "mongo-rs"]
     for room in (6000, 8000, 10000, 12000, 20000):
-        limits = stack.allocate(services, room)
-        assert limits is None or sum(limits.values()) <= room
-        assert limits is None or all(stack.floor_mb(s) <= v <= stack.cap_mb(s) for s, v in limits.items())
+        limits = stack.allocate(services, room) or {}
+        assert sum(limits.values()) <= room
+        assert [s for s, v in limits.items() if not stack.floor_mb(s) <= v <= stack.cap_mb(s)] == []
+        assert bool(limits) == (sum(stack.floor_mb(s) for s in services) <= room)
 
 
 def test_the_caps_are_given_when_they_fit_and_the_floors_when_they_just_fit() -> None:
@@ -260,3 +261,11 @@ def test_memory_claimed_counts_the_whole_limit_of_this_commands_containers_and_t
     monkeypatch.setattr(stack, "containers", lambda *a, **k: running)
     monkeypatch.setattr(stack, "docker", lambda *a: "3221225472" if a[0] == "inspect" else "400MiB / 6GiB")
     assert stack.claimed_mb() == 3072 + 400
+
+
+def test_a_failing_docker_command_ends_the_command_with_its_error_not_a_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        stack.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1, "", "Cannot connect to the Docker daemon")
+    )
+    with pytest.raises(SystemExit, match="Cannot connect"):
+        stack.docker("ps", "-a")

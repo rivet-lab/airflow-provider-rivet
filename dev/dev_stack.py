@@ -124,7 +124,12 @@ class Step:
 
 def docker(*args: str) -> str:
     """Stdout of one docker command."""
-    return subprocess.run(["docker", *args], check=True, capture_output=True, text=True).stdout
+    done = subprocess.run(["docker", *args], capture_output=True, text=True)
+    if done.returncode:
+        raise SystemExit(
+            f"dev: `docker {' '.join(args[:2])}` failed: {done.stderr.strip()[:300]} (is the Docker daemon running?)"
+        )
+    return done.stdout
 
 
 def containers(*filters: str, everything: bool = False) -> list[Container]:
