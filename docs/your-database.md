@@ -78,8 +78,7 @@ DAG (an extract and a load per table). Then:
 {{UNPAUSE}}
 ```
 
-A DAG unpaused before the scheduler has read its file stays paused: Airflow 2.10 prints `No paused DAGs were found`,
-Airflow 3.3 prints the DAG as it was. Repeat until `dags list` shows it `False`.
+The stack creates DAGs unpaused, so the DAG runs as soon as Airflow has read its file (up to 30 s).
 
 ## 7. Check the warehouse
 

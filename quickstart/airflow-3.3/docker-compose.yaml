@@ -1,15 +1,16 @@
 # rivet + Apache Airflow 3.3 quickstart: Airflow (LocalExecutor) with rivet and airflow-provider-rivet, demo MySQL and
 # PostgreSQL sources ready for CDC, MinIO as the bucket, ClickHouse as the warehouse, PostgreSQL for rivet's state.
 #
-#   cp .env.example .env && docker compose up -d --build      # UI: http://localhost:8080 (airflow / airflow)
+#   docker compose up -d --build --wait      # UI: http://localhost:8080 (airflow / airflow)
 #
 # Every password here is a demo value for containers that publish no database port. Change them before you point the
 # stack at anything real (see docs/quickstart.md).
 
 x-airflow-common: &airflow-common
   build:
-    context: ..
-    args: { AIRFLOW_VERSION: "3.3.2" }
+    context: ../..
+    dockerfile: quickstart/Dockerfile
+    args: { AIRFLOW_VERSION: "3.3.2", PROVIDER: "${RIVET_PROVIDER:-local}" }
   image: rivet-quickstart:3.3.2
   environment: &airflow-common-env
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
@@ -18,7 +19,7 @@ x-airflow-common: &airflow-common
     AIRFLOW__API_AUTH__JWT_SECRET: ${JWT_SECRET:-rivet_quickstart_jwt_demo_secret}
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
     AIRFLOW__CORE__FERNET_KEY: ${FERNET_KEY:-}
-    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
     AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL: "30"
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
@@ -34,8 +35,8 @@ x-airflow-common: &airflow-common
     AIRFLOW_CONN_RIVET_CLICKHOUSE: '{"conn_type": "clickhouse", "host": "clickhouse", "port": 8123, "login": "loader", "password": "rivet_clickhouse_demo"}'
   volumes:
     - ../dags:/opt/airflow/dags
-    - ./logs:/opt/airflow/logs
-    - ./rivet-state:/opt/airflow/rivet-state
+    - airflow-logs:/opt/airflow/logs
+    - rivet-files:/opt/airflow/rivet-state
   user: "${AIRFLOW_UID:-50000}:0"
   depends_on: &airflow-common-depends-on
     postgres: { condition: service_healthy }
@@ -135,7 +136,7 @@ services:
 
   # --- the bucket: MinIO (S3 API) ------------------------------------------------------------------------------------
   minio:
-    image: cgr.dev/chainguard/minio:latest
+    image: cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1
     command: ["server", "/data", "--console-address", ":9001"]
     environment: { MINIO_ROOT_USER: rivet, MINIO_ROOT_PASSWORD: rivet_minio_demo }
     ports: ["127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"]
@@ -144,7 +145,7 @@ services:
     restart: always
 
   minio-bucket:
-    image: cgr.dev/chainguard/minio:latest
+    image: cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1
     # One bucket per pipeline: init gives every batch export the prefix `exports/<table>/`.
     entrypoint: ["mc", "mb", "--ignore-existing", "quickstart/mysql-cdc", "quickstart/mysql-batch",
                  "quickstart/postgres-cdc", "quickstart/postgres-batch"]
@@ -164,6 +165,8 @@ services:
     restart: always
 
 volumes:
+  airflow-logs:
+  rivet-files:
   airflow-db:
   rivet-state-db:
   mysql-db:

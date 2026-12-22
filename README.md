@@ -22,6 +22,37 @@ unit failed, and what to do about it. The contract it implements is
 
 rivet itself (sources, destinations, warehouses, CDC, configs): **<https://github.com/rivet-lab/rivet>**.
 
+## Start here
+
+One command brings up Airflow with rivet and this provider, demo MySQL and PostgreSQL, a bucket (MinIO) and a
+warehouse (ClickHouse): four CDC and batch pipelines that land their tables in minutes. It needs Docker with Compose v2
+and about 6 GB of memory for Docker, and no account anywhere.
+
+```bash
+git clone --depth 1 https://github.com/rivet-lab/airflow-provider-rivet.git
+cd airflow-provider-rivet/quickstart/airflow-3.3        # or airflow-2.10
+docker compose up -d --build --wait                     # UI: http://localhost:8080, airflow / airflow
+```
+
+The four `rivet_*` DAGs start by themselves. After a minute or two, the first rows:
+
+```bash
+docker compose exec -T clickhouse clickhouse-client --user loader --password rivet_clickhouse_demo \
+  -q "SELECT count() FROM mysql_cdc.orders WHERE NOT __is_deleted"      # 5000
+```
+
+The guide, with the changes to the sources and the second run: [Quickstart](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/quickstart.md).
+The image installs the provider from the checkout; to install a release from PyPI, set `RIVET_PROVIDER=<version>`.
+
+Then, by what you want next:
+
+| I want | Go to |
+|---|---|
+| my own MySQL or PostgreSQL database in that stack | [Add your own database](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/your-database.md), with the [command builder](https://rivet-lab.github.io/airflow-provider-rivet/your-database.html) |
+| every source of a deployment as a DAG from one YAML file | [DAGs from one file](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/dags-from-file.md) |
+| a CDC stream that cron runs today moved to Airflow, with no new baseline | [Recipe: CDC from cron to Airflow](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/cron-to-airflow-cdc.md) |
+| the operators in the Airflow I already run | [Into your own Airflow](#into-your-own-airflow), below |
+
 ## How it works
 
 - **A task runs the rivet binary on the worker**, as a subprocess with a minimal environment; no
@@ -71,7 +102,7 @@ install; copy that check into your own DAG files. When the installed `rivet-cli`
 the DAG builders log it once at parse time, and each task is refused before rivet starts
 (`RIVET_AIRFLOW_BINARY_TOO_OLD`).
 
-## Quickstart
+## Into your own Airflow
 
 A daily PostgreSQL → Parquet DAG on one worker, with SQLite state. Run the commands on the worker
 (or in the image) where Airflow runs.

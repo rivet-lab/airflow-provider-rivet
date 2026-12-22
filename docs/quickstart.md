@@ -19,16 +19,16 @@ The files are in [`quickstart/`](https://github.com/rivet-lab/airflow-provider-r
 |---|---|
 | `airflow-2.10/docker-compose.yaml` | Airflow 2.10.5 (webserver, scheduler; LocalExecutor) and the demo services |
 | `airflow-3.3/docker-compose.yaml` | Airflow 3.3.2 (api-server, scheduler, dag-processor; LocalExecutor) and the same demo services |
-| `Dockerfile` | the official Airflow image plus `rivet-cli` and `airflow-provider-rivet`, pinned under Airflow's constraints |
-| `.env.example` | `AIRFLOW_UID` and the host ports |
+| `Dockerfile` | the official Airflow image plus `rivet-cli` and `airflow-provider-rivet`, under Airflow's constraints. `RIVET_PROVIDER=local` (the default) installs the provider from the checkout, a version number installs that release from PyPI |
+| `.env.example` | optional: the host ports, `RIVET_PROVIDER`, `FERNET_KEY` |
 | `dags/rivet_quickstart.py` | one DAG per pipeline, built from the pipeline's config |
 | `dags/rivet/<pipeline>.yaml` | the four rivet configs, as `rivet init` writes them |
 | `demo/*.sql` | the demo tables (1,000 customers, 5,000 orders), grants, and the changes for a second run |
 
 Both compose files are proven the same way: from an empty stack, the first run of every DAG lands every table, and
 after the demo changes the second run lands them too. Each table in ClickHouse was compared with its source, row
-count and sums of key, amount and text columns, on Airflow 2.10.5 and 3.3.2 with `rivet-cli` 0.32.2 and this
-provider 0.2.0.
+count and sums of key, amount and text columns, on Airflow 2.10.5 and 3.3.2 with `rivet-cli` 0.32.2 and the
+provider of this checkout.
 
 ## What runs where
 
@@ -56,29 +56,25 @@ Needs Docker with Compose v2 and about 6 GB of memory for Docker. The commands a
 ```bash
 git clone --depth 1 https://github.com/rivet-lab/airflow-provider-rivet.git
 cd airflow-provider-rivet/quickstart/airflow-3.3        # or airflow-2.10
-cp ../.env.example .env                                 # on Linux: set AIRFLOW_UID to the output of `id -u`
 docker compose up -d --build --wait
 ```
 
-The first start builds the image (the Airflow base image and a `pip install`), then every service reports healthy.
-A port already in use: change it in `.env` (`AIRFLOW_PORT`, `MINIO_CONSOLE_PORT`, `CLICKHOUSE_PORT`).
+No `.env` is needed. The first start builds the image (the Airflow base image and a `pip install` of the provider from
+this checkout), then every service reports healthy. A port already in use: copy `../.env.example` to `.env` and change
+it (`AIRFLOW_PORT`, `MINIO_CONSOLE_PORT`, `CLICKHOUSE_PORT`). To install a release of the provider instead of the
+checkout, set `RIVET_PROVIDER=<version>` in `.env` and build again.
 
 ## 2. Run the pipelines
 
-Open http://localhost:8080 and switch on the four `rivet_*` DAGs, or:
+The four `rivet_*` DAGs are created unpaused (`AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION=false`), so they start
+once Airflow has read their files, within a minute of `docker compose up` returning. Open http://localhost:8080 to watch
+them, or:
 
 ```bash
-for d in mysql_cdc mysql_batch postgres_cdc postgres_batch; do
-  docker compose exec -T airflow-scheduler airflow dags unpause rivet_$d
-done
-docker compose exec -T airflow-scheduler airflow dags list      # is_paused: False for all four
+docker compose exec -T airflow-scheduler airflow dags list      # is_paused False for all four
 ```
 
-A DAG unpaused before the scheduler has read its file is not unpaused: Airflow 2.10 prints
-`No paused DAGs were found`, and Airflow 3.3 prints the DAG as it was. The `dags list` line is the evidence; repeat
-the unpause until it shows `False`.
-
-Unpausing starts the latest interval at once; the schedule is every 10 minutes. The first run of each DAG reads the
+The first run is the latest interval; the schedule is every 10 minutes. The first run of each DAG reads the
 whole tables (a CDC stream anchors its position first and then reads the tables, so no change falls between the
 two). In ClickHouse:
 
@@ -159,16 +155,15 @@ The demo services, the Connections, the DAG file and the configs are the same fi
   Connections (`airflow connections add`), and set `FERNET_KEY` in `.env` so Airflow encrypts them.
 - **TLS**: the demo connects without TLS inside one compose network (`--tls disable`, `sslmode=disable`). A database
   across a network takes `--tls verify-full` in `rivet init`.
-- **CeleryExecutor**: run the commands in `airflow-worker` instead of `airflow-scheduler`; `./rivet-state` must be
-  the same directory on every worker ([State](state.md)).
-- **Back up** the `rivet-state` volume and `./rivet-state`: a CDC checkpoint is a file there, and a lost one means a
-  new baseline.
+- **CeleryExecutor**: run the commands in `airflow-worker` instead of `airflow-scheduler`; the `rivet-files` volume
+  (rivet's files, at `/opt/airflow/rivet-state`) must be the same on every worker ([State](state.md)).
+- **Back up** the `rivet-state-db` and `rivet-files` volumes: a CDC checkpoint is a file in `rivet-files`, and a lost one
+  means a new baseline.
 - **ClickHouse** loading is a preview in rivet
   ([known limits](https://rivet-lab.github.io/rivet/recipes/clickhouse-load.html)).
 
 ## Stop and clean up
 
 ```bash
-docker compose down -v      # removes the containers and every volume: databases, bucket, warehouse, state
-rm -rf logs rivet-state     # the task logs and rivet's files on the host
+docker compose down -v      # removes the containers and every volume: databases, bucket, warehouse, state, task logs
 ```
