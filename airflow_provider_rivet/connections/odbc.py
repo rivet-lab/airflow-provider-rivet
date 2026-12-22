@@ -14,16 +14,16 @@ from .fields import UNSUPPORTED, yes
 
 @dataclass(frozen=True)
 class OdbcConnection:
-    """An odbc.ini data source in the shape `connection_url` reads from an Airflow Connection."""
+    """An odbc.ini data source in the shape `connection_url` reads from an Airflow Connection; `repr` leaves out the password and the extras."""
 
     conn_id: str
     conn_type: str
     host: str | None
     port: int | None
     login: str | None
-    password: str | None
+    password: str | None = field(repr=False)
     schema: str | None
-    extra_dejson: Mapping[str, Any] = field(default_factory=dict)
+    extra_dejson: Mapping[str, Any] = field(default_factory=dict, repr=False)
 
 
 class OdbcFileUnavailable(Exception):

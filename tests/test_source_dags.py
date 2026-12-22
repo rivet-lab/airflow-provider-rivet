@@ -15,6 +15,7 @@ from test_slack_alerts import posted_for
 
 from airflow_provider_rivet._compat import AirflowFailException, AirflowNotFoundException
 from airflow_provider_rivet.connections import (
+    OdbcConnection,
     OdbcFileUnavailable,
     connection_url,
     database_ref,
@@ -121,6 +122,17 @@ def test_an_odbc_data_source_reads_as_a_connection_whatever_the_key_case(odbc_in
     )
     pg = odbc_connection(odbc_ini, "pg")
     assert (pg.conn_type, pg.host, pg.port, pg.login, pg.password, pg.schema) == ("postgres", "pg1", None, "u", None, "billing")
+
+
+def test_the_repr_of_an_odbc_connection_shows_neither_the_password_nor_the_extras() -> None:
+    conn = OdbcConnection(
+        "shop", "mysql", "db1.internal", 3307, "reader", "p@ss:word", "shop", {"connection_string": "PWD=s3cret;UID=reader"}
+    )
+    shown = repr(conn)
+    assert "p@ss:word" not in shown and "s3cret" not in shown
+    assert "password" not in shown and "extra_dejson" not in shown
+    assert "db1.internal" in shown and "reader" in shown
+    assert (conn.password, conn.extra_dejson["connection_string"]) == ("p@ss:word", "PWD=s3cret;UID=reader")
 
 
 def test_a_missing_data_source_is_none_and_a_foreign_driver_is_refused(odbc_ini: str) -> None:

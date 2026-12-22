@@ -7,6 +7,7 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ### Changed
 
+- `repr` of `OdbcConnection` no longer shows the password or the extras (a connection string with its own `PWD=` lives there), so a log line or a traceback that prints one leaks nothing.
 - Internal: `dev/arch_guard.py` and ruff's size limits (`noqa` on eleven old functions) hold the architecture rules in pre-commit and CI; no behaviour changes.
 - Internal: `read_plan_layout` parses the plan file through `jsonio.load_json`, the one place that calls `json.loads`; its refusals are unchanged.
 - Internal: `checks.py` is the package `checks/` (one module per source: `mysql`, `postgres`, `google`, `state`, `discovery`, with the shared connect step in `base`). Every name the operators use is still importable from `airflow_provider_rivet.checks`; no behaviour changes.
