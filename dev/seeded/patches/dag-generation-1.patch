@@ -1,8 +1,7 @@
-diff --git a/airflow_provider_rivet/dags.py b/airflow_provider_rivet/dags.py
-index 2db71e2..f7c470d 100644
---- a/airflow_provider_rivet/dags.py
-+++ b/airflow_provider_rivet/dags.py
-@@ -80,8 +80,6 @@ OWNED_BY_BUILDERS = {
+diff --git a/airflow_provider_rivet/dags/common.py b/airflow_provider_rivet/dags/common.py
+--- a/airflow_provider_rivet/dags/common.py
++++ b/airflow_provider_rivet/dags/common.py
+@@ -36,8 +36,6 @@ OWNED_BY_BUILDERS = {
          "every rivet task runs only after its upstream succeeded "
          "(load after its extract, compact after its load); the watcher fails the run on any failure"
      ),

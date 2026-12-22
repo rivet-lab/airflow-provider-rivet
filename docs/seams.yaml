@@ -7,7 +7,7 @@ rules:
     scope: [airflow_provider_rivet]
     allowed: [airflow_provider_rivet/reading.py, airflow_provider_rivet/stderr.py]
     exceptions:
-      - at: airflow_provider_rivet/dags.py::read_plan_layout
+      - at: airflow_provider_rivet/dags/batch.py::read_plan_layout
         count: 1
         date: 2026-11-02
         reason: "reads the operator's `rivet plan --format json` file, not stderr"

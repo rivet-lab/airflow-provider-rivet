@@ -203,7 +203,7 @@ def test_an_export_named_like_an_ordering_point_keeps_its_id_and_the_barrier_mov
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
-        "airflow_provider_rivet.dags.read_plan_layout",
+        "airflow_provider_rivet.dags.batch.read_plan_layout",
         lambda _: [
             {"wave": 1, "exports": ["sales", "after_sales", "wave_1_done"], "heavy": ["sales"]},
             {"wave": 2, "exports": ["tail"], "heavy": []},
@@ -227,7 +227,7 @@ def test_an_export_named_like_an_ordering_point_keeps_its_id_and_the_barrier_mov
 
 def test_barrier_ids_a_dag_without_a_clash_are_what_they_were(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "airflow_provider_rivet.dags.read_plan_layout",
+        "airflow_provider_rivet.dags.batch.read_plan_layout",
         lambda _: [
             {"wave": 1, "exports": ["big", "a"], "heavy": ["big"]},
             {"wave": 2, "exports": ["b"], "heavy": []},
@@ -245,7 +245,7 @@ def test_barrier_ids_a_dag_without_a_clash_are_what_they_were(monkeypatch: pytes
 
 def test_a_barrier_id_taken_by_an_earlier_barrier_moves_on_again(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "airflow_provider_rivet.dags.read_plan_layout",
+        "airflow_provider_rivet.dags.batch.read_plan_layout",
         lambda _: [{"wave": 1, "exports": ["a", "a_barrier", "after_a"], "heavy": ["a", "a_barrier"]}],
     )
     dag = build_batch_dag("d", config="c", plan_file="p", load=False)
