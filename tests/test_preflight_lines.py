@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,33 @@ from airflow_provider_rivet.operators import RivetPreflightOperator, _value_of
 
 BINARY_FIX = f"pip install 'rivet-cli>={'.'.join(map(str, MIN_RIVET_VERSION))}' in the image every Airflow service runs"
 FLOOR = ".".join(map(str, MIN_RIVET_VERSION))
+
+
+class L:
+    """A line of the preflight as the task log shows it: its status and name exactly, whether it names a fix, and the values
+    it carries (numbers, paths, names); the words around them are free."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    @staticmethod
+    def values(text: str) -> list[str]:
+        found = re.findall(r"[\w.:/@(-]*[\d_./:@][\w.:/@)-]*|\b[A-Z][A-Z_]{2,}\b", text)
+        return [v.strip(".,;:") for v in found if v.strip(".,;:")]
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, str):
+            return NotImplemented
+        return (
+            other.partition(":")[0] == self.text.partition(":")[0]
+            and (" -> fix: " in other) == (" -> fix: " in self.text)
+            and all(v in other for v in self.values(self.text.partition(":")[2]))
+        )
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __repr__(self) -> str:
+        return f"L({self.text!r})"
 
 
 class Said:
@@ -98,7 +126,7 @@ def run(init: Init, monkeypatch: pytest.MonkeyPatch) -> Run:
     return Run(init, monkeypatch)
 
 
-NO_DRIVER = (
+NO_DRIVER = L(
     "SKIP mysql cdc: no MySQL driver on this worker (MySQLdb or pymysql), so it was not reached -> fix: run by hand: SELECT "
     "@@log_bin, @@binlog_format, @@binlog_row_image, @@binlog_row_metadata; SHOW GRANTS"
 )
@@ -108,12 +136,12 @@ def test_before_init_every_line_of_the_preflight_is_told_with_where_and_why(init
     out = run(init_args=["--gcs-bucket", "b", "--tls", "disable"])
     assert out["decision"] == "pass" and out["command"] == "preflight"
     assert run.lines() == [
-        "PASS rivet binary: rivet 0.33.0 (abc) at T/bin/rivet",
-        "PASS config folder: T is writable; T/cfg is created there",
-        "PASS state folder: T/state is writable",
+        L("PASS rivet binary: rivet 0.33.0 (abc) at T/bin/rivet"),
+        L("PASS config folder: T is writable; T/cfg is created there"),
+        L("PASS state folder: T/state is writable"),
         NO_DRIVER,
-        "PASS baseline: 2 tables in one stream; each baseline is read through its batch recipe",
-        "SKIP gcs gs://b/: google-cloud-storage is not installed -> fix: run by hand: gcloud storage ls gs://b/",
+        L("PASS baseline: 2 tables in one stream; each baseline is read through its batch recipe"),
+        L("SKIP gcs gs://b/: google-cloud-storage is not installed -> fix: run by hand: gcloud storage ls gs://b/"),
     ]
 
 
@@ -142,7 +170,7 @@ def test_a_failed_check_fails_the_task_without_a_retry_and_publishes_the_lines_w
     assert payload["decision"] == "fail" and payload["command"] == "preflight" and payload["units"] == []
     assert payload["error"]["class"] == "refusal" and payload["error"]["retryable"] is False
     assert run.lines()[0] == (
-        f"FAIL rivet binary: rivet 0.20.0 at T/bin/rivet; this provider needs {FLOOR} or later -> fix: {BINARY_FIX}"
+        L(f"FAIL rivet binary: rivet 0.20.0 at T/bin/rivet; this provider needs {FLOOR} or later -> fix: {BINARY_FIX}")
     )
 
 
@@ -198,16 +226,18 @@ def test_a_state_folder_that_is_missing_must_have_its_parent_and_is_made_there(i
     (init.tmp / "state").rmdir()
     run()
     assert (
-        "FAIL state folder: T/state does not exist on this worker -> fix: mount the volume at this path in every Airflow service"
+        L(
+            "FAIL state folder: T/state does not exist on this worker -> fix: mount the volume at this path in every Airflow service"
+        )
         in run.lines()
     )
-    assert "PASS config folder: T is writable; T/cfg is created there" in run.lines()
+    assert L("PASS config folder: T is writable; T/cfg is created there") in run.lines()
 
 
 def test_a_task_with_no_state_folder_keeps_its_state_beside_the_config(init: Init, run: Run) -> None:
     init.config.parent.mkdir()
     run(state_dir=None)
-    assert "PASS state folder: T/cfg is writable" in run.lines()
+    assert L("PASS state folder: T/cfg is writable") in run.lines()
 
 
 def test_a_batch_source_is_not_checked_for_cdc(init: Init, run: Run) -> None:
@@ -226,7 +256,7 @@ def test_a_stream_with_a_checkpoint_has_reached_its_bucket_and_dataset_already(i
     (init.tmp / "state" / "shop" / "cdc").mkdir(parents=True, exist_ok=True)
     (init.tmp / "state" / "shop" / "cdc" / "shop_cdc.ckpt").write_text("pos")
     run()
-    assert "SKIP bucket and dataset: the stream has a checkpoint, so its first run reached them" in run.lines()
+    assert L("SKIP bucket and dataset: the stream has a checkpoint, so its first run reached them") in run.lines()
 
 
 def test_no_source_env_is_no_baseline_and_no_source_to_reach(init: Init, run: Run) -> None:

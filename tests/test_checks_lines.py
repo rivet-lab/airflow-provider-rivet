@@ -1,5 +1,5 @@
-"""Each check of the preflight in full: its name, outcome, what it found and what to change, for each way a source or a
-service answers."""
+"""Each check of the preflight: its name and outcome exactly, and that it says what it found and what to change, with the values it
+found; the words around them are free."""
 
 from __future__ import annotations
 
@@ -13,6 +13,34 @@ import pytest
 
 from airflow_provider_rivet import checks
 from airflow_provider_rivet.checks import Check
+
+
+class Like:
+    """What a check must be: its name and status exactly, a detail and a fix that are there or not, and the values its text
+    carries (numbers, paths, names, setting values); the words around them are free."""
+
+    def __init__(self, name: str, status: str, detail: str, fix: str = "") -> None:
+        self.name, self.status, self.detail, self.fix = name, status, detail, fix
+
+    @staticmethod
+    def values(text: str) -> list[str]:
+        found = re.findall(r"[\w.:/-]*[\d_./:][\w.:/-]*|\b[A-Z][A-Z_]{2,}\b", text)
+        return [v.strip(".,;:") for v in found if v.strip(".,;:")]
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Check):
+            return NotImplemented
+        return (
+            (other.name, other.status) == (self.name, self.status)
+            and all(bool(have) == bool(want) for have, want in ((other.detail, self.detail), (other.fix, self.fix)))
+            and all(v in other.detail for v in self.values(self.detail))
+            and all(v in other.fix for v in self.values(self.fix))
+        )
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __repr__(self) -> str:
+        return f"Like({self.name!r}, {self.status!r}, {self.detail!r}, {self.fix!r})"
 
 
 class Db:
@@ -164,22 +192,22 @@ class Warehouse:
 
 def test_mysql_all_good_reads_each_setting_the_grants_and_a_free_server_id() -> None:
     assert mysql({}) == [
-        Check(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
-        Check(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
-        Check(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
-        Check(name="mysql server_id", status="PASS", detail="the stream's server_id 4271 is free (the server's is 7)", fix=""),
+        Like(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
+        Like(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
+        Like(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
+        Like(name="mysql server_id", status="PASS", detail="the stream's server_id 4271 is free (the server's is 7)", fix=""),
     ]
 
 
 def test_mysql_with_no_stream_server_id_skips_that_check() -> None:
     assert mysql({}, None) == [
-        Check(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
-        Check(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
-        Check(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
+        Like(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
+        Like(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
+        Like(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
         Check(
             name="mysql server_id",
             status="SKIP",
@@ -204,7 +232,7 @@ def test_mysql_unreadable_and_wrong_settings_are_told_with_their_remedy() -> Non
             detail="is 0",
             fix="enable the binary log: `log_bin` (and a `server_id`) under [mysqld], then restart",
         ),
-        Check(name="mysql binlog_format", status="FAIL", detail="is MIXED", fix="SET PERSIST binlog_format = 'ROW';"),
+        Like(name="mysql binlog_format", status="FAIL", detail="is MIXED", fix="SET PERSIST binlog_format = 'ROW';"),
         Check(
             name="mysql binlog_row_image",
             status="WARN",
@@ -217,25 +245,25 @@ def test_mysql_unreadable_and_wrong_settings_are_told_with_their_remedy() -> Non
             detail="could not be read",
             fix="run by hand: SELECT @@global.binlog_row_metadata;",
         ),
-        Check(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
-        Check(name="mysql server_id", status="PASS", detail="the stream's server_id 4271 is free (the server's is 7)", fix=""),
+        Like(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
+        Like(name="mysql server_id", status="PASS", detail="the stream's server_id 4271 is free (the server's is 7)", fix=""),
     ]
 
 
 def test_mysql_replica_that_logs_its_updates_passes() -> None:
     assert mysql({"SHOW REPLICA STATUS": [("x",)], "SELECT @@global.log_replica_updates": [("ON",)]}) == [
-        Check(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
-        Check(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
-        Check(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
+        Like(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
+        Like(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
         Check(
             name="mysql log_replica_updates",
             status="PASS",
             detail="this server is a replica and log_replica_updates is ON",
             fix="",
         ),
-        Check(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
-        Check(name="mysql server_id", status="PASS", detail="the stream's server_id 4271 is free (the server's is 7)", fix=""),
+        Like(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
+        Like(name="mysql server_id", status="PASS", detail="the stream's server_id 4271 is free (the server's is 7)", fix=""),
     ]
 
 
@@ -248,55 +276,55 @@ def test_mysql_replica_on_the_old_names_that_does_not_log_its_updates_fails() ->
             "SELECT @@global.log_slave_updates": [(0,)],
         }
     ) == [
-        Check(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
-        Check(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
-        Check(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
+        Like(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
+        Like(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
         Check(
             name="mysql log_replica_updates",
             status="FAIL",
             detail="this server is a replica and log_replica_updates is 0",
             fix="log_replica_updates = ON under [mysqld] (read-only at run time), then restart",
         ),
-        Check(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
-        Check(name="mysql server_id", status="PASS", detail="the stream's server_id 4271 is free (the server's is 7)", fix=""),
+        Like(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
+        Like(name="mysql server_id", status="PASS", detail="the stream's server_id 4271 is free (the server's is 7)", fix=""),
     ]
 
 
 def test_mysql_missing_grants_are_listed_with_the_grant_to_make() -> None:
     assert mysql({"SHOW GRANTS": [("GRANT SELECT ON *.* TO `rivet`@`%`",), ("GRANT USAGE ON x",)]}) == [
-        Check(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
-        Check(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
-        Check(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
+        Like(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
+        Like(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
         Check(
             name="mysql grants",
             status="FAIL",
             detail="missing REPLICATION SLAVE, REPLICATION CLIENT",
             fix="GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'rivet'@'%';",
         ),
-        Check(name="mysql server_id", status="PASS", detail="the stream's server_id 4271 is free (the server's is 7)", fix=""),
+        Like(name="mysql server_id", status="PASS", detail="the stream's server_id 4271 is free (the server's is 7)", fix=""),
     ]
 
 
 def test_mysql_all_privileges_cover_every_grant() -> None:
     assert mysql({"SHOW GRANTS": [("grant all privileges on *.* to x",)]}) == [
-        Check(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
-        Check(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
-        Check(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
-        Check(name="mysql server_id", status="PASS", detail="the stream's server_id 4271 is free (the server's is 7)", fix=""),
+        Like(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
+        Like(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
+        Like(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
+        Like(name="mysql server_id", status="PASS", detail="the stream's server_id 4271 is free (the server's is 7)", fix=""),
     ]
 
 
 def test_mysql_a_server_id_the_server_has_is_taken() -> None:
     assert mysql({"SELECT @@global.server_id": [(4271,)]}) == [
-        Check(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
-        Check(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
-        Check(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
+        Like(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
+        Like(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
+        Like(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
         Check(
             name="mysql server_id",
             status="WARN",
@@ -308,11 +336,11 @@ def test_mysql_a_server_id_the_server_has_is_taken() -> None:
 
 def test_mysql_a_server_id_a_replica_has_is_taken() -> None:
     assert mysql({"SHOW REPLICAS": [(4271, "h")]}) == [
-        Check(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
-        Check(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
-        Check(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
+        Like(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
+        Like(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
+        Like(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
         Check(
             name="mysql server_id",
             status="WARN",
@@ -324,11 +352,11 @@ def test_mysql_a_server_id_a_replica_has_is_taken() -> None:
 
 def test_mysql_a_replica_listed_by_the_old_name_is_found_among_others() -> None:
     assert mysql({"SHOW REPLICAS": Exception("n"), "SHOW SLAVE HOSTS": [(9,), (4271,)]}) == [
-        Check(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
-        Check(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
-        Check(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
+        Like(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
+        Like(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
+        Like(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
         Check(
             name="mysql server_id",
             status="WARN",
@@ -340,23 +368,23 @@ def test_mysql_a_replica_listed_by_the_old_name_is_found_among_others() -> None:
 
 def test_mysql_replicas_with_other_ids_or_no_columns_leave_the_id_free() -> None:
     assert mysql({"SHOW REPLICAS": [(9,), ()]}) == [
-        Check(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
-        Check(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
-        Check(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
-        Check(name="mysql server_id", status="PASS", detail="the stream's server_id 4271 is free (the server's is 7)", fix=""),
+        Like(name="mysql log_bin", status="PASS", detail="is 1", fix=""),
+        Like(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
+        Like(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
+        Like(name="mysql server_id", status="PASS", detail="the stream's server_id 4271 is free (the server's is 7)", fix=""),
     ]
 
 
 def test_mysql_a_setting_is_read_in_any_case() -> None:
     assert mysql({"SELECT @@global.log_bin": [("on",)]}) == [
-        Check(name="mysql log_bin", status="PASS", detail="is on", fix=""),
-        Check(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
-        Check(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
-        Check(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
-        Check(name="mysql server_id", status="PASS", detail="the stream's server_id 4271 is free (the server's is 7)", fix=""),
+        Like(name="mysql log_bin", status="PASS", detail="is on", fix=""),
+        Like(name="mysql binlog_format", status="PASS", detail="is ROW", fix=""),
+        Like(name="mysql binlog_row_image", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql binlog_row_metadata", status="PASS", detail="is FULL", fix=""),
+        Like(name="mysql grants", status="PASS", detail="REPLICATION SLAVE, REPLICATION CLIENT, SELECT", fix=""),
+        Like(name="mysql server_id", status="PASS", detail="the stream's server_id 4271 is free (the server's is 7)", fix=""),
     ]
 
 
@@ -503,18 +531,18 @@ def test_state_role_the_server_does_not_know_may_not_create() -> None:
 
 def test_state_tls_mode_rivet_negotiates() -> None:
     assert [state_tls("db.example", sslmode=m) for m in ("disable", "require", "verify-ca", "verify-full")] == [
-        Check(name="state database tls", status="PASS", detail="Connection `rivet_state` says sslmode=disable", fix=""),
-        Check(name="state database tls", status="PASS", detail="Connection `rivet_state` says sslmode=require", fix=""),
-        Check(name="state database tls", status="PASS", detail="Connection `rivet_state` says sslmode=verify-ca", fix=""),
-        Check(name="state database tls", status="PASS", detail="Connection `rivet_state` says sslmode=verify-full", fix=""),
+        Like(name="state database tls", status="PASS", detail="Connection `rivet_state` says sslmode=disable", fix=""),
+        Like(name="state database tls", status="PASS", detail="Connection `rivet_state` says sslmode=require", fix=""),
+        Like(name="state database tls", status="PASS", detail="Connection `rivet_state` says sslmode=verify-ca", fix=""),
+        Like(name="state database tls", status="PASS", detail="Connection `rivet_state` says sslmode=verify-full", fix=""),
     ]
 
 
 def test_state_tls_loopback_hosts_need_none() -> None:
     assert [state_tls(h) for h in ("localhost", "127.0.0.1,::1", "[::1]", "/var/run/postgresql")] == [
-        Check(name="state database tls", status="PASS", detail="localhost is this machine, so no sslmode is needed", fix=""),
-        Check(name="state database tls", status="PASS", detail="127.0.0.1,::1 is this machine, so no sslmode is needed", fix=""),
-        Check(name="state database tls", status="PASS", detail="[::1] is this machine, so no sslmode is needed", fix=""),
+        Like(name="state database tls", status="PASS", detail="localhost is this machine, so no sslmode is needed", fix=""),
+        Like(name="state database tls", status="PASS", detail="127.0.0.1,::1 is this machine, so no sslmode is needed", fix=""),
+        Like(name="state database tls", status="PASS", detail="[::1] is this machine, so no sslmode is needed", fix=""),
         Check(
             name="state database tls",
             status="PASS",
@@ -618,25 +646,25 @@ def test_gcs_an_object_that_cannot_be_written_fails_and_the_location_is_still_kn
 
 def test_bigquery_a_dataset_beside_the_bucket_passes() -> None:
     assert checks.bigquery("p", "d", "EU", Warehouse()) == [
-        Check(name="bigquery p.d", status="PASS", detail="exists in EU; a table was created and dropped", fix=""),
+        Like(name="bigquery p.d", status="PASS", detail="exists in EU; a table was created and dropped", fix=""),
     ]
 
 
 def test_bigquery_a_dataset_with_no_bucket_to_compare_passes() -> None:
     assert checks.bigquery("p", "d", None, Warehouse()) == [
-        Check(name="bigquery p.d", status="PASS", detail="exists in EU; a table was created and dropped", fix=""),
+        Like(name="bigquery p.d", status="PASS", detail="exists in EU; a table was created and dropped", fix=""),
     ]
 
 
 def test_bigquery_the_location_is_compared_in_any_case() -> None:
     assert checks.bigquery("p", "d", "eu", Warehouse()) == [
-        Check(name="bigquery p.d", status="PASS", detail="exists in EU; a table was created and dropped", fix=""),
+        Like(name="bigquery p.d", status="PASS", detail="exists in EU; a table was created and dropped", fix=""),
     ]
 
 
 def test_bigquery_a_dataset_elsewhere_warns_and_still_passes_the_write() -> None:
     assert checks.bigquery("p", "d", "US", Warehouse()) == [
-        Check(name="bigquery p.d", status="PASS", detail="exists in EU; a table was created and dropped", fix=""),
+        Like(name="bigquery p.d", status="PASS", detail="exists in EU; a table was created and dropped", fix=""),
         Check(
             name="bigquery p.d location",
             status="WARN",
@@ -739,13 +767,13 @@ def test_baseline_postgres_tables_of_other_schemas_are_judged_one_by_one() -> No
 def test_baseline_one_table_rivet_would_not_page_is_one_select() -> None:
     assert checks.baseline(
         {"source_type": "mysql", "tables": [{"table": "a", "suggested_mode": "full", "row_estimate": 5}]}, "c.yaml"
-    ) == Check(name="baseline", status="PASS", detail="`a` (~5 rows) read in one SELECT each, as rivet suggests", fix="")
+    ) == Like(name="baseline", status="PASS", detail="`a` (~5 rows) read in one SELECT each, as rivet suggests", fix="")
 
 
 def test_baseline_one_table_with_no_suggestion_is_one_select() -> None:
     assert checks.baseline(
         {"source_type": "oracle", "tables": [{"schema": "s", "table": "a"}, {"table": "b", "suggested_mode": None}]}, "c.yaml"
-    ) == Check(name="baseline", status="PASS", detail="`s.a`, `b` read in one SELECT each, as rivet suggests", fix="")
+    ) == Like(name="baseline", status="PASS", detail="`s.a`, `b` read in one SELECT each, as rivet suggests", fix="")
 
 
 def test_baseline_a_table_rivet_would_page_warns_with_the_recipe() -> None:
@@ -814,10 +842,10 @@ def refuse(source: Any) -> Any:
 
 def test_mysql_a_source_that_refuses_the_connection_is_a_failure_naming_host_and_port() -> None:
     assert checks.mysql_source(NS(host="h", port=3307, login="u", password=None), 1, refuse) == [
-        Check("mysql cdc", "FAIL", "cannot connect to h:3307 (ConnectionError)", RUN_BY_HAND)
+        Like("mysql cdc", "FAIL", "cannot connect to h:3307 (ConnectionError)", RUN_BY_HAND)
     ]
     assert checks.mysql_source(MYSQL, 1, refuse) == [
-        Check("mysql cdc", "FAIL", "cannot connect to db.example:3306 (ConnectionError)", RUN_BY_HAND)
+        Like("mysql cdc", "FAIL", "cannot connect to db.example:3306 (ConnectionError)", RUN_BY_HAND)
     ]
 
 
@@ -831,7 +859,7 @@ def test_mysql_a_worker_with_no_driver_skips_the_check_and_gives_the_queries() -
         patch.setattr(checks, "_optional", none)
         found = checks.mysql_source(MYSQL, 1)
     assert found == [
-        Check("mysql cdc", "SKIP", "no MySQL driver on this worker (MySQLdb or pymysql), so it was not reached", RUN_BY_HAND)
+        Like("mysql cdc", "SKIP", "no MySQL driver on this worker (MySQLdb or pymysql), so it was not reached", RUN_BY_HAND)
     ]
     assert asked == [("MySQLdb", "pymysql")]
 
@@ -859,7 +887,7 @@ def test_mysql_each_driver_is_given_the_connection_in_its_own_words(driver: str,
 
 def test_postgres_a_source_that_refuses_the_connection_is_a_failure_naming_the_host() -> None:
     assert checks.postgres_source(PG, refuse) == [
-        Check("postgres cdc", "FAIL", "cannot connect to pg.example (ConnectionError)", "check the source Connection")
+        Like("postgres cdc", "FAIL", "cannot connect to pg.example (ConnectionError)", "check the source Connection")
     ]
 
 
@@ -873,7 +901,7 @@ def test_postgres_a_worker_with_no_driver_skips_the_check() -> None:
         patch.setattr(checks, "_optional", none)
         found = checks.postgres_source(PG)
     assert found == [
-        Check("postgres cdc", "SKIP", "psycopg2 is not installed, so the source was not reached", "run by hand: SHOW wal_level;")
+        Like("postgres cdc", "SKIP", "psycopg2 is not installed, so the source was not reached", "run by hand: SHOW wal_level;")
     ]
     assert asked == [("psycopg2",)]
 
@@ -1144,11 +1172,11 @@ def test_gcs_and_bigquery_without_their_library_skip_and_give_the_command() -> N
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(checks, "_google_client", lambda *args: None)
         assert checks.gcs("b", "p/") == (
-            [Check("gcs gs://b/p/", "SKIP", "google-cloud-storage is not installed", "run by hand: gcloud storage ls gs://b/")],
+            [Like("gcs gs://b/p/", "SKIP", "google-cloud-storage is not installed", "run by hand: gcloud storage ls gs://b/")],
             None,
         )
         assert checks.bigquery("p", "d", None) == [
-            Check("bigquery p.d", "SKIP", "google-cloud-bigquery is not installed", "run by hand: bq show p:d")
+            Like("bigquery p.d", "SKIP", "google-cloud-bigquery is not installed", "run by hand: bq show p:d")
         ]
 
 

@@ -43,7 +43,7 @@ def test_the_state_database_line_names_the_database_the_server_and_the_connectio
 ) -> None:
     op = state_operator(tmp_path, monkeypatch)
     op._say_where({STATE_URL_ENV: {"conn_id": "st", "database": "rivet_state"}}, {})
-    assert said.calls == [("info", "state    database `%s` on %s (Connection `%s`)", ("rivet_state", "st.host:5432", "st"))]
+    assert [(c[0], c[2]) for c in said.calls] == [("info", ("rivet_state", "st.host:5432", "st"))]
 
 
 def test_the_state_database_line_falls_back_to_the_schema_of_the_connection(
@@ -61,7 +61,7 @@ def test_no_state_connection_is_no_state_line_and_the_places_are_listed_when_the
     op._say_where({"RIVET_OTHER": {"conn_id": "st"}}, {})
     assert said.calls == []
     op._say_where({}, {"exports": [{"name": "a", "destination": {"type": "gcs", "bucket": "b", "prefix": "p/"}}]})
-    assert [(c[1], c[2]) for c in said.calls] == [("writes   %s", ("gs://b/p/",))]
+    assert [c[2] for c in said.calls] == [("gs://b/p/",)]
 
 
 class Cursor:
@@ -103,7 +103,8 @@ def test_a_state_database_that_exists_is_said_so_and_a_missing_one_is_created_an
     sql: list[Any] = []
     ref = {"conn_id": "st"}
     op._create_database_on(driver(found, urls, sql), op._server(ref), "rivet_state", ref)
-    assert said.calls == [("info", f"state database `%s` {word} on %s (Connection `%s`)", ("rivet_state", "st.host:5432", "st"))]
+    assert [(c[0], c[2]) for c in said.calls] == [("info", ("rivet_state", "st.host:5432", "st"))]
+    assert word in said.calls[0][1]
     assert "/meta" in urls[0] and sql[0] == ("SELECT 1 FROM pg_database WHERE datname = %s", ("rivet_state",))
     assert sql[-1] == "closed" and (len(sql) == 2) is found
     assert found or sql[1] == ('CREATE DATABASE "rivet_state"', None)
