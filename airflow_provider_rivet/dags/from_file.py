@@ -74,7 +74,7 @@ def _source_dag(
         dag_settings["start_date"] = datetime.strptime(settings["start_date"], "%Y-%m-%d")
     if settings.get("tags"):
         dag_settings["tags"] = ["rivet", spec.mode, *settings["tags"]]
-    return build_source_dags(
+    dags = build_source_dags(
         [name],
         mode=spec.mode,
         config_dir=str(spec.config_dir),
@@ -91,3 +91,7 @@ def _source_dag(
         preflight=settings.get("preflight", True) and Preflight(drift=settings.get("drift", "fail")),
         **dag_settings,
     )
+    for dag in dags.values():
+        if "init" in dag.task_ids:
+            dag.get_task("init").init_origins = dict(source.origins)
+    return dags

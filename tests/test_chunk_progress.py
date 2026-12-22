@@ -1,0 +1,161 @@
+"""The progress of a first load: what the chunk checkpoint says, how a heartbeat words it, and the settings line of `init`."""
+
+from __future__ import annotations
+
+import json
+import logging
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from conftest import Rig
+from test_dags_from_file import dags_folder, parse
+
+from airflow_provider_rivet import chunks
+from airflow_provider_rivet.chunks import ChunkWatch, chunk_text, counts
+from airflow_provider_rivet.events import Event
+from airflow_provider_rivet.invocation import session
+from airflow_provider_rivet.operators import RivetRunOperator
+from airflow_provider_rivet.operators.init_logic import settings_line
+from airflow_provider_rivet.sources_origin import origins_of
+from airflow_provider_rivet.tasklog import TaskLog
+
+
+def checkpoint(done: int, total: int, rows: int = 100, failed: int = 0, status: str = "in_progress") -> dict[str, Any]:
+    """A `rivet state chunks --json` answer of `total` chunks, `done` completed with `rows` each."""
+    tasks = [{"chunk_index": i, "status": "completed", "rows_written": rows} for i in range(done)]
+    tasks += [{"chunk_index": done + i, "status": "failed", "rows_written": None} for i in range(failed)]
+    tasks += [{"chunk_index": done + failed + i, "status": "pending", "rows_written": None} for i in range(total - done - failed)]
+    return {"export": "e", "run_id": "r", "status": status, "tasks": tasks}
+
+
+def test_the_counts_are_those_of_a_run_in_progress_only() -> None:
+    assert counts(checkpoint(2, 5, rows=1000, failed=1)) == {"done": 2, "failed": 1, "total": 5, "rows": 2000}
+    assert counts(checkpoint(5, 5, status="completed")) is None
+    assert counts(None) is None and counts([]) is None and counts({"status": "in_progress", "tasks": []}) is None
+    assert counts({"status": "in_progress", "tasks": ["x"]}) is None
+    odd = {"status": "in_progress", "tasks": [{"status": "completed", "rows_written": -5}, {"status": "completed"}]}
+    assert counts(odd) == {"done": 2, "failed": 0, "total": 2, "rows": 0}
+
+
+class Answers:
+    """`subprocess.run` that answers each call with the next text, and records how it was called."""
+
+    def __init__(self, *texts: str, code: int = 0) -> None:
+        self.texts, self.code, self.calls = list(texts), code, []
+
+    def __call__(self, argv: Any, **kwargs: Any) -> Any:
+        self.calls.append((argv, kwargs))
+        return SimpleNamespace(returncode=self.code, stdout=self.texts.pop(0))
+
+
+def watch(monkeypatch: pytest.MonkeyPatch, answers: Answers) -> ChunkWatch:
+    monkeypatch.setattr(chunks.subprocess, "run", answers)
+    return ChunkWatch(["rivet", "state", "chunks"], {"A": "b"}, "/work")
+
+
+def test_the_estimate_comes_from_the_chunks_done_since_the_first_sight(monkeypatch: pytest.MonkeyPatch) -> None:
+    answers = Answers(*(json.dumps(checkpoint(done, 10)) for done in (3, 3, 5, 10)))
+    w = watch(monkeypatch, answers)
+    assert w.beat(60.0) == {"done": 3, "failed": 0, "total": 10, "rows": 300}
+    assert "eta" not in w.beat(120.0)
+    assert w.beat(160.0)["eta"] == 250
+    assert "eta" not in w.beat(200.0)
+    argv, kwargs = answers.calls[0]
+    assert argv == ["rivet", "state", "chunks"] and kwargs["env"] == {"A": "b"} and kwargs["cwd"] == "/work"
+    assert kwargs["timeout"] == chunks.STATE_READ_TIMEOUT and kwargs["stdin"] == subprocess.DEVNULL
+
+
+def test_no_checkpoint_in_progress_is_said_and_an_unreadable_state_is_not(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert watch(monkeypatch, Answers("null")).beat(60.0) == {"none": True}
+    assert watch(monkeypatch, Answers(json.dumps(checkpoint(4, 4, status="completed")))).beat(60.0) == {"none": True}
+    assert watch(monkeypatch, Answers("", code=0)).beat(60.0) is None
+    assert watch(monkeypatch, Answers("{}", code=1)).beat(60.0) is None
+
+    def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise subprocess.TimeoutExpired("rivet", 20)
+
+    monkeypatch.setattr(chunks.subprocess, "run", refuse)
+    assert ChunkWatch(["rivet"], {}, "/").beat(60.0) is None
+
+
+def test_a_heartbeat_words_the_chunks_and_says_once_that_there_are_none() -> None:
+    step: dict[str, Any] = {}
+    assert chunk_text(None, step) == "" and chunk_text("x", step) == ""
+    done = {"done": 18, "failed": 0, "total": 30, "rows": 3_600_000, "eta": 420}
+    assert chunk_text(done, step) == (
+        "; chunks 18/30 (60% of chunks), 3.6M rows written by the done ones; about 7 min left, estimated from the chunk rate so far"
+    )
+    small = {"done": 1, "failed": 2, "total": 3, "rows": 950}
+    assert chunk_text(small, step) == "; chunks 1/3 (33% of chunks), 950 rows written by the done ones, 2 failed (retried)"
+    assert chunk_text({"done": 1, "failed": 0, "total": 2, "rows": 12_000, "eta": 45}, step).endswith(
+        "about 45 s left, estimated from the chunk rate so far"
+    )
+    assert "12K rows" in chunk_text({"done": 1, "failed": 0, "total": 2, "rows": 12_000}, step)
+    assert chunk_text({"done": 1, "failed": 0, "total": 2, "rows": 1, "eta": 7500}, step).endswith(
+        "about 2 h 5 min left, estimated from the chunk rate so far"
+    )
+    first = chunk_text({"none": True}, step)
+    assert "chunk_checkpoint: true" in first and chunk_text({"none": True}, step) == ""
+
+
+def test_the_task_log_carries_the_chunks_in_the_heartbeat() -> None:
+    lines: list[tuple[int, str]] = []
+    log = TaskLog("run", "orders", None, lambda level, text: lines.append((level, text)))
+    log.record({"event": Event.START, "step": "run"})
+    beat = {"event": Event.PROGRESS, "step": "run", "stderr_bytes": 0, "elapsed": 61.0, "idle": 4.0}
+    log.record({**beat, "chunks": {"done": 1, "failed": 0, "total": 4, "rows": 5}})
+    assert [t for lv, t in lines if lv == logging.INFO] == [
+        "rivet run running for 1m 1s; stderr 0 B, last written 4 s ago; chunks 1/4 (25% of chunks), 5 rows written by the done ones"
+    ]
+
+
+def test_a_running_step_of_one_export_reads_its_chunk_checkpoint_into_the_heartbeat(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.scenario(run={"sleep": 1.5, "started": str(tmp_path / "started")})
+    seen: list[ChunkWatch] = []
+
+    def spy(argv: list[str], env: Any, cwd: str) -> ChunkWatch:
+        seen.append(ChunkWatch(argv, env, cwd))
+        seen[-1].read = lambda: checkpoint(1, 2)  # type: ignore[method-assign]
+        return seen[-1]
+
+    monkeypatch.setattr(session, "ChunkWatch", spy)
+    payload, _ = rig.run(rig.operator(RivetRunOperator, export="users", progress_every=0.5))
+    assert payload["decision"] == "success", payload
+    argv = seen[0].argv
+    assert argv[1:3] == ["state", "chunks"] and argv[argv.index("--export") + 1] == "users" and argv[-1] == "--json"
+    assert argv[argv.index("--config") + 1].endswith(".yaml")
+    assert rig.events(Event.PROGRESS)[0]["chunks"] == {"done": 1, "failed": 0, "total": 2, "rows": 100}
+
+
+def test_the_settings_line_names_where_each_value_came_from() -> None:
+    args = ["--gcs-bucket", "b", "--tls=require", "--bigquery-project", "p", "--clickhouse-password", "s3cret", "--schema"]
+    origins = {"gcs_bucket": "template `shop` (its config)", "tls": "`defaults` of the sources file"}
+    assert settings_line(args, origins) == (
+        "rivet init takes tls `require` from `defaults` of the sources file; gcs_bucket `b` from template `shop` (its config); "
+        "bigquery_project `p` from `init_args`"
+    )
+    assert settings_line(["--clickhouse-password", "s3cret"], origins) is None and settings_line([], {}) is None
+
+
+def test_the_origin_of_a_setting_is_its_own_entry_then_defaults_then_the_template() -> None:
+    own = {"tls": "disable"}
+    inherited = {"tls": "require", "gcs_bucket": "b", "bigquery_project": "p"}
+    got = origins_of(own, {"bigquery_project": "q"}, inherited, "shop")
+    assert got == {
+        "tls": "the source's own entry",
+        "bigquery_project": "`defaults` of the sources file",
+        "gcs_bucket": "template `shop` (its config)",
+    }
+    assert origins_of(None, None, {}, None) == {}
+
+
+def test_the_init_task_of_a_source_knows_where_its_settings_came_from(tmp_path: Path) -> None:
+    folder = dags_folder(tmp_path, shop="a")
+    dags = parse(folder)
+    init = dags["rivet_billing_cdc"].get_task("init")
+    assert init.init_origins and all(isinstance(k, str) and isinstance(v, str) for k, v in init.init_origins.items())

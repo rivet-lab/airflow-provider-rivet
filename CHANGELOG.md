@@ -7,6 +7,8 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ### Added
 
+- A long first load shows how far it is: while a `run` or `apply` step of one export runs, each heartbeat of the task log (every `progress_every` seconds, 60 by default) reads rivet's chunk checkpoint (`rivet state chunks --json`, a read of the state database; nothing is asked of the source) and adds `chunks 18/30 (60% of chunks), 3.6M rows written by the done ones` and, once two sights give a rate, `about 7 min left, estimated from the chunk rate so far`. The percent is of chunks, never of rows: rivet does not know the table's rows in advance, and the rows are those the finished chunks wrote. An export with no chunk checkpoint (one SELECT, a CDC stream, `chunk_checkpoint` off) says once that rivet shows no progress for it until it ends. What rivet could give beyond this is in the pull request.
+- The `init` task of a source of a sources file names, in one log line before it runs `rivet init`, the bucket, project, dataset, TLS mode and schema it passes and the layer each came from (the source's own entry, `defaults` of the file, or the `template:` source's config); credentials are never part of it.
 - `drift` (`build_source_dags(preflight=Preflight(drift=...))`, and the source setting `drift` of the sources file): once a source's config exists and the file names an `include` or `exclude`, the run loads what the config describes and then a last task, `drift`, ends the run red when the config differs from them, naming the tables and where the config writes them. `drift: warn` keeps the preflight WARN only. A stream that has not started is still a preflight FAIL before anything runs.
 
 ### Changed
