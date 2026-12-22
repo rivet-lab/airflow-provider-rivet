@@ -93,7 +93,7 @@ def render_engine_configs(engine: str, state_dir: Path, run: str, clickhouse: bo
                 n: {"type": "s3", "bucket": BUCKET, "prefix": prefix[n], "region": "us-east-1", "endpoint": minio, **keys}
                 for n in names
             }
-            pk = ["_id"] if spec.collections else ["id"]
+            pk = ["_id"] if spec.collections else [engines.columns_of(spec, "users")[0]]
             load = {
                 "target": "clickhouse",
                 "url": os.environ["RIVET_CLICKHOUSE_URL"],
@@ -143,6 +143,11 @@ def attach_scanner(con, engine: str, url: str) -> str:
     return "mysql_query"
 
 
+def exact_sums(exprs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The fingerprint expressions with each numeric sum taken in DECIMAL(38,6), so the order the rows are added in cannot move it."""
+    return [(a, f'CAST(sum(try_cast("{a[4:]}" AS DECIMAL(38,6))) AS DOUBLE)' if a.startswith("sum_") else e) for a, e in exprs]
+
+
 def fingerprint_diffs(
     dag_id: str, tables: list[str], parquet_of: Callable[[str, list[str]], str], engine: str = "postgres"
 ) -> dict[str, list[tuple[str, object, object]]]:
@@ -166,23 +171,25 @@ def fingerprint_diffs(
             func = None
         for table in tables:
             if spec.collections:
-                got = con.execute(f"SELECT count(*) FROM read_parquet('{parquet_of(table, [])}')").fetchone()[0]
-                want = engines.mongo_count(url, table)
-                diffs[table] = [] if got == want else [("rows", want, got)]
+                exprs = engines.mongo_exprs(table)
+                src = engines.mongo_fingerprint(url, table)
+                dst = verify.run_fp(con, exprs, f"read_parquet('{parquet_of(table, ['_id', 'document'])}')")
+                diffs[table] = [
+                    (a, src[a], dst[a]) for a, _ in exprs if not engines.close(src[a], None if dst[a] is None else float(dst[a]))
+                ]
                 continue
             if func:
                 scan = f"{func}('src', '{queries[table].replace(chr(39), chr(39) * 2)}')"
                 schema = [(r[0], r[1]) for r in con.execute(f"DESCRIBE SELECT * FROM {scan}").fetchall()]
-                exprs = verify.fingerprint_exprs(schema, KEY)
+                exprs = exact_sums(verify.fingerprint_exprs(schema, KEY))
                 src = verify.run_fp(con, exprs, scan)
                 path = parquet_of(table, [name for name, _ in schema])
             else:
-                path = parquet_of(table, engines.COLUMNS[table])
-                described = con.execute(
-                    f"DESCRIBE SELECT {', '.join(engines.COLUMNS[table])} FROM read_parquet('{path}')"
-                ).fetchall()
+                columns = engines.columns_of(spec, table)
+                path = parquet_of(table, columns)
+                described = con.execute(f"DESCRIBE SELECT {', '.join(columns)} FROM read_parquet('{path}')").fetchall()
                 schema = [(r[0], r[1]) for r in described]
-                exprs = verify.fingerprint_exprs(schema, KEY)
+                exprs = exact_sums(verify.fingerprint_exprs(schema, KEY))
                 src = engines.native_fingerprint(spec, url, queries[table], schema, KEY)
             dst = verify.run_fp(con, exprs, f"read_parquet('{path}')")
             same = (
@@ -237,6 +244,19 @@ def prepare_airflow(home: Path) -> None:
         subprocess.run([sys.executable, "-m", "airflow", *command], check=True, env=os.environ.copy())
 
 
+def run_dag(module, dag_id: str, state_dir: Path, args: argparse.Namespace, engine: str) -> tuple[bool, str]:
+    """Run one DAG of an engine and compare its tables with the source; whether it passed and the text of the verdict."""
+    dag = getattr(module, dag_id)
+    tables = module.CDC_TABLES if dag_id == "rivet_smoke_cdc" else module.TABLES
+    result = dag.test()
+    missing = [] if args.clickhouse else parquet_missing(state_dir, dag_id, tables, engine)
+    parquet_of = clickhouse_parquet(dag_id, state_dir) if args.clickhouse else local_parquet(state_dir, dag_id, engine)
+    diffs = {} if missing or result.state != "success" else fingerprint_diffs(dag_id, tables, parquet_of, engine)
+    differ = {t: d for t, d in diffs.items() if d}
+    ok = result.state == "success" and not missing and not differ
+    return ok, f"run {result.state}, no Parquet for {missing or 'none'}, fingerprint differs for {differ or 'none'}"
+
+
 def run_engine(engine: str, args: argparse.Namespace, ap: argparse.ArgumentParser, state_dir: Path) -> int:
     """Run the DAGs of one engine against its stand and print one verdict line per DAG; the number that failed."""
     spec = engines.ENGINES[engine]
@@ -281,20 +301,12 @@ def run_engine(engine: str, args: argparse.Namespace, ap: argparse.ArgumentParse
         if engine != "postgres" and spec.cdc_skip and dag_id == "rivet_smoke_cdc":
             print(f"smoke {label}{dag_id}: SKIP ({spec.cdc_skip})", flush=True)
             continue
-        dag = getattr(module, dag_id)
-        tables = module.CDC_TABLES if dag_id == "rivet_smoke_cdc" else module.TABLES
-        result = dag.test()
-        missing = [] if args.clickhouse else parquet_missing(state_dir, dag_id, tables, engine)
-        parquet_of = clickhouse_parquet(dag_id, state_dir) if args.clickhouse else local_parquet(state_dir, dag_id, engine)
-        diffs = {} if missing or result.state != "success" else fingerprint_diffs(dag_id, tables, parquet_of, engine)
-        differ = {t: d for t, d in diffs.items() if d}
-        ok = result.state == "success" and not missing and not differ
+        try:
+            ok, text = run_dag(module, dag_id, state_dir, args, engine)
+        except (Exception, SystemExit) as error:
+            ok, text = False, f"{type(error).__name__}: {str(error)[:600]}"
         failed += not ok
-        print(
-            f"smoke {label}{dag_id}: {'PASS' if ok else 'FAIL'} (run {result.state}, no Parquet for {missing or 'none'}, "
-            f"fingerprint differs for {differ or 'none'})",
-            flush=True,
-        )
+        print(f"smoke {label}{dag_id}: {'PASS' if ok else 'FAIL'} ({text})", flush=True)
     return failed
 
 
@@ -316,7 +328,13 @@ def main(argv: list[str] | None = None) -> int:
     names = engines.parse_engines(args.engines)
     state_dir = (args.state_dir or Path(tempfile.mkdtemp(prefix="rivet-smoke-"))).resolve()
     if len(names) == 1:
-        return 1 if run_engine(names[0], args, ap, state_dir) else 0
+        try:
+            return 1 if run_engine(names[0], args, ap, state_dir) else 0
+        except (Exception, SystemExit) as error:
+            if isinstance(error, SystemExit) and error.code in (0, 2):
+                raise
+            print(f"smoke {names[0]}: FAIL ({type(error).__name__}: {str(error)[:600]})", flush=True)
+            return 1
     failed = 0
     for name in names:
         child = [sys.executable, str(Path(__file__).resolve()), "--engines", name, "--state-dir", str(state_dir / name)]

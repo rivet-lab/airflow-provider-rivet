@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import urllib.parse
@@ -116,9 +117,14 @@ def source_url(engine: Engine, kind: str) -> str:
     return value
 
 
+def columns_of(engine: Engine, table: str) -> list[str]:
+    """The columns of a table as the engine names them: Oracle's are upper case."""
+    return [c.upper() if engine.name == "oracle" else c for c in COLUMNS[table]]
+
+
 def batch_queries(engine: Engine) -> dict[str, str]:
     """The SELECT of each table's batch export."""
-    return {t: f"SELECT {', '.join(COLUMNS[t])} FROM {t}" for t in TABLES}
+    return {t: f"SELECT {', '.join(columns_of(engine, t))} FROM {t}" for t in TABLES}
 
 
 def render_config(engine: Engine, kind: str, destinations: dict[str, str], load: dict | None, tables: list[str]) -> str:
@@ -135,7 +141,7 @@ def render_config(engine: Engine, kind: str, destinations: dict[str, str], load:
             item.update({"table": t} if engine.collections else {"query": queries[t]})
             item["mode"] = "incremental" if t in CURSORS and not engine.collections else "full"
             if item["mode"] == "incremental":
-                item["cursor_column"] = CURSORS[t]
+                item["cursor_column"] = CURSORS[t].upper() if engine.name == "oracle" else CURSORS[t]
             item.update(format="parquet", destination=destinations[t])
             exports.append(item)
     else:
@@ -291,9 +297,50 @@ def run_mongo(url: str, script: str) -> str:
     return subprocess.run(argv, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def mongo_count(url: str, collection: str) -> int:
-    """The number of documents of a collection."""
-    return int(run_mongo(url, f"print(db.getCollection('{collection}').countDocuments({{}}))").splitlines()[-1])
+MONGO_FIELDS = {
+    "users": [("name", "text")],
+    "orders": [("user_id", "num"), ("quantity", "num"), ("price", "num"), ("product", "text")],
+    "events": [("user_id", "num"), ("event_type", "text")],
+}
+
+
+def mongo_exprs(table: str) -> list[tuple[str, str]]:
+    """The (alias, DuckDB SQL) fingerprint of rivet's Mongo shape: `_id` and the JSON `document`, fields read out of the document."""
+    exprs = [
+        ("rows", "count(*)"),
+        ("distinct__id", 'count(DISTINCT "_id")'),
+        ("nn__id", 'count("_id")'),
+        ("nn_document", "count(document)"),
+    ]
+    for name, kind in MONGO_FIELDS[table]:
+        field = f"json_extract_string(document, '$.{name}')"
+        exprs.append((f"nn_{name}", f"count({field})"))
+        exprs.append(
+            (f"sum_{name}", f"sum(try_cast({field} AS DECIMAL(38,6)))")
+            if kind == "num"
+            else (f"len_{name}", f"sum(length({field}))")
+        )
+    return exprs
+
+
+def mongo_fingerprint(url: str, table: str) -> dict[str, float | None]:
+    """The fingerprint of a collection computed by MongoDB itself, under the aliases of `mongo_exprs`."""
+    present = lambda f: {"$cond": [{"$in": [{"$type": f"${f}"}, ["missing", "null"]]}, 0, 1]}  # noqa: E731
+    group: dict = {"_id": None, "rows": {"$sum": 1}}
+    for name, kind in MONGO_FIELDS[table]:
+        group[f"nn_{name}"] = {"$sum": present(name)}
+        group[f"sum_{name}" if kind == "num" else f"len_{name}"] = {
+            "$sum": {"$strLenCP": f"${name}"} if kind == "text" else f"${name}"
+        }
+    script = (
+        f"var c = db.getCollection('{table}'); var g = c.aggregate([{{$group: {json.dumps(group)}}}]).toArray()[0];"
+        "g.distinct__id = c.aggregate([{$group: {_id: '$_id'}}, {$count: 'n'}]).toArray()[0].n; print(EJSON.stringify(g, {relaxed: true}))"
+    )
+    got = json.loads(run_mongo(url, script).splitlines()[-1])
+    got["nn__id"] = got["rows"]
+    got["nn_document"] = got["rows"]
+    wanted = [alias for alias, _ in mongo_exprs(table)]
+    return {alias: float(got[alias]) for alias in wanted}
 
 
 def close(left: float | None, right: float | None) -> bool:

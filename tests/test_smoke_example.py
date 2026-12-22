@@ -122,8 +122,8 @@ def test_a_batch_config_has_an_export_per_table_in_the_engines_own_shape(engines
     if spec.collections:
         assert (first["table"], first["mode"]) == ("users", "full") and "query" not in first and "tls" not in config["source"]
     else:
-        assert first["query"] == "SELECT id, name, email, age, balance, is_active, created_at, updated_at FROM users"
-        assert (second["mode"], second["cursor_column"]) == ("incremental", "updated_at")
+        assert first["query"] == f"SELECT {', '.join(engines.columns_of(spec, 'users'))} FROM users"
+        assert (second["mode"], second["cursor_column"].lower()) == ("incremental", "updated_at")
 
 
 def test_a_cdc_config_is_one_snapshot_stream_with_the_keys_of_its_engine(engines) -> None:
@@ -201,3 +201,50 @@ def test_a_one_table_sql_server_stream_has_no_folder_per_table(tmp_path: Path) -
     (tmp_path / "cdc" / "smoke_cdc" / "snapshot" / "p.parquet").write_bytes(b"x")
     assert smoke.parquet_missing(tmp_path, "rivet_smoke_cdc", ["users"], "mssql") == []
     assert smoke.parquet_missing(tmp_path, "rivet_smoke_cdc", ["users"]) == ["users"]
+
+
+def test_an_oracle_config_names_its_columns_in_upper_case_and_the_other_engines_in_lower_case(engines) -> None:
+    dest = {t: {"type": "local", "path": f"./{t}/"} for t in engines.TABLES}
+    oracle = yaml.safe_load(engines.render_config(engines.ENGINES["oracle"], "batch", dest, None, engines.TABLES))
+    assert oracle["exports"][0]["query"] == "SELECT ID, NAME, EMAIL, AGE, BALANCE, IS_ACTIVE, CREATED_AT, UPDATED_AT FROM users"
+    assert oracle["exports"][1]["cursor_column"] == "UPDATED_AT"
+    assert engines.columns_of(engines.ENGINES["mysql"], "events") == ["id", "user_id", "event_type", "created_at"]
+
+
+def test_a_numeric_sum_is_taken_in_decimal_so_the_order_of_the_rows_cannot_move_it() -> None:
+    smoke = load("smoke", ROOT / "dev" / "smoke.py")
+    out = dict(smoke.exact_sums([("rows", "count(*)"), ("sum_balance", 'round(sum(try_cast("balance" AS DOUBLE)), 6)')]))
+    assert out["rows"] == "count(*)" and out["sum_balance"] == 'CAST(sum(try_cast("balance" AS DECIMAL(38,6))) AS DOUBLE)'
+
+
+def test_mongo_is_fingerprinted_on_its_id_and_the_fields_read_out_of_the_json_document(engines) -> None:
+    exprs = dict(engines.mongo_exprs("orders"))
+    assert list(exprs) == [
+        "rows",
+        "distinct__id",
+        "nn__id",
+        "nn_document",
+        "nn_user_id",
+        "sum_user_id",
+        "nn_quantity",
+        "sum_quantity",
+        "nn_price",
+        "sum_price",
+        "nn_product",
+        "len_product",
+    ]
+    assert exprs["sum_price"] == "sum(try_cast(json_extract_string(document, '$.price') AS DECIMAL(38,6)))"
+    assert exprs["len_product"] == "sum(length(json_extract_string(document, '$.product')))"
+
+
+def test_a_failure_while_comparing_is_a_fail_line_and_not_an_abort(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    smoke = load("smoke", ROOT / "dev" / "smoke.py")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("source went away")
+
+    monkeypatch.setattr(smoke, "run_engine", boom)
+    assert smoke.main(["--engines", "mysql"]) == 1
+    assert "smoke mysql: FAIL (RuntimeError: source went away)" in capsys.readouterr().out

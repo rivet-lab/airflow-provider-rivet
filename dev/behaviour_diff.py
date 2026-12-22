@@ -92,12 +92,16 @@ def main(argv: list[str] | None = None) -> int:
             (base / "home").mkdir()
             for script in scripts:
                 texts = {}
-                for label in ("before", "after"):
-                    out = base / f"{script.stem}.{label}.json"
-                    texts[label] = take(script, trees[label], trees["tests"] / "tests", out, env)
-                    if args.out:
-                        args.out.mkdir(parents=True, exist_ok=True)
-                        (args.out / f"{script.stem}.{label}.json").write_text(texts[label])
+                try:
+                    for label in ("before", "after"):
+                        out = base / f"{script.stem}.{label}.json"
+                        texts[label] = take(script, trees[label], trees["tests"] / "tests", out, env)
+                        if args.out:
+                            args.out.mkdir(parents=True, exist_ok=True)
+                            (args.out / f"{script.stem}.{label}.json").write_text(texts[label])
+                except SystemExit as error:
+                    lines.append(f"NOT COMPARED {script.stem}: {str(error).splitlines()[-1]}")
+                    continue
                 lines += unified(script.stem, texts["before"], texts["after"])
         finally:
             for tree in trees.values():
