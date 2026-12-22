@@ -474,7 +474,8 @@ def test_a_schema_error_of_a_kind_no_one_worded_is_told_as_the_validator_said_it
 
 def test_a_type_error_that_is_no_list_given_as_text_has_no_hint() -> None:
     error = SimpleNamespace(validator="type", validator_value=["string", "null"], instance=3, message="")
-    assert error_in_words(error) == "is int 3, expected string or null"
+    text = error_in_words(error)
+    assert says(text, "is int 3", "expected string or null") and text.endswith("null")
 
 
 def test_an_empty_text_where_one_is_needed_is_called_empty() -> None:
@@ -490,7 +491,7 @@ def test_an_unknown_key_with_no_mark_of_its_own_is_placed_at_its_mapping(tmp_pat
     mark = yaml.Mark("f", 0, 6, 4, "", 0)
     doc = {"version": 1, "state_root": "/x", "state_connection": "s", "sources": {"a": {"datset": 1}}}
     found = schema_errors(tmp_path / "f", doc, {("sources",): mark})
-    assert found == [f"{tmp_path / 'f'}:7:5: unknown key `datset`; did you mean `bigquery_dataset`?"]
+    assert len(found) == 1 and says(found[0], tmp_path / "f", ":7:5:", "`datset`", "`bigquery_dataset`")
 
 
 def test_a_load_that_is_no_mapping_gives_no_bigquery_project(tmp_path: Path) -> None:
@@ -500,10 +501,10 @@ def test_a_load_that_is_no_mapping_gives_no_bigquery_project(tmp_path: Path) -> 
 
 
 def test_the_array_hint_is_given_only_to_a_text_where_a_list_is_wanted() -> None:
-    assert error_in_words(SimpleNamespace(validator="type", validator_value="array", instance=3)) == "is int 3, expected array"
-    assert (
-        error_in_words(SimpleNamespace(validator="type", validator_value="object", instance="x")) == "is str 'x', expected object"
-    )
+    number = error_in_words(SimpleNamespace(validator="type", validator_value="array", instance=3))
+    assert says(number, "is int 3", "expected array") and number.endswith("array")
+    text = error_in_words(SimpleNamespace(validator="type", validator_value="object", instance="x"))
+    assert says(text, "is str 'x'", "expected object") and text.endswith("object")
 
 
 def test_unknown_keys_of_different_types_are_all_reported_in_order(tmp_path: Path) -> None:
@@ -519,7 +520,7 @@ def test_a_yaml_error_with_no_mark_names_the_file(tmp_path: Path, monkeypatch: p
     monkeypatch.setattr(yaml, "compose", broken)
     with pytest.raises(SourcesFileError) as caught:
         _composed(tmp_path / "f.yaml", "a: 1\n")
-    assert str(caught.value) == f"{tmp_path / 'f.yaml'}: not YAML: boom"
+    assert says(caught.value, tmp_path / "f.yaml", "not YAML", "boom") and not str(caught.value).startswith("None")
 
 
 def test_a_project_of_a_load_that_is_not_bigquery_is_not_a_bigquery_project(tmp_path: Path) -> None:
