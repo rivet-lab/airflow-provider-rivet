@@ -17,7 +17,7 @@ copy. On GitHub the form is not rendered: replace the `{{…}}` placeholders by 
 git clone --depth 1 https://github.com/rivet-lab/airflow-provider-rivet.git
 cd airflow-provider-rivet/quickstart/{{FOLDER}}
 cp ../.env.example .env                  # on Linux: set AIRFLOW_UID to the output of `id -u`
-docker compose up -d --build --wait      # then http://localhost:8080, airflow / airflow
+docker compose up -d --build --wait      # then http://localhost:18080, airflow / airflow
 DC="docker compose"                      # the commands below run `$DC exec …` in this folder, in bash
 ```
 
@@ -78,8 +78,7 @@ DAG (an extract and a load per table). Then:
 {{UNPAUSE}}
 ```
 
-A DAG unpaused before the scheduler has read its file stays paused: Airflow 2.10 prints `No paused DAGs were found`,
-Airflow 3.3 prints the DAG as it was. Repeat until `dags list` shows it `False`.
+The stack creates DAGs unpaused, so the DAG runs as soon as Airflow has read its file (up to 30 s).
 
 ## 7. Check the warehouse
 
