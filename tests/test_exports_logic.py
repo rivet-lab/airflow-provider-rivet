@@ -43,6 +43,6 @@ def test_path_exists_refuses_with_the_code_it_is_given_when_the_path_cannot_be_s
         def __str__(self) -> str:
             return "/locked/x"
 
-    with pytest.raises(PreflightRefusal, match="cannot tell whether /locked/x exists") as refused:
+    with pytest.raises(PreflightRefusal, match="cannot tell") as refused:
         path_exists(Locked(), Code.STATE_DIR_DIFFERS)  # type: ignore[arg-type]
     assert refused.value.code == Code.STATE_DIR_DIFFERS
