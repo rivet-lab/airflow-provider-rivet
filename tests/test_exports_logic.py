@@ -18,3 +18,10 @@ def test_a_cdc_export_without_a_replica_id_gets_the_default() -> None:
 def test_a_config_without_a_cdc_export_has_no_replica_id() -> None:
     config = {"exports": [{"name": "a", "mode": "full"}]}
     assert server_id_of(config, 7) is None
+
+
+def test_an_engine_is_found_by_its_name_and_an_unknown_name_has_none() -> None:
+    from airflow_provider_rivet.checks.engines import ENGINES, by_name
+
+    assert by_name(ENGINES[0].name) is ENGINES[0]
+    assert by_name("no-such-engine") is None

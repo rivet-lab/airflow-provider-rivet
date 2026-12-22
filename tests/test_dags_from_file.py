@@ -431,3 +431,12 @@ def test_build_cdc_dag_and_the_source_builder_keep_one_task_id_per_table(tmp_pat
     before = build_cdc_dag("rivet_shop_cdc", config=str(config), export="shop_cdc", tables=["orders", "customers"])
     after = build_source_dags(["shop"], mode="cdc", config_dir=str(tmp_path), state_root="/s", state_connection="s")
     assert sorted(before.task_ids) == sorted(after["rivet_shop_cdc"].task_ids)
+
+
+def test_a_source_s_env_from_variables_and_stream_stderr_reach_its_tasks(tmp_path: Path) -> None:
+    own = "  extra:\n    env_from_variables: {RIVET_SOURCE_URL: 'shop_{name}_url'}\n"
+    folder = dags_folder(tmp_path, SOURCES_FILE + own, shop="a", extra="a")
+    dags = build_dags_from_file(folder / "rivet_sources.yaml", operator_kwargs={"stream_stderr": False})
+    assert dags["rivet_extra_cdc"].get_task("run").env_from_variables == {"RIVET_SOURCE_URL": "shop_extra_url"}
+    assert dags["rivet_shop_cdc"].get_task("run").env_from_variables == {}
+    assert dags["rivet_shop_cdc"].get_task("run").stream_stderr is False

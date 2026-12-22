@@ -507,6 +507,7 @@ def test_a_placeholder_that_may_decide_a_compaction_is_refused_not_dropped(
     text = refused_text(dag)
     assert text.startswith("[RIVET_AIRFLOW_CONFIG_UNRESOLVED] ")
     assert f"whether {named} compact" in text
+    assert text.startswith(f"[RIVET_AIRFLOW_CONFIG_UNRESOLVED] {cfg} has a")
 
 
 def test_a_cdc_dag_refuses_a_mode_a_variable_may_hold_as_the_batch_dag_does(tmp_path: Path) -> None:
