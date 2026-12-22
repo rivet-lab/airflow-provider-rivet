@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -127,7 +128,7 @@ jobs:
           fetch-depth: 0
       - id: paths
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           elif git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qE '^(airflow_provider_rivet/|tests/|gate/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"

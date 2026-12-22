@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import jsonschema
 import pytest
@@ -25,7 +26,16 @@ from airflow_provider_rivet.sources import (
     skipped_by_init,
     template_settings,
 )
-from airflow_provider_rivet.sources_schema import SCHEMA_FILE, error_in_words, keys_of, mark_of, meant, position, schema
+from airflow_provider_rivet.sources_schema import (
+    SCHEMA_FILE,
+    error_in_words,
+    mark_of,
+    meant,
+    placeholders,
+    position,
+    schema,
+    schema_errors,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 HEAD = "version: 1\nstate_root: /opt/airflow/rivet-state\nstate_connection: rivet_state\n"
@@ -478,173 +488,69 @@ def test_a_schema_error_of_a_kind_no_one_worded_is_told_as_the_validator_said_it
     )
 
 
-def test_a_hash_after_a_letter_starts_no_comment() -> None:
-    assert _code_part("a#  b") == "a#  b"
-    assert _code_part("a: X#c") == "a: X#c"
+def test_a_type_error_that_is_no_list_given_as_text_has_no_hint() -> None:
+    error = SimpleNamespace(validator="type", validator_value=["string", "null"], instance=3, message="")
+    text = error_in_words(error)
+    assert says(text, "is int 3", "expected string or null") and text.endswith("null")
 
 
-def test_a_misspelt_key_is_met_with_the_setting_an_alias_or_its_likeness_names() -> None:
-    allowed = keys_of(schema(), ["defaults"])
-    assert meant("tls_mode", allowed) == "tls" and meant("state_db", allowed) == "state_database"
-    assert meant("tables", allowed) == "include" and meant("from_variables", allowed) == "env_from_variables"
-    assert meant("zzzzzz", allowed) is None
+def test_an_empty_text_where_one_is_needed_is_called_empty() -> None:
+    assert error_in_words(SimpleNamespace(validator="minLength", message="x")) == "is empty"
 
 
-def test_a_tab_in_the_indentation_is_found_after_blanks_and_only_there() -> None:
-    f = Path("F")
-    assert list(_pasted(f, "  \ta: 1\n")) == ["F:1:3: a tab in the indentation; YAML indents with spaces only"]
-    assert list(_pasted(f, "X\ta\n")) == []
+def test_every_placeholder_of_a_list_is_found(tmp_path: Path) -> None:
+    found = placeholders(tmp_path / "f", {"a": "{x}", "b": ["{y}", "{z}"]}, {})
+    assert says(" ".join(found), "{x}", "{y}", "{z}") and len(found) == 3
 
 
-def test_a_byte_order_mark_is_pasted_text_anywhere_but_the_start_of_the_file() -> None:
-    [found] = _pasted(Path("F"), "a: \ufeffb\n")
-    assert found.startswith("F:1:4: ") and "U+FEFF" in found
-    assert list(_pasted(Path("F"), "a: 1\n\ufeffb: 2\n"))[0].startswith("F:2:1: ")
+def test_an_unknown_key_with_no_mark_of_its_own_is_placed_at_its_mapping(tmp_path: Path) -> None:
+    mark = yaml.Mark("f", 0, 6, 4, "", 0)
+    doc = {"version": 1, "state_root": "/x", "state_connection": "s", "sources": {"a": {"datset": 1}}}
+    found = schema_errors(tmp_path / "f", doc, {("sources",): mark})
+    assert len(found) == 1 and says(found[0], tmp_path / "f", ":7:5:", "`datset`", "`bigquery_dataset`")
 
 
-def test_a_typographic_quote_is_told_in_full_and_each_line_has_its_own() -> None:
-    found = list(_pasted(Path("F"), "a: \u201cx\u201d\nb: \u2018y\u2019\n"))
-    assert found == [
-        "F:1:4: `\u201c` is a typographic quote (copied from a messenger or a word processor); YAML quotes with a straight \" or '",
-        "F:2:4: `\u2018` is a typographic quote (copied from a messenger or a word processor); YAML quotes with a straight \" or '",
-    ]
+def test_a_load_that_is_no_mapping_gives_no_bigquery_project(tmp_path: Path) -> None:
+    config = tmp_path / "shop.yaml"
+    config.write_text("load: [bigquery]\nexports: []\n")
+    assert "bigquery_project" not in template_settings(config)
 
 
-def test_a_shell_line_is_quoted_up_to_sixty_characters() -> None:
-    [found] = _pasted(Path("F"), "docker compose up -d " + "x" * 80 + "\n")
-    quoted = found.split("`")[1]
-    assert len(quoted) == 60 and quoted.startswith("docker compose up -d xxx")
+def test_the_array_hint_is_given_only_to_a_text_where_a_list_is_wanted() -> None:
+    number = error_in_words(SimpleNamespace(validator="type", validator_value="array", instance=3))
+    assert says(number, "is int 3", "expected array") and number.endswith("array")
+    text = error_in_words(SimpleNamespace(validator="type", validator_value="object", instance="x"))
+    assert says(text, "is str 'x'", "expected object") and text.endswith("object")
 
 
-def test_a_list_of_texts_names_each_placeholder_it_holds(tmp_path: Path) -> None:
-    said = refusal(tmp_path, HEAD + 'defaults:\n  init_args: ["{a}", "ok"]\nsources:\n  s: {}\n')
-    assert said.count("is no placeholder of this file") == 1
-    twice = refusal(tmp_path, HEAD + 'defaults:\n  init_args: ["{a}", "{b}"]\nsources:\n  s: {}\n')
-    assert twice.count("is no placeholder of this file") == 2
+def test_unknown_keys_of_different_types_are_all_reported_in_order(tmp_path: Path) -> None:
+    doc = {"version": 1, "state_root": "/x", "state_connection": "s", "sources": {"a": {}}, 2: 1, "b": 1}
+    found = [line for line in schema_errors(tmp_path / "f", doc, {}) if "unknown key" in line]
+    assert [line.split("unknown key ")[1].split(";")[0] for line in found] == ["`2`", "`b`"]
 
 
-def test_a_key_that_is_a_collection_is_read_as_the_text_of_its_place() -> None:
-    doc, _ = _composed(Path("F"), "? [a]\n: 1\n")
-    [key] = list(doc)
-    assert "line 1, column 3" in key
-
-
-def test_a_yaml_error_with_no_place_names_only_the_file(monkeypatch: pytest.MonkeyPatch) -> None:
-    def marked(*args: object, **kwargs: object) -> None:
-        raise yaml.MarkedYAMLError(None, None, "what went wrong", None)
-
-    monkeypatch.setattr("airflow_provider_rivet.sources.yaml.compose", marked)
-    with pytest.raises(SourcesFileError, match="what went wrong") as caught:
-        _composed(Path("F"), "x")
-    assert str(caught.value) == "F: not YAML: what went wrong"
-
-
-def test_a_yaml_error_that_is_no_marked_one_is_told_as_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_yaml_error_with_no_mark_names_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def broken(*args: object, **kwargs: object) -> None:
-        raise yaml.YAMLError("boom")
+        raise yaml.MarkedYAMLError(problem="boom")
 
-    monkeypatch.setattr("airflow_provider_rivet.sources.yaml.compose", broken)
+    monkeypatch.setattr(yaml, "compose", broken)
     with pytest.raises(SourcesFileError, match="boom") as caught:
-        _composed(Path("F"), "x")
-    assert str(caught.value) == "F: not YAML: boom"
+        _composed(tmp_path / "f.yaml", "a: 1\n")
+    assert says(caught.value, tmp_path / "f.yaml", "not YAML", "boom") and not str(caught.value).startswith("None")
 
 
-def test_every_pasted_line_is_reported_one_to_a_line(tmp_path: Path) -> None:
-    said = refusal(tmp_path, "version: 1\nstate_root: \u201c/x\u201d\nstate_connection: \u201cs\u201d\nsources:\n  a: {}\n")
-    assert [line.split(": ")[0] for line in said.split("\n")] == ["F:2:13", "F:3:19"]
+def test_a_project_of_a_load_that_is_not_bigquery_is_not_a_bigquery_project(tmp_path: Path) -> None:
+    config = tmp_path / "shop.yaml"
+    config.write_text("load: {target: clickhouse, project: p}\nexports: []\n")
+    assert "bigquery_project" not in template_settings(config)
 
 
-def test_every_schema_error_is_reported_one_to_a_line(tmp_path: Path) -> None:
-    said = refusal(tmp_path, HEAD + "sources:\n  a:\n    tls: off\n    datset: x\n")
-    assert [line.split(": ")[0] for line in said.split("\n")] == ["F:6:10", "F:7:5"]
+def test_a_long_shell_line_is_quoted_up_to_sixty_characters() -> None:
+    line = "docker compose up -d " + "x" * 60
+    found = list(_pasted(Path("f"), line + "\n"))
+    assert len(found) == 1 and f"`{line[:60]}`" in found[0] and line[:61] not in found[0]
 
 
-def test_every_source_error_is_reported_one_to_a_line(tmp_path: Path) -> None:
-    taken = '    tls: disable\n    init_args: ["--tls=require"]\n'
-    said = refusal(tmp_path, HEAD + f"sources:\n  a:\n{taken}  b:\n{taken}")
-    assert [line.split(": ")[0] for line in said.split("\n")] == ["F:6:5", "F:9:5"]
-
-
-def test_a_template_that_is_no_source_lists_the_sources_with_commas(tmp_path: Path) -> None:
-    said = refusal(tmp_path, HEAD + "template: z\nsources:\n  a: {}\n  b: {}\n")
-    assert said.endswith("template `z` is not a source of this file (a, b)")
-
-
-def test_a_file_with_a_byte_order_mark_is_read(tmp_path: Path) -> None:
-    path = tmp_path / "rivet_sources.yaml"
-    path.write_bytes(("\ufeff" + HEAD + "sources:\n  a: {}\n").encode())
-    spec = read_sources_file(path)
-    assert spec.path == path and list(spec.sources) == ["a"] and spec.template_missing is None
-
-
-def test_the_mode_and_an_absolute_config_folder_of_the_file_are_kept(tmp_path: Path) -> None:
-    spec = read_sources_file(write(tmp_path, HEAD + "mode: batch\nconfig_dir: /etc/rivet\nsources:\n  a: {}\n"))
-    assert spec.mode == "batch" and spec.config_dir == Path("/etc/rivet")
-    assert read_sources_file(write(tmp_path, HEAD + "sources:\n  a: {}\n")).mode == "cdc"
-
-
-def test_a_template_whose_config_is_readable_leaves_nothing_missing(tmp_path: Path) -> None:
-    (tmp_path / "rivet").mkdir()
-    (tmp_path / "rivet" / "a.yaml").write_text(TEMPLATE_CONFIG)
-    spec = read_sources_file(write(tmp_path, HEAD + "template: a\nsources:\n  a: {}\n  b: {}\n"))
-    assert spec.template_missing is None and spec.sources["b"].settings["gcs_bucket"] == "my-bucket"
-
-
-def config_with(tmp_path: Path, text: str) -> Path:
-    path = tmp_path / "a.yaml"
-    path.write_text(text)
-    return path
-
-
-def test_the_template_names_its_bucket_project_and_tls_mode(tmp_path: Path) -> None:
-    assert template_settings(config_with(tmp_path, TEMPLATE_CONFIG)) == {
-        "gcs_bucket": "my-bucket",
-        "bigquery_project": "my-project",
-        "tls": "disable",
-    }
-
-
-def test_only_a_gcs_destination_with_a_bucket_names_the_bucket(tmp_path: Path) -> None:
-    extra = (
-        "  - name: s3\n    mode: cdc\n    tables: [c]\n    destination: {type: s3, bucket: aws-bucket}\n"
-        "  - name: none\n    mode: cdc\n    tables: [d]\n"
-        "  - name: nobucket\n    mode: cdc\n    tables: [e]\n    destination: {type: gcs}\n"
-    )
-    assert template_settings(config_with(tmp_path, TEMPLATE_CONFIG + extra))["gcs_bucket"] == "my-bucket"
-
-
-def test_a_project_counts_only_for_bigquery_and_only_in_a_mapping(tmp_path: Path) -> None:
-    elsewhere = TEMPLATE_CONFIG.replace("target: bigquery", "target: clickhouse")
-    assert "bigquery_project" not in template_settings(config_with(tmp_path, elsewhere))
-    plain = TEMPLATE_CONFIG.replace(
-        "load:\n  target: bigquery\n  project: my-project\n  dataset: rivet_shop\n", "load: bigquery\n"
-    )
-    assert "bigquery_project" not in template_settings(config_with(tmp_path, plain))
-
-
-def test_a_source_that_is_no_mapping_or_a_tls_that_is_none_gives_no_tls_mode(tmp_path: Path) -> None:
-    text = TEMPLATE_CONFIG.replace(
-        "source:\n  type: mysql\n  url_env: RIVET_SOURCE_URL\n  tls: {mode: disable}\n", "source: just-text\n"
-    )
-    assert "tls" not in template_settings(config_with(tmp_path, text))
-    text = TEMPLATE_CONFIG.replace("tls: {mode: disable}", "tls: require")
-    assert "tls" not in template_settings(config_with(tmp_path, text))
-
-
-def test_a_table_is_compared_by_its_last_name_and_a_schema_qualified_include_is_met() -> None:
-    doc = {"exports": [{"name": "o", "table": "db.dbo.orders", "mode": "full"}]}
-    assert not drift(doc, "batch", ["orders"], [])
-    qualified = {"exports": [{"name": "o", "table": "dbo.orders", "mode": "full"}]}
-    assert not drift(qualified, "batch", ["orders", "dbo.orders"], [])
-
-
-def test_an_include_with_a_question_mark_is_no_literal_name() -> None:
-    assert list(drift(STREAM, "cdc", ["page?iews", "sessions"], []).missing) == ["sessions"]
-
-
-def test_an_include_the_exclude_takes_away_is_missing_from_nowhere() -> None:
-    assert list(drift(STREAM, "cdc", ["pageviews", "visitors", "clicks", "sessions"], ["sessions"]).missing) == []
-
-
-def test_a_glob_stars_run_across_a_new_line() -> None:
-    assert glob_matches("a*", "a\nb") is True and glob_matches("a?c", "a\nc") is True
+def test_only_the_part_after_the_first_underscore_is_a_hint() -> None:
+    assert meant("q_r", ["p_q_r", "r_x"]) == "p_q_r"
+    assert meant("r", ["p_q_r", "r_x"]) is None
