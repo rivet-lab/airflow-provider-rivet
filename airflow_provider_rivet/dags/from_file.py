@@ -14,7 +14,7 @@ from ..preflight import PreflightRefusal
 from ..sources import Source, SourcesFile, read_sources_file
 from .common import unit_of
 from .refused import refused_dag
-from .source_dags import build_source_dags
+from .source_dags import Preflight, build_source_dags
 
 
 def build_dags_from_file(
@@ -88,7 +88,6 @@ def _source_dag(
         state_database=source.state_database(),
         include=settings.get("include") or (),
         exclude=settings.get("exclude") or (),
-        preflight=settings.get("preflight", True),
-        drift=settings.get("drift", "fail"),
+        preflight=settings.get("preflight", True) and Preflight(drift=settings.get("drift", "fail")),
         **dag_settings,
     )

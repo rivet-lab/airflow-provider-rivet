@@ -26,6 +26,23 @@ STATE_ENV = "RIVET_STATE_URL"
 
 
 @dataclass(frozen=True)
+class Preflight:
+    """What the `preflight` of a source's DAG does beyond its checks: `drift` is `fail` (the default) to end the run red,
+    after the load, when the config differs from `include` and `exclude`, or `warn` to leave the preflight WARN alone."""
+
+    drift: str = "fail"
+
+    def __post_init__(self) -> None:
+        if self.drift not in ("fail", "warn"):
+            raise ValueError(f"drift is `fail` or `warn`, not {self.drift!r}")
+
+
+def preflight_of(value: bool | Preflight) -> Preflight | None:
+    """The settings of a `preflight` argument: `True` is the defaults, `False` is no preflight."""
+    return Preflight() if value is True else (value or None)
+
+
+@dataclass(frozen=True)
 class _Wiring:
     """How a source's tasks reach it: its Connection, its state Connection, and the globs a preflight compares."""
 
@@ -51,8 +68,7 @@ class _Fleet:
     state_database: str | None
     include: Sequence[str]
     exclude: Sequence[str]
-    preflight: bool
-    drift: str
+    preflight: Preflight | None
     dag_kwargs: Mapping[str, Any]
 
     def filters(self) -> list[str]:
@@ -70,7 +86,12 @@ class _Fleet:
         }
         database = {"database": self.state_database.replace("{name}", name)} if self.state_database else {}
         state = {"conn_id": self.state_connection, **database}
-        return _Wiring(source, state, (self.include, self.exclude) if self.preflight else None, self.drift == "fail")
+        return _Wiring(
+            source,
+            state,
+            (self.include, self.exclude) if self.preflight else None,
+            bool(self.preflight and self.preflight.drift == "fail"),
+        )
 
     def unit(self, name: str, wiring: _Wiring) -> Unit:
         """The settings of source `name`'s DAG: its config, state folder, and the Connections and Variables its tasks read."""
@@ -102,7 +123,6 @@ def _check_sources(
     init_args: Sequence[str],
     filters: Sequence[str],
     operator_kwargs: Mapping[str, Any] | None,
-    drift: str,
 ) -> None:
     """Refuse the arguments of `build_source_dags` that no source's DAG could be built from."""
     doubled = sorted({flag_of(a) for a in init_args if flag_of(a) in FILTER_FLAGS})
@@ -113,8 +133,6 @@ def _check_sources(
     if bad or twice:
         raise ValueError(f"source names are distinct and of [a-z0-9_]: {bad or twice}")
     check_mode(mode)
-    if drift not in ("fail", "warn"):
-        raise ValueError(f"drift is `fail` or `warn`, not {drift!r}")
     taken = sorted({"env_from_connections", "env_from_variables", "config", "state_dir"} & set(operator_kwargs or {}))
     if taken:
         raise ValueError(f"operator_kwargs may not set {taken}: each source's DAG sets them")
@@ -136,7 +154,7 @@ def build_source_dags(  # noqa: PLR0913
     state_database: str | None = "rivet_state_{name}",
     include: Sequence[str] = (),
     exclude: Sequence[str] = (),
-    preflight: bool = False,
+    preflight: bool | Preflight = False,
     **dag_kwargs: Any,
 ) -> dict[str, DAG]:
     """One DAG `rivet_<name>_<mode>` per named database, created paused; put them in the DAG file's globals.
@@ -158,7 +176,8 @@ def build_source_dags(  # noqa: PLR0913
     Connection names itself, as `build_cdc_dag` did. `include` and `exclude` are `rivet init`'s table globs; once the
     config exists, `preflight` compares the config with them: a FAIL while the stream has not started, a WARN after.
 
-    The keyword `drift` is `fail` (default) or `warn`. With a preflight and an `include` or `exclude`, a `drift` task ends the DAG run
+    `preflight=Preflight(drift="warn")` is `preflight=True` with `drift` set: `fail` (the default) or `warn`. With a preflight and
+    an `include` or `exclude`, a `drift` task ends the DAG run
     red, after the load, when the config differs from them; `warn` leaves the preflight WARN alone.
 
     `preflight` puts a `preflight` task (`RivetPreflightOperator`) first in each DAG: before `init`, and before the first
@@ -178,11 +197,10 @@ def build_source_dags(  # noqa: PLR0913
         state_database,
         names_of("include", include),
         names_of("exclude", exclude),
-        preflight,
-        dag_kwargs.pop("drift", "fail"),
+        preflight_of(preflight),
         dag_kwargs,
     )
-    _check_sources(names, mode, init_args, fleet.filters(), operator_kwargs, fleet.drift)
+    _check_sources(names, mode, init_args, fleet.filters(), operator_kwargs)
     return {f"rivet_{name}_{mode}": fleet.dag(name) for name in names}
 
 

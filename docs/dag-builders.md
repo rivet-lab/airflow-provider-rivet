@@ -253,5 +253,7 @@ unpausing runs `init` at once, and the stream starts at the next scheduled run (
 - `include` and `exclude` are `rivet init`'s table globs (`--include` / `--exclude`, refused in `init_args` beside them);
   once the config exists, `preflight` (with `preflight=True`) compares the config with them
   ([Changing include and exclude](dags-from-file.md#changing-include-and-exclude-after-the-config-exists)).
+  `preflight=Preflight(drift="warn")` (`from airflow_provider_rivet.dags import Preflight`) keeps the preflight WARN as the only
+  result; by default (`drift="fail"`) a last `drift` task ends the run red, after the load, when the config differs.
 - Different settings per source (a dataset, globs, TLS, a schedule) are one call per source; the
   [sources file](dags-from-file.md) does that for you.

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from airflow_provider_rivet._compat import AirflowFailException
-from airflow_provider_rivet.dags import build_source_dags
+from airflow_provider_rivet.dags import Preflight, build_source_dags
 from airflow_provider_rivet.operators import RivetDriftOperator
 from tests.test_source_dags import BATCH_CONFIG, CDC_CONFIG
 
@@ -16,7 +16,7 @@ from tests.test_source_dags import BATCH_CONFIG, CDC_CONFIG
 def build(tmp_path: Path, mode: str, config: str, **kwargs: Any) -> Any:
     (tmp_path / "shop.yaml").write_text(config)
     dags = build_source_dags(
-        ["shop"], mode=mode, config_dir=str(tmp_path), state_root="/st", state_connection="pg", preflight=True, **kwargs
+        ["shop"], mode=mode, config_dir=str(tmp_path), state_root="/st", state_connection="pg", **{"preflight": True, **kwargs}
     )
     return dags[f"rivet_shop_{mode}"]
 
@@ -40,9 +40,9 @@ def test_a_dag_with_an_include_ends_in_a_drift_task_that_waits_for_the_run_and_n
 @pytest.mark.parametrize(("mode", "config"), [("cdc", CDC_CONFIG.format(env="RIVET_SOURCE_URL")), ("batch", BATCH_CONFIG)])
 def test_no_include_or_exclude_or_drift_warn_leaves_the_dag_as_it_was(tmp_path: Path, mode: str, config: str) -> None:
     assert "drift" not in build(tmp_path, mode, config).task_ids
-    assert "drift" not in build(tmp_path, mode, config, include=["orders"], drift="warn").task_ids
+    assert "drift" not in build(tmp_path, mode, config, include=["orders"], preflight=Preflight(drift="warn")).task_ids
     with pytest.raises(ValueError, match="drift"):
-        build(tmp_path, mode, config, drift="red")
+        build(tmp_path, mode, config, preflight=Preflight(drift="red"))
 
 
 @pytest.mark.parametrize(
