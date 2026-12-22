@@ -345,12 +345,11 @@ def _prepare_local_state(
     upstream_markers: tuple[str, ...],
     spreads_hosts: str | None,
 ) -> None:
-    """Check and mark the state directory of a local worker, refusing what would split or lose the state."""
+    """Check and mark the state directory of a local worker, refusing what would split or lose the state. Only SQLite
+    state is read from the directory by the next task: on PostgreSQL state each host keeps its own directory."""
     kind = result.state_kind
     result.state_dir = check_state_dir(state_dir)
     result.marker = ensure_marker(result.state_dir)
-    # Only SQLite state is read from the directory by the next task: on PostgreSQL state each host of several keeps
-    # its own directory (locks, plans, logs), and a task on another host than its upstream is the deployment.
     others = sorted({m for m in upstream_markers if m and m != result.marker}) if kind == "sqlite" else []
     if others:
         raise PreflightRefusal(
