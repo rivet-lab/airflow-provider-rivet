@@ -19,7 +19,7 @@ class RivetDriftOperator(BaseOperator):
     """
 
     ui_color = "#fef7e0"
-    template_fields: Sequence[str] = ("config", "include", "exclude")
+    template_fields = ("config", "include", "exclude")
 
     def __init__(
         self, *, config: str, mode: str, include: Sequence[str] = (), exclude: Sequence[str] = (), **kwargs: Any
