@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import functools
 import io
 import json
 import os
@@ -60,23 +61,47 @@ def changed_lines(base: str, spec: str = f"{PACKAGE}/*.py") -> dict[str, set[int
     return lines
 
 
-def mangled_functions(path: str) -> list[tuple[str, int, int]]:
-    """(mutmut's name, first line, last line) of every function mutmut mutates in one file: top-level functions
-    (`x_name`) and methods (`xǁClassǁname`), decorators included; a nested function belongs to its enclosing one."""
-    tree = ast.parse((ROOT / path).read_text(), filename=path)
+def package_functions(tree: ast.Module) -> list[tuple[str, str | None, ast.FunctionDef | ast.AsyncFunctionDef]]:
+    """(mutmut's name, the class it is a method of, the node) of every function mutmut mutates in one module: top-level
+    functions (`x_name`) and methods (`xǁClassǁname`); a nested function belongs to its enclosing one."""
     found = []
-
-    def span(node: ast.AST) -> tuple[int, int]:
-        first = min([node.lineno, *(d.lineno for d in getattr(node, "decorator_list", []))])
-        return first, node.end_lineno or node.lineno
-
     for node in tree.body:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            found.append((f"x_{node.name}", *span(node)))
+            found.append((f"x_{node.name}", None, node))
         elif isinstance(node, ast.ClassDef):
-            for item in node.body:
-                if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef):
-                    found.append((f"xǁ{node.name}ǁ{item.name}", *span(item)))
+            found += [
+                (f"xǁ{node.name}ǁ{item.name}", node.name, item)
+                for item in node.body
+                if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef)
+            ]
+    return found
+
+
+def span(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[int, int]:
+    """First line (decorators included) and last line of a function."""
+    first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+    return first, node.end_lineno or node.lineno
+
+
+def mangled_functions(path: str) -> list[tuple[str, int, int]]:
+    """(mutmut's name, first line, last line) of every function mutmut mutates in one file, decorators included."""
+    tree = ast.parse((ROOT / path).read_text(), filename=path)
+    return [(name, *span(node)) for name, _, node in package_functions(tree)]
+
+
+def fingerprint(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    """A function as the interpreter reads it: name, decorators, arguments and body, with no positions, comments or layout."""
+    return ast.dump(node, include_attributes=False)
+
+
+def functions_at(ref: str) -> dict[tuple[str | None, str], set[str]]:
+    """{(class, name): fingerprints} of every function of the package's modules as they are at `ref`, whichever file holds them."""
+    found: dict[tuple[str | None, str], set[str]] = {}
+    for path in git("ls-tree", "-r", "--name-only", ref, "--", f"{PACKAGE}/").splitlines():
+        if not path.endswith(".py"):
+            continue
+        for _, cls, node in package_functions(ast.parse(git("show", f"{ref}:{path}"))):
+            found.setdefault((cls, node.name), set()).add(fingerprint(node))
     return found
 
 
@@ -87,17 +112,27 @@ def mode(base: str) -> tuple[str, list[str]]:
     return ("targeted", [f"{f} changed" for f in touched]) if touched else ("none", [f"no {PACKAGE}/ code changed"])
 
 
-def changed_globs(base: str) -> list[str]:
-    """`<module>.<mangled function>__mutmut_*` for every function the diff touches."""
-    globs = []
+def touched_functions(base: str) -> list[tuple[str, bool]]:
+    """(`<module>.<mangled function>__mutmut_*`, moved) for every function the diff touches; `moved` when the same function
+    (name, class, decorators, arguments, body) is in the package at the merge base, in whatever file: it was only carried to
+    another place, and its mutants were graded where it was."""
+    before = functions_at(git("merge-base", base, "HEAD").strip())
+    touched = []
     for path, lines in sorted(changed_lines(base).items()):
         if not (ROOT / path).is_file():
             continue
         module = path.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
-        for name, first, last in mangled_functions(path):
+        for name, cls, node in package_functions(ast.parse((ROOT / path).read_text(), filename=path)):
+            first, last = span(node)
             if lines & set(range(first, last + 1)):
-                globs.append(f"{module}.{name}__mutmut_*")
-    return globs
+                moved = fingerprint(node) in before.get((cls, node.name), set())
+                touched.append((f"{module}.{name}__mutmut_*", moved))
+    return touched
+
+
+def changed_globs(base: str) -> list[str]:
+    """`<module>.<mangled function>__mutmut_*` for every function the diff touches and did not only move."""
+    return [glob for glob, moved in touched_functions(base) if not moved]
 
 
 PROGRESS = re.compile(r"(\d+)/(\d+)(?=\s)")
@@ -173,6 +208,17 @@ def sharded(globs: list[str], shard: int | None) -> list[str]:
     return globs if shard is None else [f"{g}{shard}" for g in globs]
 
 
+@functools.lru_cache(maxsize=256)
+def mutated_sources(path: Path, stamp: int) -> dict[str, list[str]]:
+    """The lines of every function of one file of mutmut's tree, by name; read once per version of the file (`stamp`)."""
+    text = path.read_text()
+    return {
+        node.name: ast.get_source_segment(text, node).splitlines()
+        for node in ast.walk(ast.parse(text))
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and "__mutmut_" in node.name
+    }
+
+
 def mutant_copies(name: str) -> tuple[str, str, list[str] | None, list[str] | None] | None:
     """(source path, mutmut's function name, the function's `__mutmut_orig` lines, the mutant's lines) in mutmut's
     tree; a copy it cannot find is `None`, the whole answer `None` when the file is not there."""
@@ -181,12 +227,7 @@ def mutant_copies(name: str) -> tuple[str, str, list[str] | None, list[str] | No
     mutated = ROOT / "mutants" / path
     if not mutated.is_file():
         return None
-    text = mutated.read_text()
-    found = {
-        node.name: ast.get_source_segment(text, node).splitlines()
-        for node in ast.walk(ast.parse(text))
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith(mangled)
-    }
+    found = mutated_sources(mutated, mutated.stat().st_mtime_ns)
     return path, mangled, found.get(f"{mangled}__mutmut_orig"), found.get(f"{mangled}__mutmut_{name.rpartition('__mutmut_')[2]}")
 
 
@@ -240,33 +281,73 @@ def mutated_line(name: str) -> tuple[str, int] | None:
     return path, first + offset
 
 
+GENERATE = """
+import os
+from mutmut.__main__ import copy_also_copy_files, copy_src_dir, create_mutants, setup_source_paths, store_lines_covered_by_tests
+from mutmut.mutation.trampoline import set_mutant_under_test
+set_mutant_under_test("mutant_generation")
+os.makedirs("mutants", exist_ok=True)
+copy_src_dir()
+copy_also_copy_files()
+setup_source_paths()
+store_lines_covered_by_tests()
+create_mutants(os.cpu_count() or 2)
+"""
+
+
+def generate_mutants() -> None:
+    """Write mutmut's mutants (`mutants/`) without running a test: the step `mutmut run` starts with, so a mutant's line is
+    known before any is run."""
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT / "dev"), os.environ.get("PYTHONPATH")]))}
+    subprocess.run([sys.executable, "-c", GENERATE], cwd=ROOT, env=env, check=True, capture_output=True)
+
+
+def on_changed_lines(globs: list[str], changed: dict[str, set[int]]) -> list[str]:
+    """The mutants of the globs that can fail the gate: those on a line the diff changed, and those whose line is not known,
+    less those that only rewrite the words of a message (the gate never holds one to a test)."""
+    names = matching(statuses(), globs)
+    return sorted(
+        n for n in names if ((at := mutated_line(n)) is None or at[1] in changed.get(at[0], set())) and not text_only(n)
+    )
+
+
+def of_shard(names: list[str], shard: int | None) -> list[str]:
+    """The mutants whose number ends in the shard's digit."""
+    return names if shard is None else [n for n in names if n.rpartition("__mutmut_")[2].endswith(str(shard))]
+
+
 def gate_pr(base: str, shard: int | None) -> int:
-    """Run the mutants of the functions the diff touches; fail on any not killed that mutates a line the diff changes:
-    new or changed code ships with the tests that kill it. A survivor elsewhere in a touched function was there before
-    the pull request; it is listed, not failed."""
-    globs = sharded(changed_globs(base), shard)
+    """Run the mutants on the lines the diff changes (not those of a function it only moved); fail on any not killed:
+    new or changed code ships with the tests that kill it. A mutant elsewhere in a touched function was there before the
+    pull request, and is not run."""
+    globs = changed_globs(base)
     if not globs:
-        print(f"mutation gate: the diff from {base} touches no function of {PACKAGE}/")
+        print(f"mutation gate: the diff from {base} touches no function of {PACKAGE}/ that it did not only move")
+        return 0
+    generate_mutants()
+    changed = changed_lines(base)
+    every = on_changed_lines(globs, changed)
+    names = of_shard(every, shard)
+    print(
+        f"mutation gate: {len(matching(statuses(), globs))} mutants in {len(globs)} touched functions, {len(every)} on changed lines"
+        f"{'' if shard is None else f', {len(names)} in shard {shard}'}",
+        flush=True,
+    )
+    if not names:
+        print("mutation gate: no mutant on a changed line in this shard")
         return 0
     print("mutation gate: functions to mutate:\n  " + "\n  ".join(globs), flush=True)
     label = "PR" if shard is None else f"shard {shard}"
-    done = run_mutmut(globs, label, globs)
+    done = run_mutmut(names, label, names)
     if done.returncode != 0:
         if "nothing matches" in done.stdout:
             print("mutation gate: the selected functions have no mutants in this shard")
             return 0
         print(f"mutation gate: mutmut run exited {done.returncode}")
         return 1
-    left, _, _ = tally(globs, label)
-    changed = changed_lines(base)
+    left, _, _ = tally(names, label)
     where = {name: mutated_line(name) for name in left}
     red = sorted(n for n, at in where.items() if at is None or at[1] in changed.get(at[0], set()))
-    words = [n for n in red if left[n] == "survived" and text_only(n)]
-    red = [n for n in red if n not in words]
-    for name in words:
-        print(f"  {left[name]:10} {name}  (rewrites only the words of a message; not held to a test)")
-    for name in sorted(set(left) - set(red) - set(words)):
-        print(f"  {left[name]:10} {name}  (line {where[name][1]}, not changed by this pull request)")
     if red:
         print(f"mutation gate: {len(red)} mutant(s) on changed lines not killed:")
         for name in red:
