@@ -256,7 +256,7 @@ def test_init_refuses_a_config_folder_it_cannot_write_before_anything_runs(init:
         probed.append(kwargs.get("dir"))
         return denied()
 
-    monkeypatch.setattr("airflow_provider_rivet.operators.tempfile.mkstemp", denied_in)
+    monkeypatch.setattr("airflow_provider_rivet.operators.base.tempfile.mkstemp", denied_in)
     out = init.run()
     assert probed == [init.config.parent]
     assert isinstance(out, AirflowFailException), out

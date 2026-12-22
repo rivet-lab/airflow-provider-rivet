@@ -1,7 +1,8 @@
-diff --git a/airflow_provider_rivet/operators.py b/airflow_provider_rivet/operators.py
---- a/airflow_provider_rivet/operators.py
-+++ b/airflow_provider_rivet/operators.py
-@@ -560,10 +560,7 @@
+diff --git a/airflow_provider_rivet/operators/init.py b/airflow_provider_rivet/operators/init.py
+index 0687124..0e70c0c 100644
+--- a/airflow_provider_rivet/operators/init.py
++++ b/airflow_provider_rivet/operators/init.py
+@@ -68,10 +68,7 @@ class RivetInitOperator(_SourceTask):
  
      def _written(self, ti: Any, target: Path, env: Mapping[str, str], binary: str) -> dict[str, Any]:
          """Write the config; a failure of the init itself fails the task without a retry."""
