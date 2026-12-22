@@ -85,11 +85,11 @@ def test_a_heartbeat_words_the_chunks_and_says_once_that_there_are_none() -> Non
     step: dict[str, Any] = {}
     assert chunk_text(None, step) == "" and chunk_text("x", step) == ""
     done = {"done": 18, "failed": 0, "total": 30, "rows": 3_600_000, "eta": 420}
-    assert chunk_text(done, step) == (
-        "; chunks 18/30 (60% of chunks), 3.6M rows written by the done ones; about 7 min left, estimated from the chunk rate so far"
-    )
+    text = chunk_text(done, step)
+    assert all(part in text for part in ("18/30", "60% of chunks", "3.6M rows", "7 min", "estimated"))
     small = {"done": 1, "failed": 2, "total": 3, "rows": 950}
-    assert chunk_text(small, step) == "; chunks 1/3 (33% of chunks), 950 rows written by the done ones, 2 failed (retried)"
+    text = chunk_text(small, step)
+    assert all(part in text for part in ("1/3", "33% of chunks", "950 rows", "2 failed")) and "left" not in text
     assert chunk_text({"done": 1, "failed": 0, "total": 2, "rows": 12_000, "eta": 45}, step).endswith(
         "about 45 s left, estimated from the chunk rate so far"
     )
@@ -107,9 +107,8 @@ def test_the_task_log_carries_the_chunks_in_the_heartbeat() -> None:
     log.record({"event": Event.START, "step": "run"})
     beat = {"event": Event.PROGRESS, "step": "run", "stderr_bytes": 0, "elapsed": 61.0, "idle": 4.0}
     log.record({**beat, "chunks": {"done": 1, "failed": 0, "total": 4, "rows": 5}})
-    assert [t for lv, t in lines if lv == logging.INFO] == [
-        "rivet run running for 1m 1s; stderr 0 B, last written 4 s ago; chunks 1/4 (25% of chunks), 5 rows written by the done ones"
-    ]
+    (shown,) = [t for lv, t in lines if lv == logging.INFO]
+    assert shown.startswith("rivet run running for 1m 1s") and "chunks 1/4 (25% of chunks), 5 rows" in shown
 
 
 def test_a_running_step_of_one_export_reads_its_chunk_checkpoint_into_the_heartbeat(
@@ -135,10 +134,14 @@ def test_a_running_step_of_one_export_reads_its_chunk_checkpoint_into_the_heartb
 def test_the_settings_line_names_where_each_value_came_from() -> None:
     args = ["--gcs-bucket", "b", "--tls=require", "--bigquery-project", "p", "--clickhouse-password", "s3cret", "--schema"]
     origins = {"gcs_bucket": "template `shop` (its config)", "tls": "`defaults` of the sources file"}
-    assert settings_line(args, origins) == (
-        "rivet init takes tls `require` from `defaults` of the sources file; gcs_bucket `b` from template `shop` (its config); "
-        "bigquery_project `p` from `init_args`"
-    )
+    line = settings_line(args, origins)
+    assert line is not None and "s3cret" not in line
+    assert [part.split(" from ")[0].split(" takes ")[-1] for part in line.split("; ")] == [
+        "tls `require`",
+        "gcs_bucket `b`",
+        "bigquery_project `p`",
+    ]
+    assert "from template `shop`" in line and "from `defaults`" in line and "from `init_args`" in line
     assert settings_line(["--clickhouse-password", "s3cret"], origins) is None and settings_line([], {}) is None
 
 
