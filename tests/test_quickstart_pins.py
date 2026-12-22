@@ -22,21 +22,23 @@ COMPOSE = {v: yaml.safe_load((QUICKSTART / f"airflow-{v}" / "docker-compose.yaml
 def needs(path: Path) -> str:
     """The provider version a DAG file refuses to parse below."""
     found = re.search(r'^NEEDS_PROVIDER = "([\d.]+)"$', path.read_text(), re.M)
-    assert found, path
+    if found is None:
+        pytest.fail(f"{path} has no NEEDS_PROVIDER")
     return found.group(1)
 
 
 def default_provider() -> str:
     """`local` (this checkout) or the version the image installs from PyPI when no build arg says otherwise."""
     found = re.search(r"^ARG PROVIDER=(\S+)$", DOCKERFILE, re.M)
-    assert found
+    if found is None:
+        pytest.fail("the Dockerfile has no ARG PROVIDER")
     return found.group(1)
 
 
 def test_the_dag_files_ask_for_the_same_provider_and_this_checkout_has_it() -> None:
     asked = {needs(p) for p in GUARDED}
     assert len(asked) == 1, asked
-    assert version_tuple(__version__) >= version_tuple(asked.pop())
+    assert version_tuple(__version__) >= version_tuple(asked.pop()), f"this checkout is {__version__}"
 
 
 def test_the_image_installs_a_provider_the_dag_files_accept() -> None:
@@ -48,20 +50,20 @@ def test_the_image_installs_a_provider_the_dag_files_accept() -> None:
 @pytest.mark.parametrize("version", sorted(COMPOSE))
 def test_compose_builds_the_dockerfile_from_the_repository_root_and_names_its_default_provider(version: str) -> None:
     build = COMPOSE[version]["x-airflow-common"]["build"]
-    assert (QUICKSTART / f"airflow-{version}" / build["context"]).resolve() == ROOT
-    assert (ROOT / build["dockerfile"]).resolve() == QUICKSTART / "Dockerfile"
-    assert build["args"]["PROVIDER"] == "${RIVET_PROVIDER:-" + default_provider() + "}"
-    assert (QUICKSTART / "Dockerfile.dockerignore").is_file()
+    assert (QUICKSTART / f"airflow-{version}" / build["context"]).resolve() == ROOT, build["context"]
+    assert (ROOT / build["dockerfile"]).resolve() == QUICKSTART / "Dockerfile", build["dockerfile"]
+    assert build["args"]["PROVIDER"] == "${RIVET_PROVIDER:-" + default_provider() + "}", build["args"]
+    assert (QUICKSTART / "Dockerfile.dockerignore").is_file(), "the image context is the whole repository without it"
 
 
 def test_the_env_example_names_the_dockerfiles_default_provider() -> None:
-    assert f"\nRIVET_PROVIDER={default_provider()}\n" in (QUICKSTART / ".env.example").read_text()
+    assert f"\nRIVET_PROVIDER={default_provider()}\n" in (QUICKSTART / ".env.example").read_text(), ".env.example"
 
 
 @pytest.mark.parametrize("version", sorted(COMPOSE))
 def test_no_image_floats(version: str) -> None:
     images = [s["image"] for s in COMPOSE[version]["services"].values() if "image" in s]
-    assert images
+    assert len(images) > 5, images
     for image in images:
         assert "@sha256:" in image or re.search(r":\d[\w.-]*$", image), f"{image} has no version tag or digest"
 
