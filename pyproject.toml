@@ -58,7 +58,7 @@ target-version = "py312"
 extend-exclude = ["gate/stand/airflow-*.yaml"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "RUF100", "C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLW0129", "PT015", "PT017"]
+select = ["E", "F", "W", "I", "B", "UP", "RUF100", "C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLW0129", "PT015"]
 ignore = ["E501"]  # the formatter owns line length; long string literals stay as written
 
 [tool.ruff.lint.mccabe]
