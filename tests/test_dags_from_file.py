@@ -422,6 +422,18 @@ def test_a_source_s_env_from_variables_and_stream_stderr_reach_its_tasks(tmp_pat
     assert dags["rivet_shop_cdc"].get_task("run").stream_stderr is False
 
 
+def test_a_source_that_includes_tables_ends_in_a_drift_task_unless_its_drift_is_warn(tmp_path: Path) -> None:
+    extra = "  loud:\n    include: [pageviews]\n  quiet:\n    include: [pageviews]\n    drift: warn\n"
+    folder = dags_folder(tmp_path, SOURCES_FILE + extra, shop="a", loud="a", quiet="a")
+    dags = build_dags_from_file(folder / "rivet_sources.yaml", operator_kwargs={"rivet_bin": "/x"})
+    assert "drift" in dags["rivet_loud_cdc"].task_ids
+    assert "drift" not in dags["rivet_quiet_cdc"].task_ids
+    with pytest.raises(SourcesFileError, match="drift"):
+        build_dags_from_file(
+            dags_folder(tmp_path / "bad", SOURCES_FILE + "  odd:\n    drift: red\n", shop="a", odd="a") / "rivet_sources.yaml"
+        )
+
+
 def test_a_source_s_own_state_database_reaches_its_run_task(tmp_path: Path) -> None:
     own = "  extra:\n    state_database: custom_db\n  nodb:\n    state_database: connection\n"
     folder = dags_folder(tmp_path, SOURCES_FILE + own, shop="a", extra="a", nodb="a")

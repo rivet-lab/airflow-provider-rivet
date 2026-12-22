@@ -23,6 +23,11 @@ rules:
         date: 2026-11-02
         reason: "publishes its own XCom and raises; no task-log block as `_fail` writes"
         closes: "route through `_fail` (seams-3)"
+      - at: airflow_provider_rivet/operators/drift_task.py::RivetDriftOperator.execute
+        count: 1
+        date: 2026-12-22
+        reason: "runs after the run's tasks, which wrote their own blocks; it fails the run with the drift and has no rivet result to publish"
+        closes: "none: like the watcher, a verdict task with no invocation"
       - at: airflow_provider_rivet/operators/markers.py::RivetRunWatcher.execute
         count: 1
         date: 2026-11-02

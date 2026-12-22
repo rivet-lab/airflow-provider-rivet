@@ -24,14 +24,14 @@ def name_of(entry: Mapping[str, Any]) -> str:
 
 
 def checkpoints(config: Mapping[str, Any], base: Path) -> dict[str, Path]:
-    """The checkpoint file each export of the config names under `cdc.checkpoint`, by export name; relative to `base`."""
+    """The checkpoint file each export of the config names under `cdc.checkpoint`, by export name; a relative one is under `base`."""
     out = {}
     for entry in entries_of(config):
         cdc = entry.get("cdc")
         ref = cdc.get("checkpoint") if isinstance(cdc, Mapping) else None
         if ref:
             path = Path(str(_yaml.text_of(ref)))
-            out[name_of(entry)] = path if path.is_absolute() else base / path
+            out[name_of(entry)] = base / path
     return out
 
 
@@ -68,6 +68,12 @@ def tables_of(entry: Mapping[str, Any]) -> list[str]:
     """The tables the export names, as written: `tables:`, else the one `table:`."""
     named = entry.get("tables") or ([entry["table"]] if entry.get("table") else [])
     return [str(_yaml.text_of(t)) for t in named]
+
+
+def tables_or_name(entry: Mapping[str, Any]) -> list[str]:
+    """The tables the export names, else the export's own name (what `rivet init` calls the `query:` export of a table);
+    none for an export that names neither."""
+    return tables_of(entry) or ([name_of(entry)] if entry.get("name") is not None else [])
 
 
 def named_exports(config: Mapping[str, Any]) -> list[tuple[str, list[str]]]:

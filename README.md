@@ -64,6 +64,13 @@ The operators run `rivet` from the worker's `PATH`, else the binary `rivet-cli` 
 Airflow's environment. To run another build, pass `rivet_bin="/abs/path/rivet"` (for example one
 copied from `ghcr.io/panchenkoai/rivet:v0.32.2`).
 
+**Versions.** Install one provider version in every Airflow service (scheduler, DAG processor, workers): a DAG file
+written for a newer provider fails its parse with an `ImportError` of the name it lacks. The quickstart DAG file and
+`examples/rivet_cdc_per_source.py` check the installed provider first (`NEEDS_PROVIDER`) and say which version to
+install; copy that check into your own DAG files. When the installed `rivet-cli` is older than this provider needs,
+the DAG builders log it once at parse time, and each task is refused before rivet starts
+(`RIVET_AIRFLOW_BINARY_TOO_OLD`).
+
 ## Quickstart
 
 A daily PostgreSQL → Parquet DAG on one worker, with SQLite state. Run the commands on the worker

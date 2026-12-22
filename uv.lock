@@ -3241,13 +3241,13 @@ wheels = [
 
 [[package]]
 name = "rivet-cli"
-version = "0.32.2"
+version = "0.34.0"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0b/fa/c9490008ca9892c191e2acc182ef8e4fee58e818adc70674eaa1b7e0b039/rivet_cli-0.32.2-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:996a22e51fb44c98a47442dfd21263b09b39ac1e36a67f27b6690d7aecf5c755", size = 19706846 },
-    { url = "https://files.pythonhosted.org/packages/c3/74/046bd5f946e7dff29e2ca7bb173eed9330c17cb6e3e8403a651d03b6badf/rivet_cli-0.32.2-py3-none-macosx_11_0_arm64.whl", hash = "sha256:a61b10808f74e71c76ad23874409eb40053c770300892f44daa669194ba69793", size = 18586375 },
-    { url = "https://files.pythonhosted.org/packages/19/82/140969eef199dca72d4d60801ab9c5b5630aab0e40894f29b49ab0283feb/rivet_cli-0.32.2-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:998d1ff7025352f1d743eba37378584ec649a7aea11e0d2efc9a734a2294cfa3", size = 22077185 },
-    { url = "https://files.pythonhosted.org/packages/a4/29/26d2b14fb81aed8735287e5659e8327ee257697aafd61c8d08c66adc55ae/rivet_cli-0.32.2-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:d945614240b6ac7023cb26a343286fa266ce0a106eb8c1b2b43f230c427b82f3", size = 22657160 },
+    { url = "https://files.pythonhosted.org/packages/10/4d/3015ed8690ed3f2a4ef9f9fd877ec52ab176a11a92f7be3b61851b754919/rivet_cli-0.34.0-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:f70b7e2a5e78b18595549df3af1dbcf7617e172279e94d047e05af20e356539f", size = 20569086 },
+    { url = "https://files.pythonhosted.org/packages/d2/a9/102d84da94a9b06801e187046efa10b4de6b197a36b1ac9a69e54ed9254a/rivet_cli-0.34.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:1e4462bcc876ffa9304aaf42b6abe2cfab701ed0d438ee3ad2cfcbea216c6e5d", size = 19385648 },
+    { url = "https://files.pythonhosted.org/packages/d4/81/a82d74c05b2669b4c24e5430becc4235351c95fa68f641b128783791c5cd/rivet_cli-0.34.0-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:59851474fbd5122d3eff438b8a11a5693316959b8b0cb947c537a677bcc0fe20", size = 22882316 },
+    { url = "https://files.pythonhosted.org/packages/92/a8/47ea18f1144885240da290aac21724a5d6e472163cd8f41b4d2b2f6a426f/rivet_cli-0.34.0-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:acdff82814ce4dc811db00779c694269b217b7d90448cb9eb4442500747ae35a", size = 23549590 },
 ]
 
 [[package]]
