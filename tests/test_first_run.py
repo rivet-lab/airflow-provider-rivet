@@ -700,13 +700,8 @@ class Caps:
 
 
 def preflight(init: Init, monkeypatch: pytest.MonkeyPatch, caps: Caps | None = None, **kwargs: Any) -> Any:
-<<<<<<< HEAD
     monkeypatch.setattr("airflow_provider_rivet.operators.preflight_logic.probe", lambda _: caps or Caps("0.33.0 (abc)", True))
-    monkeypatch.setattr(checks, "_optional", lambda *_: None)
-=======
-    monkeypatch.setattr("airflow_provider_rivet.operators.probe", lambda _: caps or Caps("0.33.0 (abc)", True))
     monkeypatch.setattr(checks.base, "_optional", lambda *_: None)
->>>>>>> origin/claude/checks-package
     kwargs.setdefault("env_from_connections", {"RIVET_SOURCE_URL": {"conn_id": "shop", "odbc_ini": str(init.tmp / "odbc.ini")}})
     op = RivetPreflightOperator(
         task_id="preflight",
