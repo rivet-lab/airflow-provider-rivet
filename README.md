@@ -31,7 +31,7 @@ and about 6 GB of memory for Docker, and no account anywhere.
 ```bash
 git clone --depth 1 https://github.com/rivet-lab/airflow-provider-rivet.git
 cd airflow-provider-rivet/quickstart/airflow-3.3        # or airflow-2.10
-docker compose up -d --build --wait                     # UI: http://localhost:8080, airflow / airflow
+docker compose up -d --build --wait                     # UI: http://localhost:18080, airflow / airflow
 ```
 
 The four `rivet_*` DAGs start by themselves. After a minute or two, the first rows:

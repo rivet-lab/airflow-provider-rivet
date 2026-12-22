@@ -40,11 +40,11 @@ MySQL / PostgreSQL ──► rivet (an Airflow task) ──► MinIO bucket (Par
 
 | Service | Image | Reach it at |
 |---|---|---|
-| Airflow UI | `rivet-quickstart:<version>` (built from `Dockerfile`) | http://localhost:8080, `airflow` / `airflow` |
+| Airflow UI | `rivet-quickstart:<version>` (built from `Dockerfile`) | http://localhost:18080, `airflow` / `airflow` |
 | `mysql` | `mysql:8.4`, binlog in ROW format with full metadata | `docker compose exec mysql mysql -uroot -proot_demo shop` |
 | `source-postgres` | `postgres:16`, `wal_level=logical` | `docker compose exec source-postgres psql -U postgres -d shop` |
-| `minio` | MinIO (S3 API) | console http://localhost:9001, `rivet` / `rivet_minio_demo` |
-| `clickhouse` | `clickhouse/clickhouse-server:24.8` | http://localhost:8123/play, user `loader`, password `rivet_clickhouse_demo` |
+| `minio` | MinIO (S3 API) | console http://localhost:19001, `rivet` / `rivet_minio_demo` |
+| `clickhouse` | `clickhouse/clickhouse-server:24.8` | http://localhost:18123/play, user `loader`, password `rivet_clickhouse_demo` |
 | `rivet-state` | `postgres:16`, one database per pipeline | inside the compose network only |
 
 Every port is bound to `127.0.0.1`. Every password is a demo value: change them before the stack holds anything real.
@@ -64,10 +64,15 @@ this checkout), then every service reports healthy. A port already in use: copy 
 it (`AIRFLOW_PORT`, `MINIO_CONSOLE_PORT`, `CLICKHOUSE_PORT`). To install a release of the provider instead of the
 checkout, set `RIVET_PROVIDER=<version>` in `.env` and build again.
 
+The host ports are 18080 (Airflow), 18123 (ClickHouse) and 19001 (MinIO console), on 127.0.0.1 only. If something
+else already holds one, `up` can still succeed and the link then opens that other service. Check that the quickstart
+answers: `curl -s http://localhost:18123/ping` prints `Ok.` (ClickHouse), and `docker compose ps` lists the
+`127.0.0.1:<port>->` pairs of this stack.
+
 ## 2. Run the pipelines
 
 The four `rivet_*` DAGs are created unpaused (`AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION=false`), so they start
-once Airflow has read their files, within a minute of `docker compose up` returning. Open http://localhost:8080 to watch
+once Airflow has read their files, within a minute of `docker compose up` returning. Open http://localhost:18080 to watch
 them, or:
 
 ```bash

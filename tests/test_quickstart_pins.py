@@ -73,3 +73,19 @@ def test_the_stack_needs_no_host_folder_owned_by_a_user_id(version: str) -> None
     common = COMPOSE[version]["x-airflow-common"]
     host_binds = [v for v in common["volumes"] if v.startswith(".")]
     assert host_binds == ["../dags:/opt/airflow/dags"], host_binds
+
+
+@pytest.mark.parametrize("version", sorted(COMPOSE))
+def test_the_host_ports_are_the_env_examples_and_the_docs(version: str) -> None:
+    env = dict(
+        line.split("=", 1) for line in (QUICKSTART / ".env.example").read_text().splitlines() if re.match(r"\w+_PORT=", line)
+    )
+    quick = (ROOT / "docs" / "quickstart.md").read_text()
+    published = {
+        m.group(1): m.group(2)
+        for s in COMPOSE[version]["services"].values()
+        for p in s.get("ports", [])
+        if (m := re.search(r"\$\{(\w+_PORT):-(\d+)\}", p))
+    }
+    assert published == env, (published, env)
+    assert all(f"localhost:{port}" in quick for port in published.values()), published

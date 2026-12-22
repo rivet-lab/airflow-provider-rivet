@@ -5,5 +5,5 @@ The steps, the checks and the second run are in the [README](../README.md#start-
 
 ```bash
 cd airflow-3.3                      # or airflow-2.10
-docker compose up -d --build --wait # then http://localhost:8080, airflow / airflow
+docker compose up -d --build --wait # then http://localhost:18080, airflow / airflow
 ```

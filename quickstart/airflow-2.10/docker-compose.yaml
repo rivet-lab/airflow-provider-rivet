@@ -1,7 +1,7 @@
 # rivet + Apache Airflow 2.10 quickstart: Airflow (LocalExecutor) with rivet and airflow-provider-rivet, demo MySQL and
 # PostgreSQL sources ready for CDC, MinIO as the bucket, ClickHouse as the warehouse, PostgreSQL for rivet's state.
 #
-#   docker compose up -d --build --wait      # UI: http://localhost:8080 (airflow / airflow)
+#   docker compose up -d --build --wait      # UI: http://localhost:18080 (airflow / airflow)
 #
 # Every password here is a demo value for containers that publish no database port. Change them before you point the
 # stack at anything real (see docs/quickstart.md).
@@ -56,7 +56,7 @@ services:
   airflow-webserver:
     <<: *airflow-common
     command: webserver
-    ports: ["127.0.0.1:${AIRFLOW_PORT:-8080}:8080"]
+    ports: ["127.0.0.1:${AIRFLOW_PORT:-18080}:8080"]
     healthcheck: { test: ["CMD", "curl", "--fail", "http://localhost:8080/health"], interval: 10s, retries: 20, start_period: 30s }
     restart: always
     depends_on:
@@ -128,7 +128,7 @@ services:
     image: cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1
     command: ["server", "/data", "--console-address", ":9001"]
     environment: { MINIO_ROOT_USER: rivet, MINIO_ROOT_PASSWORD: rivet_minio_demo }
-    ports: ["127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"]
+    ports: ["127.0.0.1:${MINIO_CONSOLE_PORT:-19001}:9001"]
     volumes: [minio-data:/data]
     healthcheck: { test: ["CMD", "mc", "ready", "local"], interval: 5s, retries: 20 }
     restart: always
@@ -145,7 +145,7 @@ services:
   clickhouse:
     image: clickhouse/clickhouse-server:24.8
     environment: { CLICKHOUSE_USER: loader, CLICKHOUSE_PASSWORD: rivet_clickhouse_demo, CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1" }
-    ports: ["127.0.0.1:${CLICKHOUSE_PORT:-8123}:8123"]
+    ports: ["127.0.0.1:${CLICKHOUSE_PORT:-18123}:8123"]
     volumes:
       - ../demo/clickhouse.sql:/docker-entrypoint-initdb.d/databases.sql:ro
       - clickhouse-data:/var/lib/clickhouse

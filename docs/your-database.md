@@ -17,7 +17,7 @@ copy. On GitHub the form is not rendered: replace the `{{…}}` placeholders by 
 git clone --depth 1 https://github.com/rivet-lab/airflow-provider-rivet.git
 cd airflow-provider-rivet/quickstart/{{FOLDER}}
 cp ../.env.example .env                  # on Linux: set AIRFLOW_UID to the output of `id -u`
-docker compose up -d --build --wait      # then http://localhost:8080, airflow / airflow
+docker compose up -d --build --wait      # then http://localhost:18080, airflow / airflow
 DC="docker compose"                      # the commands below run `$DC exec …` in this folder, in bash
 ```
 
