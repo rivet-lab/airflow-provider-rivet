@@ -75,6 +75,25 @@ EXTRA_PORT_VARS = {
 }
 FIXED_NAMES = {"clickhouse": "rivet-clickhouse"}
 OWN_NAMES = {"clickhouse": f"{PROJECT}-clickhouse"}
+MEMORY_MB = {
+    "postgres": 256,
+    "postgres-cdc": 256,
+    "mysql": 700,
+    "mysql-cdc": 700,
+    "mssql": 1800,
+    "mssql-cdc": 1800,
+    "oracle": 3072,
+    "mongo": 300,
+    "mongo-rs": 300,
+    "minio": 256,
+    "clickhouse": 1024,
+}
+LIMIT_MB = {"mssql": 3072, "mssql-cdc": 3072, "oracle": 4096}
+LIMIT_FACTOR = 2
+HEADROOM_MB = 768
+DISK_BASE_GB = 5
+DISK_PER_SERVICE_GB = 1
+RESTARTS_LIMIT = 2
 PORT_SHIFT = 20000
 PORT_TRIES = 200
 CLICKHOUSE_ENV = {"RIVET_CLICKHOUSE_PASSWORD": "rivet"}
@@ -256,6 +275,17 @@ def compose_env(ports: dict[str, int], extra: dict[str, int]) -> dict[str, str]:
     return {**os.environ, **{PORT_VARS[s]: str(p) for s, p in ports.items()}, **{k: str(v) for k, v in extra.items()}}
 
 
+def own_override(services: list[str]) -> str:
+    """The compose override of this command's containers: a name of their own where the stand fixes one, and a memory limit each."""
+    lines = ["services:"]
+    for service in services:
+        lines.append(f"  {service}:")
+        if service in OWN_NAMES:
+            lines.append(f"    container_name: {OWN_NAMES[service]}")
+        lines.append(f"    mem_limit: {limit_mb(service)}m")
+    return "\n".join(lines) + "\n"
+
+
 def start(services: list[str], env: dict[str, str] | None = None, own_names: bool = False) -> None:
     """Start the services under this command's own compose project, never recreating one that exists."""
     src = rivet_src()
@@ -264,7 +294,7 @@ def start(services: list[str], env: dict[str, str] | None = None, own_names: boo
     with tempfile.TemporaryDirectory() as scratch:
         if own_names:
             override = Path(scratch) / "override.yaml"
-            override.write_text("services:\n" + "".join(f"  {s}:\n    container_name: {n}\n" for s, n in OWN_NAMES.items()))
+            override.write_text(own_override(services))
             command += ["-f", str(override)]
         done = subprocess.run([*command, "--profile", "cdc", "up", "-d", "--no-deps", "--no-recreate", *services], env=env)
     if done.returncode:
@@ -279,18 +309,106 @@ def health(container: Container) -> str:
     return docker("inspect", "-f", template, container.id).strip()
 
 
+def unit_mb(text: str) -> float:
+    """MiB in a size as `docker stats` prints it (`1.5GiB`, `300MiB`, `12kB`)."""
+    found = re.fullmatch(r"([\d.]+)\s*([KMGT]?i?B)", text.strip(), re.IGNORECASE)
+    if not found:
+        return 0.0
+    scale = {
+        "B": 1 / 2**20,
+        "KB": 1 / 1000,
+        "KIB": 1 / 1024,
+        "MB": 1.0,
+        "MIB": 1.0,
+        "GB": 1000.0,
+        "GIB": 1024.0,
+        "TB": 1e6,
+        "TIB": 1024.0**2,
+    }
+    return float(found.group(1)) * scale[found.group(2).upper()]
+
+
+def docker_memory_mb() -> int:
+    """The memory Docker has in total (Docker Desktop's VM), in MiB."""
+    return int(docker("info", "--format", "{{.MemTotal}}").strip()) // 2**20
+
+
+def used_memory_mb() -> float:
+    """The memory every running container uses now, in MiB."""
+    lines = docker("stats", "--no-stream", "--format", "{{.MemUsage}}").splitlines()
+    return sum(unit_mb(line.split("/")[0]) for line in lines if line)
+
+
+def need_mb(services: list[str]) -> int:
+    """The memory the services need when they run."""
+    return sum(MEMORY_MB[s] for s in services)
+
+
+def limit_mb(service: str) -> int:
+    """The memory limit of this command's container of a service: past it Docker kills that container, not a neighbour."""
+    return LIMIT_MB.get(service, MEMORY_MB[service] * LIMIT_FACTOR)
+
+
+def disk_free_gb() -> float:
+    """The free disk where Docker keeps its data (its root folder on Linux, the home folder on Docker Desktop), in GB."""
+    root = Path(docker("info", "--format", "{{.DockerRootDir}}").strip())
+    return shutil.disk_usage(root if root.is_dir() else Path.home()).free / 1e9
+
+
+def shortage(services: list[str], total: int, used: float, free_gb: float) -> str:
+    """Why the services cannot start now (memory or disk, with the numbers), or an empty string."""
+    room = total - used - HEADROOM_MB
+    if need_mb(services) > room:
+        return f"{', '.join(services)} need about {need_mb(services)} MB, Docker has {max(room, 0):.0f} MB free (total {total} MB, running containers use {used:.0f} MB, {HEADROOM_MB} MB kept back)"
+    disk = DISK_BASE_GB + DISK_PER_SERVICE_GB * len(services)
+    if free_gb < disk:
+        return f"{', '.join(services)} need about {disk} GB of disk for images and data, {free_gb:.0f} GB is free (docker system prune removes what is unused)"
+    return ""
+
+
+def groups(engines: list[str], clickhouse: bool, shared: bool, one_by_one: bool, ready: set[str]) -> list[list[str]]:
+    """The engines to run together: all of them, or one by one when asked or when the machine cannot hold them all."""
+    if len(engines) < 2:
+        return [engines]
+    if one_by_one:
+        return [[e] for e in engines]
+    services = [s for s in services_for(engines, clickhouse) if s not in ready]
+    if shared or not shortage(services, docker_memory_mb(), used_memory_mb(), disk_free_gb()):
+        return [engines]
+    print(
+        "dev: not enough memory for all engines at once: running them one by one (each is started, smoked and removed)",
+        flush=True,
+    )
+    return [[e] for e in engines]
+
+
+def trouble(container: Container, service: str) -> str:
+    """Why this command's container cannot become healthy (killed for memory, restarting in a loop, exited), or an empty string."""
+    template = "{{.State.Status}}\t{{.State.OOMKilled}}\t{{.State.ExitCode}}\t{{.RestartCount}}"
+    status, oom, code, restarts = docker("inspect", "-f", template, container.id).strip().split("\t")
+    if oom == "true":
+        total, used = docker_memory_mb(), used_memory_mb()
+        return f"{service} was killed for lack of memory (limit {limit_mb(service)} MB; Docker has {total} MB, containers use {used:.0f} MB): free memory, raise Docker's, or run the engines one by one"
+    if status in ("exited", "dead") or status == "restarting" or int(restarts) >= RESTARTS_LIMIT:
+        tail = docker("logs", "--tail", "4", container.id) if status != "dead" else ""
+        return f"{service} {'restarts in a loop' if int(restarts) else 'stopped'} ({restarts} restarts, exit code {code}): docker logs {container.name}\n{tail}".rstrip()
+    return ""
+
+
 def wait_healthy(find: Callable[[str], list[Container]], services: list[str], seconds: int = WAIT_SECONDS) -> None:
-    """Wait until every service's container is healthy; stop at once on one that exited."""
+    """Wait until every service's container is healthy; stop at once on one that is killed, restarting in a loop or gone."""
     deadline = time.monotonic() + seconds
     pending = list(services)
     while pending:
         for service in list(pending):
             found = find(service)
-            state = health(found[0]) if found else "missing"
-            if state in ("healthy", "running"):
+            if not found:
+                raise SystemExit(f"dev: {service} has no container: docker ps -a")
+            reason = trouble(found[0], service) if found[0].project == PROJECT else ""
+            if reason:
+                raise SystemExit("dev: " + reason)
+            if health(found[0]) in ("healthy", "running"):
                 pending.remove(service)
-            elif state in ("exited", "dead", "missing"):
-                raise SystemExit(f"dev: {service} is {state}: docker logs {found[0].name if found else service}")
         if pending and time.monotonic() > deadline:
             raise SystemExit(f"dev: not healthy after {seconds} s: {', '.join(pending)} (docker ps; docker logs <name>)")
         if pending:
@@ -322,6 +440,13 @@ def bring_up(engines: list[str], clickhouse: bool, shared: bool) -> tuple[int, d
     if warning:
         print("dev: " + warning, flush=True)
     todo = [s.service for s in steps if s.action == "start"]
+    lack = shortage(todo, docker_memory_mb(), used_memory_mb(), disk_free_gb()) if todo else ""
+    if lack:
+        print(
+            f"dev: not starting: {lack}\ndev: run the engines in parts (make dev ENGINES=<one>, then the next) or with ONE_BY_ONE=1",
+            file=sys.stderr,
+        )
+        return 2, {}
     if todo:
         start(todo, compose_env(ports, extra) if not shared else None, own_names=not shared)
     find = (lambda s: containers(f"publish={DEFAULT_PORTS[s]}")) if shared else (lambda s: ours(s))
@@ -406,6 +531,11 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--engines", default="postgres", help=f"comma list of {', '.join(ENGINE_SERVICES)} (default postgres)")
     ap.add_argument("--clickhouse", action="store_true", help="also MinIO and ClickHouse, and the smoke loads into ClickHouse")
     ap.add_argument(
+        "--one-by-one",
+        action="store_true",
+        help="start each engine alone, smoke it and remove it before the next (chosen by itself when the machine lacks memory for all at once)",
+    )
+    ap.add_argument(
         "--shared-stand",
         action="store_true",
         help="use the stand already running on the default ports instead of an isolated copy (the smoke writes into its databases and creates replication slots there)",
@@ -435,6 +565,19 @@ def status(args: argparse.Namespace) -> int:
     return 0
 
 
+def running_ours() -> set[str]:
+    """The services this command has running now."""
+    return {c.service for c in containers(f"label={PROJECT_LABEL}={PROJECT}")}
+
+
+def remove(services: list[str]) -> None:
+    """Remove this command's containers (and their anonymous volumes) of the services, nothing else."""
+    found = [c for s in services for c in ours(s)]
+    if found:
+        docker("rm", "-f", "-v", *(c.id for c in found))
+        print(f"dev: removed {', '.join(c.service for c in found)}", flush=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one command; the exit code."""
     args = parse(argv)
@@ -442,10 +585,24 @@ def main(argv: list[str] | None = None) -> int:
         return down()
     if args.command == "status":
         return status(args)
-    code, ports = bring_up(args.engines, args.clickhouse, args.shared_stand)
-    if code or args.command == "up":
-        return code
-    return run_smoke(args.engines, args.clickhouse, smoke_env(args.engines, args.clickhouse, ports, args.shared_stand))
+    missing = problems()
+    if missing:
+        print("dev: cannot start:\n  - " + "\n  - ".join(missing), file=sys.stderr)
+        return 2
+    parts = [args.engines]
+    if args.command == "run":
+        parts = groups(args.engines, args.clickhouse, args.shared_stand, args.one_by_one, running_ours())
+    failed = 0
+    for part in parts:
+        code, ports = bring_up(part, args.clickhouse, args.shared_stand)
+        if code:
+            return code
+        if args.command == "run":
+            env = smoke_env(part, args.clickhouse, ports, args.shared_stand)
+            failed += run_smoke(part, args.clickhouse, env) != 0
+        if len(parts) > 1 and not args.shared_stand:
+            remove(services_for(part, False))
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

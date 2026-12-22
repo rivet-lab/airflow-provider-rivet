@@ -103,6 +103,7 @@ which mutants are accepted and why.
 ```bash
 make dev                                              # PostgreSQL batch + CDC: stand, variables, smoke
 make dev ENGINES=postgres,mysql,mssql CLICKHOUSE=1    # more engines, extract to MinIO and load into ClickHouse
+make dev ENGINES=postgres,mysql,mssql,mongo,oracle ONE_BY_ONE=1   # each engine alone: start, smoke, remove
 make dev SHARED=1                                     # on the stand already running on the default ports, not an isolated copy
 make dev-status                                       # what would be reused, started or refused; starts nothing
 make dev-down                                         # remove what `make dev` started, nothing else
@@ -116,6 +117,14 @@ the smoke (`RIVET_PG_URL`, `RIVET_SMOKE_<ENGINE>_<BATCH|CDC>_URL`, the ClickHous
 had in them. ClickHouse's fixed container name is replaced by `rivet-provider-dev-clickhouse`. So a tunnel or a local database on 5432 does not matter,
 and your own stand is never read or written: the smoke writes into databases and creates replication slots, and this copy has its own. A second
 `make dev` finds the containers by their compose label, keeps their ports and reuses them. Then it runs `uv run --group gate python dev/smoke.py`.
+
+Memory and disk are checked before anything starts: the services to start need about 0.3 GB (PostgreSQL, MongoDB) to 1.8 GB each (SQL Server, two
+of them) and 3 GB (Oracle) against Docker's total memory minus what every running container uses now and 0.75 GB kept back, and 5 GB of disk plus 1 GB
+per service. When the engines asked for do not fit together, `make dev` runs them one by one (start, smoke, remove; `ONE_BY_ONE=1` asks for it
+at any time; MinIO and ClickHouse stay up between engines). When one engine does not fit alone, nothing starts and the message gives the need, what
+Docker has and the command to run in parts. Its containers carry a memory limit (twice the estimate; SQL Server 3 GB, Oracle 4 GB), so a lack of memory
+kills them and not a neighbour. A container of this project that restarts in a loop or is killed for memory ends the wait at once with the reason
+(exit code, number of restarts, last log lines), not after 15 minutes.
 
 `SHARED=1` (`--shared-stand`) uses the stand already running on the default ports instead: a running service of the right name is reused, never
 restarted; a port held by anything else, or the `rivet-clickhouse` name, stops the command with the holder's name; MinIO and ClickHouse must be both
