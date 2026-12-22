@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import errno
 import os
 import shutil
 import uuid
@@ -15,25 +14,16 @@ from . import _yaml
 from .capabilities import GCP_SECRET_MIN_RIVET_VERSION, MIN_RIVET_VERSION, Capabilities, ProbeFailed, probe
 from .codes import Code
 from .exports import entries_of, may_be_cdc, mode_of, name_of
+from .fsutil import path_exists
+from .refusal import SETUP_GUIDE, PreflightRefusal
 
 MARKER_NAME = ".rivet_airflow_marker"
 STATE_DB_NAME = ".rivet_state.db"
-ABSENT_ERRNOS = (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP)
-DENIED_ERRNOS = (errno.EACCES, errno.EPERM)
-SETUP_GUIDE = "https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/state.md#local-worker-setup-guide"
 STATE_URL_ENV = "RIVET_STATE_URL"
 # The `source:` keys that name a Google Secret Manager secret: rivet reads them from GCP_SECRET_MIN_RIVET_VERSION on.
 SECRET_SOURCE_KEYS = ("url_secret", "password_secret")
 POSTGRES_STATE_SCHEMES = ("postgres://", "postgresql://")
 SQLITE_STATE_SCHEME = "sqlite:"
-
-
-class PreflightRefusal(Exception):
-    """A task the package refuses to start; never retried."""
-
-    def __init__(self, code: Code, message: str) -> None:
-        super().__init__(f"[{code}] {message}")
-        self.code = code
 
 
 class ConfigRefusal(PreflightRefusal, ValueError):
@@ -218,32 +208,6 @@ def check_state_dir(state_dir: str | None) -> Path:
     return path
 
 
-def _stat(path: Path, code: Code = Code.STATE_UNREADABLE) -> os.stat_result | None:
-    """`path`'s one `stat`, following links: None for a NUL or the errors that mean no file, a refusal coded `code` for any
-    other, so a path the worker cannot search reads the same on every Python (3.14's `Path.exists` swallows EACCES)."""
-    try:
-        return path.stat()
-    except ValueError:
-        return None
-    except OSError as exc:
-        if exc.errno in ABSENT_ERRNOS:
-            return None
-        remedy = (
-            f"; give the worker's user search permission on every directory of {path}, then run again"
-            if exc.errno in DENIED_ERRNOS
-            else ""
-        )
-        raise PreflightRefusal(
-            code,
-            f"cannot tell whether {path} exists: [Errno {exc.errno}] {exc.strerror}{remedy}; see {SETUP_GUIDE}",
-        ) from exc
-
-
-def _exists(path: Path, code: Code = Code.STATE_UNREADABLE) -> bool:
-    """Whether `path` exists, from one `stat` (`_stat`)."""
-    return _stat(path, code) is not None
-
-
 def check_nothing_left_beside_config(
     config_path: str, config: dict[str, Any], state_dir: Path, state_db: Path | None, export: str | None
 ) -> None:
@@ -252,7 +216,7 @@ def check_nothing_left_beside_config(
     if origin == state_dir.resolve():
         return
     left = origin / STATE_DB_NAME
-    if state_db is not None and _exists(left) and not _exists(state_db):
+    if state_db is not None and path_exists(left) and not path_exists(state_db):
         raise PreflightRefusal(
             Code.STATE_BESIDE_CONFIG,
             f"{left} exists and {state_db} does not: rivet would start from an empty state there and "
@@ -267,7 +231,7 @@ def check_nothing_left_beside_config(
         if "${" in str(ref):
             refuse_unresolved(config_path, "cdc.checkpoint", str(ref))
         # An absolute checkpoint is one path from both directories, so it never reads as left behind.
-        if _exists(origin / str(ref)) and not _exists(state_dir / str(ref)):
+        if path_exists(origin / str(ref)) and not path_exists(state_dir / str(ref)):
             raise PreflightRefusal(
                 Code.CHECKPOINT_BESIDE_CONFIG,
                 f"the checkpoint of `{entry.get('name')}` is at {origin / str(ref)}, and under Airflow the relative "

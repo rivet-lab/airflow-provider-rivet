@@ -21,6 +21,7 @@ from ..connections import (
 )
 from ..events import Event
 from ..exports import checkpoints
+from ..fsutil import stat_of
 from ..invocation import (
     Outcome,
     Request,
@@ -30,7 +31,8 @@ from ..invocation import (
     worker_environment,
 )
 from ..locks import Busy
-from ..preflight import STATE_URL_ENV, PreflightRefusal, _stat, read_config
+from ..preflight import STATE_URL_ENV, read_config
+from ..refusal import PreflightRefusal
 from ..result import BUSY, error_text, unstarted
 from .base import XCOM_KEY, _RivetTask
 
@@ -302,7 +304,7 @@ class RivetCdcRunOperator(RivetBaseOperator):
             if not self._table_count(conn, "export_state"):
                 return
             evidence = f"the Connection's own database `{own}` holds rivet's state (`export_state`)"
-        elif (held := _stat(checkpoint)) is not None and stat.S_ISREG(held.st_mode) and held.st_size:
+        elif (held := stat_of(checkpoint)) is not None and stat.S_ISREG(held.st_mode) and held.st_size:
             evidence = f"the stream's checkpoint {checkpoint} exists"
         else:
             return
