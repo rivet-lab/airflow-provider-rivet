@@ -20,6 +20,7 @@ from airflow_provider_rivet.operators import RivetCdcRunOperator
 from airflow_provider_rivet.preflight import PreflightRefusal
 from airflow_provider_rivet.sources import SourcesFileError
 
+BILLING_INIT_FLAGS = ["--tls", "disable", "--gcs-bucket", "my-bucket", "--bigquery-project", "my-project"]
 ROOT = Path(__file__).resolve().parents[1]
 STREAM = """\
 source:
@@ -95,16 +96,7 @@ def test_the_one_line_dag_file_builds_a_dag_per_source_from_the_file_beside_it(t
     preflight = dags["rivet_shop_cdc"].get_task("preflight")
     assert preflight.downstream_task_ids == {"run", "watcher"} and preflight.retries == 0
     init = dags["rivet_billing_cdc"].get_task("init")
-    assert init.init_args == [
-        "--tls",
-        "disable",
-        "--gcs-bucket",
-        "my-bucket",
-        "--bigquery-project",
-        "my-project",
-        "--bigquery-dataset",
-        "rivet_billing",
-    ]
+    assert init.init_args == [*BILLING_INIT_FLAGS, "--bigquery-dataset", "rivet_billing"]
     assert init.env_from_connections == {
         "RIVET_SOURCE_URL": {"conn_id": "rivet_billing", "odbc_ini": "/etc/odbc.ini", "dsn": "billing"},
         "RIVET_STATE_URL": {"conn_id": "rivet_state_shop", "database": "rivet_state_billing"},
@@ -211,19 +203,7 @@ def test_the_example_dag_file_builds_every_source_of_the_example_yaml(tmp_path: 
     dags = parse(folder, "rivet_sources.py")
     assert sorted(dags) == ["rivet_analytics_cdc", "rivet_billing_cdc", "rivet_shop_cdc"]
     init = dags["rivet_billing_cdc"].get_task("init")
-    assert init.init_args == [
-        "--tls",
-        "disable",
-        "--gcs-bucket",
-        "my-bucket",
-        "--bigquery-project",
-        "my-project",
-        "--bigquery-dataset",
-        "billing",
-        "--exclude",
-        "*_tmp",
-        "audit_log",
-    ]
+    assert init.init_args == [*BILLING_INIT_FLAGS, "--bigquery-dataset", "billing", "--exclude", "*_tmp", "audit_log"]
 
 
 def test_state_database_none_keeps_the_connection_s_own_database(tmp_path: Path) -> None:

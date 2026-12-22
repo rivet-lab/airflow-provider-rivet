@@ -236,14 +236,7 @@ class PullsTheValue(FakeTI):
 
 def test_upstream_markers_are_read_from_nothing_from_one_value_and_from_a_sequence(rig: Rig) -> None:
     """_upstream_markers 10 (nothing pulled) and 13 (one value pulled bare): the state-directory check still runs."""
-    store: dict = {}
-    first = rig.operator(RivetApplyOperator, task_id="apply.orders", export="orders")
-    payload, _ = rig.run(first, FakeTI("apply.orders", store=store))
-    store[("apply.orders", "return_value")] = payload
-    other = rig.tmp / "other-state"
-    other.mkdir()
-    load = rig.operator(RivetLoadOperator, task_id="load.orders", export="orders", state_dir=str(other))
-    load.upstream_task_ids.add("apply.orders")
+    store, payload, load = rig.applied_with_a_load_on_another_state_dir()
     exc, _ = rig.run(load, PullsTheValue("load.orders", store=store))
     assert isinstance(exc, AirflowFailException)
     assert store[("load.orders", "return_value")]["preflight_refusal"] == "RIVET_AIRFLOW_STATE_DIR_DIFFERS"

@@ -40,9 +40,5 @@
  },
  "package-duplicate": {
   "airflow_provider_rivet/operators/base.py | airflow_provider_rivet/operators/run.py": 2
- },
- "test-duplicate": {
-  "tests/test_dags_from_file.py | tests/test_dags_from_file.py": 1,
-  "tests/test_operator_contract.py | tests/test_preflight.py": 1
  }
 }
