@@ -836,7 +836,7 @@ def test_a_preflight_with_a_failed_check_fails_without_a_retry_and_names_the_fai
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from airflow_provider_rivet._compat import AirflowFailException
-    from airflow_provider_rivet.operators.source import _refusal
+    from airflow_provider_rivet.operators.source import source_refusal
 
     found = [Check("a", PASS, "ok"), Check("b", FAIL, "bad", "fix b"), Check("c", FAIL, "worse", "fix c")]
     op, lines, (ti, _) = _verdicts(tmp_path, monkeypatch, found)
@@ -848,7 +848,7 @@ def test_a_preflight_with_a_failed_check_fails_without_a_retry_and_names_the_fai
         "command": "preflight",
         "decision": "fail",
         "checks": [c.line() for c in found],
-        "error": _refusal().to_xcom(),
+        "error": source_refusal().to_xcom(),
         "units": [],
     }
     assert "preflight: 1 PASS, 0 WARN, 2 FAIL, 0 SKIP" in lines

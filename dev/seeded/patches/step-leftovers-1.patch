@@ -2,7 +2,7 @@ diff --git a/airflow_provider_rivet/operators/init.py b/airflow_provider_rivet/o
 index 0687124..ddaacd7 100644
 --- a/airflow_provider_rivet/operators/init.py
 +++ b/airflow_provider_rivet/operators/init.py
-@@ -147,10 +147,7 @@ class RivetInitOperator(_SourceTask):
+@@ -147,10 +147,7 @@ class RivetInitOperator(SourceTask):
          draft = work / target.name
          draft.unlink(missing_ok=True)
          try:

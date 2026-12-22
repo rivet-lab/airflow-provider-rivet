@@ -34,7 +34,7 @@ from ..locks import Busy
 from ..preflight import STATE_URL_ENV, read_config
 from ..refusal import PreflightRefusal
 from ..result import BUSY, error_text, unstarted
-from .base import XCOM_KEY, _RivetTask
+from .base import XCOM_KEY, RivetTask
 
 
 @dataclass(frozen=True)
@@ -54,7 +54,7 @@ class RunSettings:
     single_host: bool = False
 
 
-class RivetBaseOperator(_RivetTask):
+class RivetBaseOperator(RivetTask):
     """Runs one rivet command on the worker and turns its ADR-0039 result into an Airflow outcome."""
 
     command = ""

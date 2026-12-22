@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from airflow_provider_rivet.dags import OWNED_BY_BUILDERS, build_batch_dag, build_cdc_dag, build_config_dag, build_source_dags
-from airflow_provider_rivet.operators import _RivetTask
+from airflow_provider_rivet.operators import RivetTask
 
 STATE = "/state/shop"
 BUILDERS = ["batch", "cdc", "config", "sources"]
@@ -226,7 +226,7 @@ def test_a_valid_build_gives_every_rivet_task_the_builders_config_folder_and_gat
     assert len(dags) >= 1
     for dag in dags:
         assert "watcher" in dag.task_ids
-        rivet = [t for t in dag.tasks if isinstance(t, _RivetTask)]
+        rivet = [t for t in dag.tasks if isinstance(t, RivetTask)]
         assert len(rivet) >= 1
         for t in rivet:
             assert (t.config, t.state_dir, t.max_active_tis_per_dag, t.trigger_rule, t.retries) == (

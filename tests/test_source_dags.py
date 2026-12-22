@@ -22,7 +22,7 @@ from airflow_provider_rivet.connections import (
     with_database,
 )
 from airflow_provider_rivet.dags import build_source_dags
-from airflow_provider_rivet.operators import XCOM_KEY, RivetInitOperator, _InitFailed
+from airflow_provider_rivet.operators import XCOM_KEY, InitFailed, RivetInitOperator
 from airflow_provider_rivet.preflight import PreflightRefusal
 
 ODBC = """\
@@ -431,7 +431,7 @@ def test_a_missing_state_root_publishes_its_payload(init: Init) -> None:
 
 def test_a_signal_that_ends_init_is_named_as_one(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("airflow_provider_rivet.operators.source.spawn", lambda *args, **kwargs: -9)
-    with pytest.raises(_InitFailed) as exc:
+    with pytest.raises(InitFailed) as exc:
         init_operator(init.tmp)._rivet("rivet", ["init"], {}, init.tmp)
     assert str(exc.value) == "`rivet init` was killed by signal 9; its output is above, and no config was written"
     assert exc.value.error.message == "rivet was killed by signal 9" and exc.value.error.class_ == "crashed"

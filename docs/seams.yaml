@@ -13,7 +13,7 @@ rules:
         reason: "reads the crash ledger, a JSON file of tries, not stderr"
         closes: "the ledger reader keeps its OSError refusal apart from `jsonio.read_json`"
   - id: fail-channel
-    owner: airflow_provider_rivet/operators/base.py::_RivetTask._fail
+    owner: airflow_provider_rivet/operators/base.py::RivetTask._fail
     kind: raise
     names: [AirflowFailException, AirflowException]
     scope: [airflow_provider_rivet]
@@ -39,7 +39,7 @@ rules:
         date: 2026-11-02
         reason: "the probe's own `exited N` text for a failed `rivet --version`"
         closes: "one describe_exit text for every exit (message-truth-3)"
-      - at: airflow_provider_rivet/operators/source.py::_SourceTask._rivet
+      - at: airflow_provider_rivet/operators/source.py::SourceTask._rivet
         count: 1
         date: 2026-11-02
         reason: "the init's `exited N` text, which prints `exited -9` for a signal"

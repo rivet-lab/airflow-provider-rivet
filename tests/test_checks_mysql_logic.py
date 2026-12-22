@@ -48,20 +48,20 @@ def dial(monkeypatch: pytest.MonkeyPatch, driver: str, source: Any, tls: str | N
         seen.append(kwargs)
         raise OSError("no server")
 
-    monkeypatch.setattr(checks.base, "_optional", lambda *_: types.SimpleNamespace(__name__=driver, connect=connect))
+    monkeypatch.setattr(checks.base, "optional_modules", lambda *_: types.SimpleNamespace(__name__=driver, connect=connect))
     checks.mysql_source(source, None, tls=tls)
     return seen[0]
 
 
 def test_the_driver_is_looked_up_as_mysqldb_then_pymysql(monkeypatch: pytest.MonkeyPatch) -> None:
     asked: list[tuple[str, ...]] = []
-    monkeypatch.setattr(checks.base, "_optional", lambda *names: asked.append(names))
+    monkeypatch.setattr(checks.base, "optional_modules", lambda *names: asked.append(names))
     checks.mysql_source(SOURCE, None)
     assert asked == [("MySQLdb", "pymysql")]
 
 
 def test_without_a_driver_the_check_is_a_skip_that_says_why_and_what_to_run(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(checks.base, "_optional", lambda *_: None)
+    monkeypatch.setattr(checks.base, "optional_modules", lambda *_: None)
     (found,) = checks.mysql_source(SOURCE, None)
     assert (found.name, found.status) == ("mysql cdc", SKIP)
     assert isinstance(found.detail, str) and found.detail

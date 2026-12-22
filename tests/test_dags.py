@@ -128,7 +128,7 @@ def test_batch_dag_limits_overlap_and_passes_one_state_directory_to_every_task(p
     assert "compact" not in dag.task_group.children, "no compact task is created unless the author names the export"
     assert dag.get_task("plan").plan_file == plan_file, "mutant build_batch_dag 97: the plan task refreshes the plan file"
     assert set(dag.tags) == {"rivet", "batch"}, "mutants build_batch_dag 89-92"
-    assert dag.start_date.date() == date(2026, 1, 1), "mutants _dag 13, 14"
+    assert dag.start_date.date() == date(2026, 1, 1), "mutants make_dag 13, 14"
 
 
 def test_batch_dag_from_an_explicit_list_and_with_rivet_run() -> None:

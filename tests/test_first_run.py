@@ -463,7 +463,7 @@ def test_the_mysql_probe_dials_tls_as_the_stream_will(
         seen.append(kwargs)
         raise OSError("no server")
 
-    monkeypatch.setattr(checks.base, "_optional", lambda *_: types.SimpleNamespace(__name__=driver, connect=connect))
+    monkeypatch.setattr(checks.base, "optional_modules", lambda *_: types.SimpleNamespace(__name__=driver, connect=connect))
     checks.mysql_source(types.SimpleNamespace(host="my", port=3307, login="reader", password="pw"), None, tls=tls)
     assert {k: v for k, v in seen[0].items() if k in ("ssl", "ssl_mode")} == asked
 
@@ -641,7 +641,7 @@ def test_a_dataset_away_from_the_bucket_is_a_warning_and_a_missing_one_says_how_
 
 
 def test_without_the_google_libraries_the_bucket_and_dataset_are_skips(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(checks.base, "_optional", lambda *_: None)
+    monkeypatch.setattr(checks.base, "optional_modules", lambda *_: None)
     (bucket,), _ = checks.gcs("b", "")
     (dataset,) = checks.bigquery("p", "d", None)
     assert (bucket.status, dataset.status) == (SKIP, SKIP) and dataset.fix == "run by hand: bq show p:d"
@@ -670,7 +670,7 @@ class GoogleLibs:
 
 def test_a_users_key_file_reaches_both_clients_as_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
     libs = GoogleLibs()
-    monkeypatch.setattr(checks.base, "_optional", libs.module)
+    monkeypatch.setattr(checks.base, "optional_modules", libs.module)
     found, location = checks.gcs("b", "p/", key_file="/opt/airflow/gcp.json")
     assert [c.status for c in found] == [PASS] and location == "EU"
     assert [c.status for c in checks.bigquery("proj", "d", location, key_file="/opt/airflow/gcp.json")] == [PASS]
@@ -683,7 +683,7 @@ def test_a_users_key_file_reaches_both_clients_as_credentials(monkeypatch: pytes
 
 def test_a_key_file_google_auth_cannot_read_is_a_failed_check_not_a_crash(monkeypatch: pytest.MonkeyPatch) -> None:
     libs = GoogleLibs(key_error=ValueError("missing fields token_uri, client_email"))
-    monkeypatch.setattr(checks.base, "_optional", libs.module)
+    monkeypatch.setattr(checks.base, "optional_modules", libs.module)
     (bucket,), location = checks.gcs("b", "", key_file="/k.json")
     (dataset,) = checks.bigquery("p", "d", None, key_file="/k.json")
     assert (bucket.status, dataset.status, location) == (FAIL, FAIL, None)
@@ -701,7 +701,7 @@ class Caps:
 
 def preflight(init: Init, monkeypatch: pytest.MonkeyPatch, caps: Caps | None = None, **kwargs: Any) -> Any:
     monkeypatch.setattr("airflow_provider_rivet.operators.preflight_logic.probe", lambda _: caps or Caps("0.33.0 (abc)", True))
-    monkeypatch.setattr(checks.base, "_optional", lambda *_: None)
+    monkeypatch.setattr(checks.base, "optional_modules", lambda *_: None)
     kwargs.setdefault("env_from_connections", {"RIVET_SOURCE_URL": {"conn_id": "shop", "odbc_ini": str(init.tmp / "odbc.ini")}})
     op = RivetPreflightOperator(
         task_id="preflight",

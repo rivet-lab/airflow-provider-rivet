@@ -22,9 +22,9 @@ from ..invocation import warehouse_table
 from ..operators import MODES
 from ..preflight import ConfigRefusal, read_config
 from .batch import build_batch_dag
-from .cdc import _cdc_dag
-from .common import WATCHER_ID, _refuse_owned_kwargs, _Unit, task_name
-from .refused import _built_or_refused
+from .cdc import cdc_dag
+from .common import WATCHER_ID, Unit, refuse_owned_kwargs, task_name
+from .refused import built_or_refused
 
 _Stream = tuple[str, list[str], list[str]]
 
@@ -44,16 +44,16 @@ def build_config_dag(
     the config at parse time; a config it cannot build is a DAG whose one task fails naming why, as in build_source_dags."""
     if mode is not None and mode not in MODES:
         raise ValueError("`mode` is 'cdc', 'batch' or None (read from the config)")
-    _refuse_owned_kwargs(operator_kwargs)
-    unit = _Unit(config, state_dir, dict(operator_kwargs or {}), dag_kwargs)
+    refuse_owned_kwargs(operator_kwargs)
+    unit = Unit(config, state_dir, dict(operator_kwargs or {}), dag_kwargs)
 
     def build() -> DAG:
         """The DAG of the config read now, its mode the one given or the config's."""
         doc = read_config(config)
         as_cdc = any(mode_of(e) == "cdc" for e in entries_of(doc)) if mode is None else mode == "cdc"
-        return _dag_of_config(dag_id, as_cdc, doc, unit)
+        return dag_of_config(dag_id, as_cdc, doc, unit)
 
-    return _built_or_refused(dag_id, mode or "config", unit, build)
+    return built_or_refused(dag_id, mode or "config", unit, build)
 
 
 def _unresolved_compaction(config: Path, names: list[str]) -> tuple[Code, str]:
@@ -141,13 +141,13 @@ def _batch_exports(config: Path, doc: Mapping[str, Any], exports: Sequence[Any])
     return list(exports)
 
 
-def _dag_of_config(dag_id: str, as_cdc: bool, doc: Mapping[str, Any], unit: _Unit) -> DAG:
+def dag_of_config(dag_id: str, as_cdc: bool, doc: Mapping[str, Any], unit: Unit) -> DAG:
     """The CDC (`as_cdc`) or batch DAG of a config read as `doc`; a config with no export for the mode is refused, coded."""
     config = Path(unit.config)
     exports = entries_of(doc)
     _refuse_held(config, doc)
     if as_cdc:
-        return _cdc_dag(dag_id, _cdc_streams(config, doc, exports), bool(doc.get("load")), unit)
+        return cdc_dag(dag_id, _cdc_streams(config, doc, exports), bool(doc.get("load")), unit)
     batch = _batch_exports(config, doc, exports)
     return build_batch_dag(
         dag_id,

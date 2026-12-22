@@ -60,7 +60,7 @@ def get_connection(conn_id: str) -> Any:
     return resolve_database({"conn_id": conn_id}, airflow_connection)[0]
 
 
-class _RivetTask(BaseOperator):
+class RivetTask(BaseOperator):
     """What every rivet task of this package has: the environment rivet runs with (Connections, odbc.ini data sources,
     key files), the task log, and how a task that ends before or between rivet's steps reports it (a refusal, a stop
     Airflow asked for), with `on_kill` reaching the running rivet. `RivetBaseOperator` adds the ADR-0039 invocation,
