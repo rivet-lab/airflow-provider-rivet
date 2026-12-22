@@ -37,6 +37,11 @@ rivet binary; its release tags will use the prefix `airflow-v`.
   `rivet-cli>=0.32.2`, so pin `rivet-cli>=0.33.0` in the image yourself when a config names a secret. Grant
   `roles/secretmanager.secretAccessor` on each secret to the credential the workers run as (the one the GCS and
   BigQuery legs use); see "Source credentials from Google Secret Manager" in `docs/connections-and-secrets.md`.
+- **`spec_drift` and `spec_checked` are gone**. They existed only in a snapshot of `main` after the sources file landed
+  (never in a release; `RivetSpecDriftOperator` was not exported by the package root): a DAG built from `build_source_dags`
+  or `build_dags_from_file` has no such task, the include/exclude comparison is a line of `preflight`, and no task rewrites
+  the config. Nothing changes in a DAG file; code that names these task ids (dependencies, alerts, `airflow tasks clear`)
+  should drop them, and their old runs stay in Airflow's metadata as tasks the DAG no longer has.
 - Install one provider version in every Airflow service: a DAG file written for 0.4.0 (`build_dags_from_file`,
   `build_source_dags`) fails to import on an older provider.
 - The task ids of a CDC DAG over a schema-qualified table change (`load.dbo.orders` becomes `load.dbo_orders`): clear
