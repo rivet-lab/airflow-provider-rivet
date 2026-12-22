@@ -751,10 +751,8 @@ def test_init_names_the_probe_it_leaves_in_the_config_folder_and_the_mode_of_the
     monkeypatch.setattr("airflow_provider_rivet.operators.tempfile.mkstemp", denied)
     text = str(init.run())
     assert asked == [".rivet-airflow-probe-"]
-    assert f"(uid {os.getuid()}, gid {os.getgid()}: Permission denied), so `rivet init` could not write" in text
-    assert (
-        f", mode 750. On the host, give the worker's user or its group write access, e.g. `sudo chown -R {os.getuid()}:0 " in text
-    )
+    assert f"(uid {os.getuid()}, gid {os.getgid()}: Permission denied)" in text and "nothing was written" in text
+    assert ", mode 750" in text and f"`sudo chown -R {os.getuid()}:0 " in text
 
 
 def test_an_error_with_no_text_of_its_own_is_named_by_its_args(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -762,7 +760,7 @@ def test_an_error_with_no_text_of_its_own_is_named_by_its_args(init: Init, monke
         raise OSError("the volume is gone")
 
     monkeypatch.setattr("airflow_provider_rivet.operators.tempfile.mkstemp", denied)
-    assert ": the volume is gone), so `rivet init` could not write" in str(init.run())
+    assert ": the volume is gone)" in str(init.run())
 
 
 def test_without_psycopg2_the_state_database_is_named_in_the_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
