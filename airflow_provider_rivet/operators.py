@@ -976,7 +976,8 @@ class RivetPreflightOperator(_SourceTask):
         payload = {"command": self.command, "decision": "fail" if bad else "pass", "checks": [c.line() for c in found]}
         if bad:
             text = f"preflight: {len(bad)} check(s) failed: {'; '.join(c.name for c in bad)}; each line above says what to change"
-            self._fail(ti, {**payload, "error": _refusal().to_xcom(), "units": []}, text, retry=False)
+            failed = {**payload, "error": _refusal().to_xcom(), "units": []}
+            self._fail(ti, failed, text, retry=False)  # pragma: no mutate - `retry` is read as a truth value
         return payload
 
     def _checks(self, env: Mapping[str, str]) -> list[Check]:

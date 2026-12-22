@@ -400,7 +400,7 @@ def _config_dag(
     source: Mapping[str, Any],
     state: Mapping[str, Any],
     drift_check: tuple[Sequence[str], Sequence[str], list[str]],
-    preflight: bool = False,
+    preflight: bool,
 ) -> DAG:
     """The DAG built from a source's config; with `drift_check` (include, exclude, init_args), a config that differs
     from the include and exclude gets the tasks that say so (`_with_drift_check`); with `preflight`, its checks first."""

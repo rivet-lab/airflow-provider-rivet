@@ -68,7 +68,7 @@ class Follower:
 
     def _run(self) -> None:
         """Drain the file every `poll` seconds and beat every `every`, until the step ends."""
-        while not self.stop.wait(self.poll):
+        while not self.stop.wait(self.poll):  # pragma: no mutate - a loop that never starts hangs the thread tests
             self._drain()
             now = time.monotonic()
             if self.on_beat and self.every and now - self.beat >= self.every:
