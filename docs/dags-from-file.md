@@ -82,6 +82,7 @@ Settings (in `defaults` and under a source; a source's own win, and `defaults` w
 | `cloud_credentials` | `[gcp]`, `[aws]`, `[azure]`: the worker's credentials rivet receives |
 | `env_from_variables` | `{ENV_NAME: "<variable key>"}`, `{name}` replaced in the key ([Connections and secrets](connections-and-secrets.md#one-variable-per-source-the-secret-name-at-task-run-time)) |
 | `preflight` | `false` leaves out the `preflight` task that runs first in the DAG ([below](#before-the-first-run)); default `true` |
+| `drift` | `warn` keeps only the preflight WARN when the config differs from `include` and `exclude` once it exists; default `fail`: the run loads the config, then a last `drift` task ends it red naming the tables ([below](#changing-include-and-exclude-after-the-config-exists)) |
 | `stream_stderr` | `false` stops copying rivet's stderr lines into the task log as they come; default `true` |
 
 `{name}` is the one placeholder, in any text value. Callbacks and other Python values are given to every source as
@@ -139,10 +140,12 @@ source), is:
 - **a FAIL while the stream has not started** (no checkpoint in the state folder): nothing is lost yet, and the run
   stops before the baseline. Move the config aside; the next run's `init` writes it again with the file's include and
   exclude.
-- **a WARN once it has**: the stream goes on. Edit the config at the places the line names (`rivet check` it; the DAG
+- **a WARN once it has** (a PostgreSQL stream keeps its position in the slot, not in a file, so it counts as possibly
+  started: a WARN, never this FAIL), and the run ends red: the stream goes on and loads what the config describes, then the `drift` task fails
+  the run naming the tables (`drift: warn` leaves the WARN alone). Edit the config at the places the line names (`rivet check` it; the DAG
   follows at the next parse), or give the file the tables the config captures. Whether a stream accepts a changed
   table list is rivet's decision.
-- **always a WARN for a batch source**: its progress (incremental cursors, continued keys) is in the state database,
+- **always a WARN for a batch source** (and the run ends red at the `drift` task, as above): its progress (incremental cursors, continued keys) is in the state database,
   which this check does not read, so it cannot tell whether the source has loaded. Edit the config at the places the
   line names; move it aside only if the source never loaded, since its per-table settings go with it (#147).
 

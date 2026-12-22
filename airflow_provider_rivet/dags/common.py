@@ -19,6 +19,7 @@ from ..operators import (
     RivetRunWatcher,
     RivetTask,
 )
+from ..versions import warn_mismatch
 
 ORDER_ONLY = "all_done"
 WATCHER_ID = "watcher"
@@ -131,7 +132,9 @@ def watch_dag(dag: DAG) -> None:
 
 
 def make_dag(dag_id: str, tags: Sequence[str], dag_kwargs: Mapping[str, Any]) -> DAG:
-    """A DAG with the overlap limits ADR-0039's lease will later make redundant."""
+    """A DAG with the overlap limits ADR-0039's lease will later make redundant; a rivet-cli older than this provider
+    needs is logged once by the parse (`versions.warn_mismatch`)."""
+    warn_mismatch()
     settings: dict[str, Any] = {
         "schedule": None,
         "start_date": datetime(2026, 1, 1),

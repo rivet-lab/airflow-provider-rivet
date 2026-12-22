@@ -18,7 +18,7 @@ import yaml
 
 from . import _yaml
 from .engine_names import BIGQUERY
-from .exports import entries_of, lists_tables, load_tables, mode_of, name_of, tables_of
+from .exports import entries_of, lists_tables, load_tables, mode_of, name_of, tables_or_name
 from .preflight import PreflightRefusal, read_config
 from .sources_schema import KEY_MARK, placeholders, position, schema_errors, where
 
@@ -99,10 +99,10 @@ class SourcesFile:
 
 def _code_part(line: str) -> str:
     """A line without its comment: from a `#` at the start or after a blank, outside quotes."""
-    quote = None
+    quote = ""  # pragma: no mutate - None is no quote as well
     for index, char in enumerate(line):
         if quote:
-            quote = None if char == quote else quote
+            quote = "" if char == quote else quote
         elif char in "\"'":
             quote = char
         elif char == "#" and (index == 0 or line[index - 1] in " \t"):
@@ -187,7 +187,7 @@ def _scalar(node: yaml.Node) -> Any:
     its text."""
     if not isinstance(node, yaml.ScalarNode):
         return str(node.start_mark)
-    return _yaml.ConfigLoader("").construct_object(node)
+    return _yaml.ConfigLoader("").construct_object(node)  # pragma: no mutate - constructing a node reads no stream
 
 
 def _composed(path: Path, text: str) -> tuple[Any, dict[tuple[Any, ...], yaml.Mark]]:
@@ -198,7 +198,7 @@ def _composed(path: Path, text: str) -> tuple[Any, dict[tuple[Any, ...], yaml.Ma
         mark = exc.problem_mark or exc.context_mark
         place = where(path, mark.line + 1, mark.column + 1) if mark else str(path)
         hint = ""
-        if "alias" in str(exc.problem or ""):
+        if "alias" in str(exc.problem):
             hint = '; a glob that starts with `*` must be quoted: "*_tmp"'
         raise SourcesFileError(f"{place}: not YAML: {exc.problem or exc}{hint}") from None
     except yaml.YAMLError as exc:
@@ -283,7 +283,7 @@ def read_sources_file(path: str | Path) -> SourcesFile:
     except OSError as exc:
         raise SourcesFileError(f"{path}: cannot read the sources file: {exc.strerror or exc}") from None
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8")  # pragma: no mutate - codec names are case-insensitive
     except UnicodeDecodeError as exc:
         raise SourcesFileError(f"{path}: not UTF-8 at byte {exc.start}; save the file as UTF-8") from None
     pasted = list(_pasted(path, text))
@@ -300,11 +300,10 @@ def read_sources_file(path: str | Path) -> SourcesFile:
         errors.append(f"{where(path, line, column)}: template `{template}` is not a source of this file ({', '.join(names)})")
     sources: dict[str, Source] = {}
     base = path.parent
-    config_dir = Path(doc.get("config_dir") or "rivet")
-    config_dir = config_dir if config_dir.is_absolute() else base / config_dir
-    template_layer: dict[str, Any] = {}
+    config_dir = base / (doc.get("config_dir") or "rivet")
+    template_layer: dict[str, Any] = {}  # pragma: no mutate - a source's layers read None as empty
     template_missing = None
-    if template is not None and template in names:
+    if template in names:
         config = config_dir / f"{template}.yaml"
         try:
             template_layer = template_settings(config)
@@ -380,12 +379,13 @@ def drift(
     doc: Mapping[str, Any], mode: str, include: Sequence[str], exclude: Sequence[str], skipped: Sequence[str] = ()
 ) -> Drift:
     """How the config `doc` of a source of `mode` differs from the include and exclude its sources file names. A table
-    is compared by its name without the schema, as init matched it; an include glob that may match a table the
+    is compared by its name without the schema, as init matched it; an export that names no table (the `query:` export
+    `rivet init` writes for a batch source) is the table it is named after; an include glob that may match a table the
     source has and the config does not cannot be judged without the source, and is left alone."""
     exports = [e for e in entries_of(doc) if (mode_of(e) == "cdc") == (mode == "cdc")]
     places: dict[str, list[str]] = {}
     for entry in exports:
-        for table in tables_of(entry):
+        for table in tables_or_name(entry):
             where = f"`tables:` of export `{name_of(entry)}`" if lists_tables(entry) else f"export `{name_of(entry)}`"
             places.setdefault(table, []).append(where)
     for table in load_tables(doc):
