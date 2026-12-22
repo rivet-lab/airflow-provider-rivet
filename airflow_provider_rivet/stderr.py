@@ -68,14 +68,14 @@ class Follower:
 
     def _run(self) -> None:
         """Drain the file every `poll` seconds and beat every `every`, until the step ends."""
-        while not self.stop.wait(self.poll):
-            self._drain(final=False)
+        while not self.stop.wait(self.poll):  # pragma: no mutate - a loop that never starts hangs the thread tests
+            self._drain()
             now = time.monotonic()
             if self.on_beat and self.every and now - self.beat >= self.every:
                 self.beat = now
                 self.on_beat(now - self.started, self.size, now - self.grew)
 
-    def _drain(self, final: bool) -> None:
+    def _drain(self, final: bool = False) -> None:
         """Note what the file gained; pass each whole line, and on the `final` drain the unfinished one too."""
         try:
             size = os.stat(self.path).st_size
@@ -85,12 +85,10 @@ class Follower:
             self.size, self.grew = size, time.monotonic()
         if not self.on_line:
             return
-        data = b""
-        if size > self.offset:
-            with open(self.path, "rb") as handle:
-                handle.seek(self.offset)
-                data = handle.read(size - self.offset)
-            self.offset += len(data)
+        with open(self.path, "rb") as handle:
+            handle.seek(self.offset)
+            data = handle.read()
+        self.offset += len(data)
         *whole, self.partial = (self.partial + data).split(b"\n")
         if final and self.partial:
             whole, self.partial = [*whole, self.partial], b""
