@@ -129,6 +129,7 @@ def test_the_places_of_a_config_are_read_with_the_variables_the_task_was_given(
         (3599, "59m 59s"),
         (3600, "1h 0m"),
         (7325, "2h 2m"),
+        (7140, "1h 59m"),
         (86399, "23h 59m"),
     ],
 )

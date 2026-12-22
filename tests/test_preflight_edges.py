@@ -132,7 +132,7 @@ def test_a_discover_log_with_bytes_that_are_not_text_is_still_read(init: Init, m
         return 1
 
     lines: list[str] = []
-    said = type("Said", (), {"info": lambda self, fmt, *a: lines.append(a[0])})()
+    said = type("Said", (), {"info": lambda self, fmt, *a: lines.append(fmt % a)})()
     monkeypatch.setattr(RivetPreflightOperator, "log", said, raising=False)
     monkeypatch.setattr("airflow_provider_rivet.operators.spawn", spawn)
     found = op_of(init)._baseline("rivet", {}, init.tmp / "state")
@@ -151,7 +151,7 @@ def test_the_source_check_reads_the_stream_s_server_id_from_the_config(init: Ini
 
 
 def test_a_source_connection_that_has_no_type_is_skipped_not_an_error(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(RivetPreflightOperator, "_database", lambda self, ref: types.SimpleNamespace())
+    monkeypatch.setattr(RivetPreflightOperator, "_database", lambda self, ref: types.SimpleNamespace(conn_type=None))
     [found] = op_of(init)._source({}, {"RIVET_SOURCE_URL": {"conn_id": "shop"}})
     assert (found.name, found.status) == ("source", "SKIP") and "`shop`" in found.detail and "XXXX" not in found.detail
 
@@ -237,12 +237,17 @@ def test_a_stop_met_while_the_checks_run_is_published_on_the_task_instance(init:
     assert len(ti.store) == 1
 
 
+holds: list[Any] = []
+
+
 def _spawning(monkeypatch: pytest.MonkeyPatch, log_lines: int, code: int) -> list[str]:
     """Make the discover run write `log_lines` stderr lines and exit `code`; the names of the files it was given are returned."""
     names: list[str] = []
+    holds.clear()
 
     def spawn(argv: Any, out: Any, log: Any, env: Any, cwd: Any, hold: Any) -> int:
         names.extend([Path(out.name).name, Path(log.name).name, cwd])
+        holds.append(hold)
         log.write("".join(f"line {i}\n" for i in range(log_lines)))
         return code
 
@@ -261,7 +266,7 @@ def test_the_discover_run_writes_its_document_and_its_log_into_the_work_folder(
 def test_a_failed_discover_logs_the_last_twenty_lines_of_its_stderr(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
     _spawning(monkeypatch, 30, 1)
     lines: list[str] = []
-    said = type("Said", (), {"info": lambda self, fmt, *a: lines.append(a[0])})()
+    said = type("Said", (), {"info": lambda self, fmt, *a: lines.append(fmt % a)})()
     monkeypatch.setattr(RivetPreflightOperator, "log", said, raising=False)
     found = op_of(init)._baseline("rivet", {}, init.tmp / "state")
     assert found.status == "WARN" and lines == [f"line {i}" for i in range(10, 30)]
@@ -308,3 +313,20 @@ def test_the_bigquery_check_is_given_the_key_file_of_the_environment(init: Init,
     op = op_of(init, init_args=["--gcs-bucket", "b", "--bigquery-project", "p", "--bigquery-dataset", "d"])
     op._staging({}, {"GOOGLE_APPLICATION_CREDENTIALS": "/k.json"}, init.tmp / "state")
     assert keys == ["/k.json"]
+
+
+def test_the_discover_run_is_given_the_hold_of_the_task(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
+    _spawning(monkeypatch, 1, 1)
+    op = op_of(init)
+    op._baseline("rivet", {}, init.tmp / "state")
+    assert holds == [op._hold]
+
+
+def test_a_discover_that_failed_is_a_warning_whatever_it_wrote(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
+    def spawn(argv: Any, out: Any, log: Any, env: Any, cwd: Any, hold: Any) -> int:
+        out.write('{"tables": []}')
+        return 3
+
+    monkeypatch.setattr("airflow_provider_rivet.operators.spawn", spawn)
+    found = op_of(init)._baseline("rivet", {}, init.tmp / "state")
+    assert (found.name, found.status) == ("baseline", "WARN") and "3" in found.detail and found.fix

@@ -1033,7 +1033,7 @@ class RivetPreflightOperator(_SourceTask):
                 Check("source", SKIP, f"env_from_connections names no `{name or 'source'}` entry, so the source was not reached")
             ]
         conn = self._database(ref)
-        kind = str(getattr(conn, "conn_type", "") or "")
+        kind = str(conn.conn_type or "")
         if kind == "mysql":
             return checks.mysql_source(conn, server_id_of(doc, checks.RIVET_DEFAULT_SERVER_ID))
         if kind in ("postgres", "postgresql"):
