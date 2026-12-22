@@ -98,7 +98,12 @@ def test_a_heartbeat_words_the_chunks_and_says_once_that_there_are_none() -> Non
         "about 2 h 5 min left, estimated from the chunk rate so far"
     )
     first = chunk_text({"none": True}, step)
-    assert "no chunk progress" in first and "chunk_checkpoint" not in first and chunk_text({"none": True}, step) == ""
+    assert "no chunk progress" in first and "chunk_checkpoint: true" in first and chunk_text({"none": True}, step) == ""
+
+
+def test_a_cdc_stream_is_not_told_to_set_chunk_checkpoint() -> None:
+    cdc = chunk_text({"none": True}, {}, cdc=True)
+    assert "no chunk progress" in cdc and "chunk_checkpoint" not in cdc
 
 
 def test_the_task_log_carries_the_chunks_in_the_heartbeat() -> None:
@@ -109,6 +114,19 @@ def test_the_task_log_carries_the_chunks_in_the_heartbeat() -> None:
     log.record({**beat, "chunks": {"done": 1, "failed": 0, "total": 4, "rows": 5}})
     (shown,) = [t for lv, t in lines if lv == logging.INFO]
     assert shown.startswith("rivet run running for 1m 1s") and "chunks 1/4 (25% of chunks), 5 rows" in shown
+
+
+def test_the_task_log_gives_the_checkpoint_tip_to_a_batch_run_only() -> None:
+    shown: dict[str, str] = {}
+    for command in ("run", "cdc_run"):
+        lines: list[tuple[int, str]] = []
+        log = TaskLog(command, "orders", None, lambda level, text, sink=lines: sink.append((level, text)))
+        log.record({"event": Event.START, "step": "run"})
+        log.record(
+            {"event": Event.PROGRESS, "step": "run", "stderr_bytes": 0, "elapsed": 61.0, "idle": 4.0, "chunks": {"none": True}}
+        )
+        shown[command] = lines[-1][1]
+    assert "chunk_checkpoint: true" in shown["run"] and "chunk_checkpoint" not in shown["cdc_run"]
 
 
 def test_a_running_step_of_one_export_reads_its_chunk_checkpoint_into_the_heartbeat(

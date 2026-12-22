@@ -101,10 +101,10 @@ def _span(seconds: int) -> str:
     return f"{seconds // 3600} h {seconds % 3600 // 60} min"
 
 
-def chunk_text(chunks: Any, step: dict[str, Any]) -> str:
+def chunk_text(chunks: Any, step: dict[str, Any], cdc: bool = False) -> str:
     """What the chunk checkpoint adds to a heartbeat: chunks done of all, a percent of chunks (the total rows are not
     known), the rows the done chunks wrote and, once two sights give a rate, an estimate; the lack of a checkpoint is
-    said once per step (`step["unchecked"]`)."""
+    said once per step (`step["unchecked"]`), with the `chunk_checkpoint` tip unless `cdc`."""
     if not isinstance(chunks, dict):
         return ""
     if chunks.get("none") and chunks.get("written"):
@@ -115,7 +115,8 @@ def chunk_text(chunks: Any, step: dict[str, Any]) -> str:
         if step.get("unchecked"):
             return ""
         step["unchecked"] = True
-        return "; no chunk progress: rivet records none for this export, so none is shown until it ends"
+        tip = "" if cdc else ": rivet records it for a chunked export with `chunk_checkpoint: true` only"
+        return f"; no chunk progress{tip or ': rivet records none for this export'}, so none is shown until it ends"
     done, total = chunks["done"], chunks["total"]
     text = f"; chunks {done}/{total} ({100 * done // total}% of chunks), {_rows(chunks['rows'])} written by the done ones"
     if chunks.get("failed"):

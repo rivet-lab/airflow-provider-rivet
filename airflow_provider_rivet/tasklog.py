@@ -357,7 +357,7 @@ class TaskLog:
             f"{_size(int(record.get('stderr_bytes') or 0))}, last written {_duration(record.get('idle') or 0.0)} ago"
         )
         step = self.steps[-1] if self.steps else {}
-        text += chunk_text(record.get("chunks"), step)
+        text += chunk_text(record.get("chunks"), step, self.command == "cdc_run")
         if step.get("hinted") or not record.get("stderr_path"):
             return text
         step["hinted"] = True
