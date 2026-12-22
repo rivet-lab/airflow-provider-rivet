@@ -269,3 +269,67 @@ def test_a_failing_docker_command_ends_the_command_with_its_error_not_a_tracebac
     )
     with pytest.raises(SystemExit, match="Cannot connect"):
         stack.docker("ps", "-a")
+
+
+def run_main(
+    monkeypatch: pytest.MonkeyPatch, engines: str, lacking: set[str], smoke_code: int = 0, extra: tuple[str, ...] = ()
+) -> tuple[int, list[str], list[str]]:
+    started: list[str] = []
+    removed: list[str] = []
+
+    def fake_up(part: list[str], clickhouse: bool, shared: bool) -> tuple[int, dict[str, int]]:
+        if set(part) & lacking:
+            raise stack.Shortage(f"{part[0]} need at least 9999 MB")
+        started.extend(part)
+        return 0, {}
+
+    monkeypatch.setattr(stack, "problems", lambda: [])
+    monkeypatch.setattr(stack, "running_ours", lambda: set())
+    monkeypatch.setattr(stack, "bring_up", fake_up)
+    monkeypatch.setattr(stack, "smoke_env", lambda *a: {})
+    monkeypatch.setattr(stack, "run_smoke", lambda part, clickhouse, env: smoke_code)
+    monkeypatch.setattr(stack, "remove", lambda services: removed.extend(services))
+    code = stack.main(["run", "--engines", engines, "--one-by-one", *extra])
+    return code, started, removed
+
+
+def test_an_engine_that_lacks_memory_is_skipped_and_the_next_one_still_runs(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    code, started, removed = run_main(monkeypatch, "postgres,mysql,mongo", {"mysql"})
+    out = capsys.readouterr()
+    assert started == ["postgres", "mongo"]
+    assert removed == ["postgres", "postgres-cdc", "mongo", "mongo-rs"]
+    assert code == 2
+    assert "mysql: SKIPPED" in out.out and "9999 MB" in out.out
+    assert "postgres: PASS" in out.out and "mongo: PASS" in out.out
+
+
+def test_the_advice_does_not_name_the_mode_that_is_already_on(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    run_main(monkeypatch, "postgres,mysql", {"mysql"})
+    assert "ONE_BY_ONE" not in capsys.readouterr().err
+    assert "ONE_BY_ONE" in stack.advice(False)
+
+
+def test_a_failed_smoke_is_a_failure_and_outranks_a_skip(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    code, _, _ = run_main(monkeypatch, "postgres,mysql", {"mysql"}, smoke_code=1)
+    assert code == 1
+    assert "postgres: FAIL" in capsys.readouterr().out
+
+
+def test_every_engine_passing_exits_zero_and_one_alone_prints_no_summary(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    assert run_main(monkeypatch, "postgres,mongo", set())[0] == 0
+    assert "summary" in capsys.readouterr().out
+    assert run_main(monkeypatch, "postgres", set())[0] == 0
+    assert "summary" not in capsys.readouterr().out
+
+
+def test_a_single_engine_that_lacks_memory_exits_nonzero_with_its_reason(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    assert run_main(monkeypatch, "mssql", {"mssql"})[0] == 2
+    assert "need at least" in capsys.readouterr().err

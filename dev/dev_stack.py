@@ -113,6 +113,10 @@ class Container:
     service: str
 
 
+class Shortage(Exception):
+    """The engines cannot start for lack of memory or disk; the message has the numbers."""
+
+
 @dataclass(frozen=True)
 class Step:
     """What to do about one stand service: `reuse` a running one, `start` it, or stop with a `conflict`."""
@@ -483,11 +487,7 @@ def bring_up(engines: list[str], clickhouse: bool, shared: bool) -> tuple[int, d
     todo = [s.service for s in steps if s.action == "start"]
     lack = shortage(todo, docker_memory_mb(), claimed_mb(), disk_free_gb()) if todo else ""
     if lack:
-        print(
-            f"dev: not starting: {lack}\ndev: run the engines in parts (make dev ENGINES=<one>, then the next) or with ONE_BY_ONE=1",
-            file=sys.stderr,
-        )
-        return 2, {}
+        raise Shortage(lack)
     if todo:
         limits = None if shared else allocate(todo, docker_memory_mb() - claimed_mb() - HEADROOM_MB)
         start(todo, compose_env(ports, extra) if not shared else None, limits)
@@ -620,6 +620,22 @@ def remove(services: list[str]) -> None:
         print(f"dev: removed {', '.join(c.service for c in found)}", flush=True)
 
 
+def advice(one_by_one: bool) -> str:
+    """What to do about a shortage: more room for the engine alone, or the engines in parts."""
+    if one_by_one:
+        return "free memory (stop other containers) or raise Docker's, then run this engine again"
+    return "run the engines in parts (make dev ENGINES=<one>, then the next) or with ONE_BY_ONE=1"
+
+
+def summary(results: dict[str, tuple[str, str]]) -> int:
+    """Print who passed, failed or was skipped and why; 0 only when every engine passed, 1 when one failed, else 2."""
+    print("dev: summary", flush=True)
+    for engine, (outcome, detail) in results.items():
+        print(f"dev:   {engine}: {outcome}{' (' + detail + ')' if detail else ''}", flush=True)
+    outcomes = {outcome for outcome, _ in results.values()}
+    return 1 if "FAIL" in outcomes else 2 if "SKIPPED" in outcomes else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one command; the exit code."""
     args = parse(argv)
@@ -634,17 +650,29 @@ def main(argv: list[str] | None = None) -> int:
     parts = [args.engines]
     if args.command == "run":
         parts = groups(args.engines, args.clickhouse, args.shared_stand, args.one_by_one, running_ours())
-    failed = 0
+    one_by_one = len(parts) > 1 or args.one_by_one
+    results: dict[str, tuple[str, str]] = {}
     for part in parts:
-        code, ports = bring_up(part, args.clickhouse, args.shared_stand)
+        try:
+            code, ports = bring_up(part, args.clickhouse, args.shared_stand)
+        except Shortage as lack:
+            print(f"dev: not starting {', '.join(part)}: {lack}\ndev: {advice(one_by_one)}", file=sys.stderr, flush=True)
+            results.update({e: ("SKIPPED", str(lack)) for e in part})
+            continue
         if code:
             return code
         if args.command == "run":
             env = smoke_env(part, args.clickhouse, ports, args.shared_stand)
-            failed += run_smoke(part, args.clickhouse, env) != 0
+            outcome = "FAIL" if run_smoke(part, args.clickhouse, env) else "PASS"
+        else:
+            outcome = "UP"
+        results.update({e: (outcome, "") for e in part})
         if len(parts) > 1 and not args.shared_stand:
             remove(services_for(part, False))
-    return 1 if failed else 0
+    outcomes = {outcome for outcome, _ in results.values()}
+    if len(parts) > 1 or "SKIPPED" in outcomes:
+        return summary(results)
+    return 1 if "FAIL" in outcomes else 0
 
 
 if __name__ == "__main__":

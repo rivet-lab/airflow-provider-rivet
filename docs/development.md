@@ -124,7 +124,7 @@ together never exceed that room: the cap when they fit (twice the usual use; SQL
 service (SQL Server and Oracle 2.5 GB, the rest 1.25 x the usual use). So a container can only run out of its own limit, and Docker kills it, not a
 neighbour. When even the floors do not fit, nothing starts and the message gives the need, the room and the command to run in parts, and the disk (5 GB
 plus 1 GB per service) is checked the same way. When the engines asked for do not all get their usual memory, `make dev` runs them one by one (start,
-smoke, remove; `ONE_BY_ONE=1` asks for it at any time; MinIO and ClickHouse stay up between engines). A container of this project that restarts in
+smoke, remove; `ONE_BY_ONE=1` asks for it at any time; MinIO and ClickHouse stay up between engines). An engine that lacks memory is skipped with the reason and the others go on; the run ends with a summary of who passed, failed or was skipped (exit code 1 when one failed, else 2 when one was skipped). A container of this project that restarts in
 a loop or is killed for memory ends the wait at once with the reason (exit code, number of restarts, last log lines), not after 15 minutes.
 
 `SHARED=1` (`--shared-stand`) uses the stand already running on the default ports instead: a running service of the right name is reused, never
