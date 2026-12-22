@@ -28,7 +28,11 @@ import subprocess
 import sys
 import textwrap
 import tokenize
+from importlib import metadata
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mutants_cache as kept
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "airflow_provider_rivet"
@@ -153,14 +157,20 @@ def matching(names, globs: list[str]) -> list[str]:
     return [n for n in names if any(fnmatch.fnmatchcase(n, g) for g in globs)]
 
 
+def mutmut_env() -> dict[str, str]:
+    """The environment mutmut runs in: `dev/` on the path for the isolation plugin, the rivet checkout as an absolute path."""
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT / "dev"), os.environ.get("PYTHONPATH")]))}
+    if env.get("RIVET_SRC"):
+        env["RIVET_SRC"] = str((ROOT / env["RIVET_SRC"]).resolve())
+    return env
+
+
 def run_mutmut(args: list[str], label: str = "", globs: list[str] | None = None) -> subprocess.CompletedProcess:
     """`mutmut run ...` with the project's own settings (`[tool.mutmut]`, `dev/` for the isolation plugin).
 
     With `globs`, once mutmut has generated its mutants this prints how many of all of them the run covers, and
     mutmut's progress `done/total` (total = every mutant of the package) is shown against that number instead."""
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT / "dev"), os.environ.get("PYTHONPATH")]))}
-    if env.get("RIVET_SRC"):  # mutmut's workers do not run in this directory: a relative checkout path would miss
-        env["RIVET_SRC"] = str((ROOT / env["RIVET_SRC"]).resolve())
+    env = mutmut_env()
     children = os.environ.get("MUTANTS_MAX_CHILDREN")
     argv = [*MUTMUT, "run", *(["--max-children", children] if children else []), *args]
     print("+", " ".join(argv), flush=True)
@@ -298,8 +308,7 @@ create_mutants(os.cpu_count() or 2)
 def generate_mutants() -> None:
     """Write mutmut's mutants (`mutants/`) without running a test: the step `mutmut run` starts with, so a mutant's line is
     known before any is run."""
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT / "dev"), os.environ.get("PYTHONPATH")]))}
-    subprocess.run([sys.executable, "-c", GENERATE], cwd=ROOT, env=env, check=True, capture_output=True)
+    subprocess.run([sys.executable, "-c", GENERATE], cwd=ROOT, env=mutmut_env(), check=True, capture_output=True)
 
 
 def on_changed_lines(globs: list[str], changed: dict[str, set[int]]) -> list[str]:
@@ -314,6 +323,64 @@ def on_changed_lines(globs: list[str], changed: dict[str, set[int]]) -> list[str
 def of_shard(names: list[str], shard: int | None) -> list[str]:
     """The mutants whose number ends in the shard's digit."""
     return names if shard is None else [n for n in names if n.rpartition("__mutmut_")[2].endswith(str(shard))]
+
+
+def covering_tests(names: list[str]) -> dict[str, set[str]] | None:
+    """{mutmut's function name: the tests that run it} for the functions of the mutants, as mutmut measures them (it writes
+    `mutants/mutmut-stats.json`); `None` when the measure fails."""
+    done = subprocess.run([*MUTMUT, "print-time-estimates", *names], cwd=ROOT, env=mutmut_env(), capture_output=True, text=True)
+    stats = ROOT / "mutants" / "mutmut-stats.json"
+    if done.returncode != 0 or not stats.is_file():
+        return None
+    by_function = json.loads(stats.read_text())["tests_by_mangled_function_name"]
+    wanted = {n.rpartition("__mutmut_")[0] for n in names}
+    return {f: {t.removeprefix("mutants/") for t in tests} for f, tests in by_function.items() if f in wanted}
+
+
+def now_of(names: list[str], covering: dict[str, set[str]], cache: dict) -> dict:
+    """What the cache is judged against: the print of every function, of every test that runs one of the mutants or is
+    in the cache, and the mutated function of each mutant."""
+    tests = {t for ts in covering.values() for t in ts} | set(cache["tests"])
+    source = {}
+    for name in names:
+        copies = mutant_copies(name)
+        source[name] = kept.digest(*(copies[3] or [])) if copies else "?"
+    return {
+        "functions": kept.function_prints(ROOT, PACKAGE, package_functions),
+        "tests": {t: kept.print_of_test(ROOT, t) for t in sorted(tests)},
+        "source": source,
+    }
+
+
+def versions() -> dict[str, str]:
+    """The interpreter and mutmut the run is made with."""
+    return {"python": sys.version, "mutmut": metadata.version("mutmut")}
+
+
+def reuse(names: list[str], file: Path | None) -> tuple[list[str], list[str], dict | None]:
+    """(the mutants a previous run of this pull request killed and nothing since has put back in doubt, those to run, what to
+    save); prints how many of each and why the others run again. Without a cache file, or when the tests cannot be measured,
+    every mutant runs."""
+    if file is None:
+        return [], names, None
+    cache, why = kept.load(file)
+    covering = covering_tests(names)
+    if covering is None:
+        print("mutation gate: cache: the tests could not be measured, every mutant runs", flush=True)
+        return [], names, None
+    env = kept.environment(ROOT, PACKAGE, versions())
+    differ = sorted(k for k in env.keys() | cache["environment"].keys() if env.get(k) != cache["environment"].get(k))
+    now = now_of(names, covering, cache)
+    reused, rerun, reasons = kept.split(names, cache, now, not differ)
+    note = why or (f"the environment changed ({', '.join(differ)})" if differ else "")
+    print(
+        f"mutation gate: cache: {len(reused)} of {len(names)} mutants kept from the previous run, {len(rerun)} run"
+        + (f" ({note})" if note else ""),
+        flush=True,
+    )
+    for reason, count in sorted(reasons.items(), key=lambda item: -item[1]):
+        print(f"mutation gate: cache:   {count} run again: {reason}", flush=True)
+    return reused, rerun, {"now": now, "covering": covering, "env": env}
 
 
 def gate_pr(base: str, shard: int | None) -> int:
@@ -338,14 +405,21 @@ def gate_pr(base: str, shard: int | None) -> int:
         return 0
     print("mutation gate: functions to mutate:\n  " + "\n  ".join(globs), flush=True)
     label = "PR" if shard is None else f"shard {shard}"
-    done = run_mutmut(names, label, names)
-    if done.returncode != 0:
-        if "nothing matches" in done.stdout:
-            print("mutation gate: the selected functions have no mutants in this shard")
-            return 0
-        print(f"mutation gate: mutmut run exited {done.returncode}")
-        return 1
-    left, _, _ = tally(names, label)
+    cache_file = Path(path) if (path := os.environ.get("MUTANTS_CACHE")) else None
+    reused, to_run, snapshot = reuse(names, cache_file)
+    left: dict[str, str] = {}
+    if to_run:
+        done = run_mutmut(to_run, label, to_run)
+        if done.returncode != 0:
+            if "nothing matches" in done.stdout:
+                print("mutation gate: the selected functions have no mutants in this shard")
+                return 0
+            print(f"mutation gate: mutmut run exited {done.returncode}")
+            return 1
+        left, _, _ = tally(to_run, label)
+    if snapshot is not None and cache_file is not None:
+        killed = sorted(reused + [n for n in to_run if n not in left])
+        kept.save(cache_file, kept.remember(killed, snapshot["now"], snapshot["covering"], snapshot["env"]))
     where = {name: mutated_line(name) for name in left}
     red = sorted(n for n, at in where.items() if at is None or at[1] in changed.get(at[0], set()))
     if red:

@@ -8,3 +8,4 @@ build/
 mutants/
 book/
 .hypothesis/
+.mutants-cache/

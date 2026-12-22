@@ -72,6 +72,19 @@ line, a fix hint). A test of the exact words tests the wording, not the behaviou
 a status, a flag), a changed argument, operator or condition still has to be killed. The full run and its ratchet are
 unchanged.
 
+A later run of the same pull request does not run again a mutant an earlier run killed (`dev/mutants_cache.py`; the
+cache is per pull request and shard, in the Actions cache, which another pull request cannot read). A kill stands only while all of these hold: the function and the mutation
+are the same; every test that ran the mutant is the same test (its code, its parameters, what it uses in its file, the
+statements of its file that run on their own, `conftest.py` and the helper files next to the tests), and none is gone; every
+package function those tests call is the same; and so are the package outside its functions' bodies, its data files,
+`uv.lock`, the Python and mutmut versions, the rivet pin, `pyproject.toml`, the docs, gate and example files and the
+`dev/` scripts. A test added since cannot bring a killed mutant back, so adding tests keeps the cache. A survivor, a
+timeout and anything unfinished run every time; a missing, unreadable or foreign cache is a full run. The log says how many
+mutants were kept and, for each reason, how many ran again. Residual risk: a test that depends on something outside
+those files (a service, the clock, the environment) can change its verdict without any of them changing; the full run
+on demand (`workflow_dispatch`) stays the check, and deleting the pull request's caches (`gh cache delete`) forces a
+full run of the next push.
+
 There is no full run on push to main and no nightly run. Every run is split into ten shards (the mutants
 whose number ends in 0 … 9). At most five shards run at a time across all pull requests and full runs, so that they
 leave runners to other jobs: each shard waits for one of five concurrency groups (`mutation-slot-0` … `4`), and
