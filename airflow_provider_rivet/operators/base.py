@@ -73,7 +73,7 @@ class _RivetTask(BaseOperator):
     ui_color = "#e8f0fe"
     _tasklog: TaskLog
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         *,
         config: str,

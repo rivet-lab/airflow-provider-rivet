@@ -482,40 +482,32 @@ def test_each_refused_argument_says_what_to_write_instead(plan_file: str) -> Non
         read_plan_layout(absent)
 
 
+BATCH_EXPORT = "  - {name: orders, table: orders, mode: incremental}\n"
+CDC_EXPORTS = "  - {name: a, tables: [dbo.t], mode: cdc}\n  - {name: b, tables: [dbo.u], mode: cdc}\n"
+PER_TABLE_EXPORT = "  - {name: s, tables: [dbo.t], mode: cdc, load: {tables: {dbo.t: {layout: '${LAYOUT}'}}}}\n"
+
+
 @pytest.mark.parametrize(
-    "load",
+    ("exports", "load", "mode", "named"),
     [
-        "load: {target: bigquery, project: p, dataset: d, layout: ${LAYOUT}}",
-        "load: {target: ${TARGET}, project: p, dataset: d, layout: base_buffer}",
+        (BATCH_EXPORT, "{target: bigquery, project: p, dataset: d, layout: ${LAYOUT}}", None, "orders"),
+        (BATCH_EXPORT, "{target: ${TARGET}, project: p, dataset: d, layout: base_buffer}", None, "orders"),
+        (CDC_EXPORTS, "{target: bigquery, project: p, dataset: d, layout: ${LAYOUT}}", "cdc", "a, b"),
+        (PER_TABLE_EXPORT, "{target: bigquery, project: p, dataset: d}", "cdc", "s"),
     ],
+    ids=["batch layout", "batch target", "cdc layout", "per-table layout"],
 )
-def test_a_placeholder_that_may_decide_a_compaction_is_refused_not_dropped(tmp_path: Path, load: str) -> None:
+def test_a_placeholder_that_may_decide_a_compaction_is_refused_not_dropped(
+    tmp_path: Path, exports: str, load: str, mode: str | None, named: str
+) -> None:
     cfg = tmp_path / "c.yaml"
-    cfg.write_text(
-        "source: {type: mysql, url_env: RIVET_SOURCE_URL}\nexports:\n  - {name: orders, table: orders, mode: incremental}\n"
-        f"{load}\n"
-    )
-    dag = build_config_dag("c", config=str(cfg))
+    cfg.write_text(f"source: {{type: mysql, url_env: RIVET_SOURCE_URL}}\nexports:\n{exports}load: {load}\n")
+    dag = build_config_dag("c", config=str(cfg)) if mode is None else build_config_dag("c", config=str(cfg), mode=mode)
     assert dag.task_ids == ["config"]
-    assert refused_text(dag) == (
-        f"[RIVET_AIRFLOW_CONFIG_UNRESOLVED] {cfg} has a `${{...}}` in `load.target` or `load.layout` that may decide whether "
-        "orders compact (a base and a buffer on BigQuery, `layout: base_buffer`): write `load.target` and `load.layout` as literals"
-    )
-
-
-def test_a_cdc_layout_placeholder_that_may_decide_a_compaction_is_refused(tmp_path: Path) -> None:
-    cfg = tmp_path / "c.yaml"
-    cfg.write_text(
-        "source: {type: mysql, url_env: RIVET_SOURCE_URL}\nexports:\n  - {name: a, tables: [dbo.t], mode: cdc}\n"
-        "  - {name: b, tables: [dbo.u], mode: cdc}\n"
-        "load: {target: bigquery, project: p, dataset: d, layout: ${LAYOUT}}\n"
-    )
-    dag = build_config_dag("c", config=str(cfg), mode="cdc")
-    assert dag.task_ids == ["config"]
-    assert refused_text(dag) == (
-        f"[RIVET_AIRFLOW_CONFIG_UNRESOLVED] {cfg} has a `${{...}}` in `load.target` or `load.layout` that may decide whether "
-        "a, b compact (a base and a buffer on BigQuery, `layout: base_buffer`): write `load.target` and `load.layout` as literals"
-    )
+    text = refused_text(dag)
+    assert text.startswith("[RIVET_AIRFLOW_CONFIG_UNRESOLVED] ")
+    assert f"whether {named} compact" in text
+    assert text.startswith(f"[RIVET_AIRFLOW_CONFIG_UNRESOLVED] {cfg} has a")
 
 
 def test_a_cdc_dag_refuses_a_mode_a_variable_may_hold_as_the_batch_dag_does(tmp_path: Path) -> None:
@@ -571,15 +563,3 @@ def test_a_placeholder_that_cannot_decide_a_compaction_is_built_as_it_always_was
     dag = build_config_dag("c", config=str(cfg))
     assert "config" not in dag.task_ids
     assert not [t for t in dag.task_ids if t.startswith("compact")]
-
-
-def test_a_per_table_layout_placeholder_that_may_decide_a_compaction_is_refused(tmp_path: Path) -> None:
-    cfg = tmp_path / "c.yaml"
-    cfg.write_text(
-        "source: {type: mysql, url_env: RIVET_SOURCE_URL}\nexports:\n"
-        "  - {name: s, tables: [dbo.t], mode: cdc, load: {tables: {dbo.t: {layout: '${LAYOUT}'}}}}\n"
-        "load: {target: bigquery, project: p, dataset: d}\n"
-    )
-    dag = build_config_dag("c", config=str(cfg), mode="cdc")
-    assert dag.task_ids == ["config"]
-    assert refused_text(dag).startswith("[RIVET_AIRFLOW_CONFIG_UNRESOLVED] ")

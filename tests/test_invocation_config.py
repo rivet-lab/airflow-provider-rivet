@@ -21,7 +21,7 @@ def copy(tmp_path: Path, exports: list, touched: str | None = None) -> Path:
     folder = tmp_path / "copies"
     folder.mkdir(exist_ok=True)
     config = tmp_path / "src" / "rivet.yaml"
-    queryfiles._copy_query_files({"exports": exports}, config, config, folder, touched)
+    queryfiles.copy_query_files({"exports": exports}, config, config, folder, touched)
     return folder
 
 
@@ -34,7 +34,7 @@ def src(tmp_path: Path) -> Path:
 
 
 def test_entries_without_a_query_file_or_not_objects_are_skipped_and_the_rest_copied(tmp_path: Path, src: Path) -> None:
-    """_copy_query_files 15/20/48: a non-object entry, an export without `query_file` and one whose file is missing
+    """copy_query_files 15/20/48: a non-object entry, an export without `query_file` and one whose file is missing
     but is not this task's export come first; the later exports' files are still copied."""
     exports = [
         "junk",
@@ -54,7 +54,7 @@ def refusal(tmp_path: Path, exports: list, touched: str | None = None) -> str:
 
 
 def test_each_query_file_refusal_says_what_is_wrong(tmp_path: Path, src: Path) -> None:
-    """_copy_query_files 40-42/45-47/50-52."""
+    """copy_query_files 40-42/45-47/50-52."""
     source = src / "rivet.yaml"
     head = f"[RIVET_AIRFLOW_QUERY_FILE] export `e` of {source}: query_file"
     assert refusal(tmp_path, [{"name": "e", "query_file": "../x.sql"}]) == (
@@ -71,7 +71,7 @@ def test_each_query_file_refusal_says_what_is_wrong(tmp_path: Path, src: Path) -
 
 
 def test_a_query_file_path_another_config_directory_claimed_is_refused(tmp_path: Path, src: Path) -> None:
-    """_copy_query_files 61: the owners file names another directory for this relative path."""
+    """copy_query_files 61: the owners file names another directory for this relative path."""
     folder = tmp_path / "copies"
     folder.mkdir()
     (folder / queryfiles.QUERY_OWNERS).write_text(json.dumps({"sql/a.sql": "/elsewhere"}))
@@ -84,7 +84,7 @@ def test_a_query_file_path_another_config_directory_claimed_is_refused(tmp_path:
 
 
 def test_the_owners_file_is_written_with_sorted_keys(tmp_path: Path, src: Path) -> None:
-    """_copy_query_files 83/85/86: claimed in config order b, a; written sorted."""
+    """copy_query_files 83/85/86: claimed in config order b, a; written sorted."""
     folder = copy(tmp_path, [{"name": "b", "query_file": "sql/b.sql"}, {"name": "a", "query_file": "sql/a.sql"}])
     owners = {"sql/a.sql": str(src), "sql/b.sql": str(src)}
     assert (folder / queryfiles.QUERY_OWNERS).read_text() == json.dumps(owners, sort_keys=True)
@@ -139,13 +139,13 @@ def test_a_campaign_whose_waves_are_empty_is_refused() -> None:
 
 
 def test_a_sealed_plan_of_another_export_is_refused_and_says_so(tmp_path: Path) -> None:
-    """_refuse_foreign_artifact 29-31."""
+    """refuse_foreign_artifact 29-31."""
     config = tmp_path / "rivet.yaml"
     config.write_text("")
     artifact = tmp_path / "p.json"
     artifact.write_text(json.dumps({"export_name": "users", "config_path": str(config)}))
     with pytest.raises(PreflightRefusal) as refused:
-        plans._refuse_foreign_artifact(artifact, "orders", str(config))
+        plans.refuse_foreign_artifact(artifact, "orders", str(config))
     assert str(refused.value) == (
         f"[RIVET_AIRFLOW_PLAN_ARTIFACT_FOREIGN] the sealed plan artifact {artifact} records export `users` of config "
         f"`{config}`, and this task applies export `orders` of config `{config}`: applying it would extract something "

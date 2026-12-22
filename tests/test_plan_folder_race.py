@@ -19,7 +19,7 @@ from airflow_provider_rivet.operators import RivetApplyOperator, RivetRunOperato
 def test_a_sibling_task_ending_while_an_apply_is_about_to_plan_leaves_its_plan_folder(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_prune_stale: a task of the same DAG run closes between `_apply` creating `plans/<run>/` and `rivet plan` writing
+    """prune_stale: a task of the same DAG run closes between `_apply` creating `plans/<run>/` and `rivet plan` writing
     into it. Unfixed, the sibling's close removed the empty folder and the apply failed for good ('output unwritable')."""
     real = session.spawn
     seen: dict[str, Any] = {}

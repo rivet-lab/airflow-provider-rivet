@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any
 
 import pytest
 from airflow.exceptions import AirflowException, AirflowFailException
-from conftest import FakeTI, Rig
+from conftest import FakeTI, Rig, raising
 from test_refusal_codes import PACKAGE_CODES
 from test_slack_alerts import posted_for
 
@@ -30,21 +29,12 @@ class _TaskLog:
     debug = info = warning = error = record
 
 
-def _raising(exc: Exception) -> Callable[..., Any]:
-    """An `invoke` that raises before any rivet process starts."""
-
-    def invoke(*_: Any) -> Any:
-        raise exc
-
-    return invoke
-
-
 @pytest.mark.parametrize("code", PACKAGE_CODES)
 def test_a_refusal_before_rivet_is_on_every_surface(rig: Rig, monkeypatch: pytest.MonkeyPatch, code: str) -> None:
     """A refusal made before rivet starts: a final exception, the XCom payload, a task-log block and the Slack text."""
     refusal = PreflightRefusal(code, "refused for the surface test")
     lines = _TaskLog()
-    monkeypatch.setattr(operators.run, "invoke", _raising(refusal))
+    monkeypatch.setattr(operators.run, "invoke", raising(refusal))
     monkeypatch.setattr(RivetBaseOperator, "log", property(lambda self: lines))
     exc, ti = rig.run(rig.operator(RivetApplyOperator, export="orders"))
     assert type(exc) is AirflowFailException and str(exc) == str(refusal)

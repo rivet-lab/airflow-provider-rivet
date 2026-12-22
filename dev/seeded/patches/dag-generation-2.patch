@@ -1,18 +1,17 @@
-diff --git a/airflow_provider_rivet/dags.py b/airflow_provider_rivet/dags.py
-index 18f63e8..2875c0f 100644
---- a/airflow_provider_rivet/dags.py
-+++ b/airflow_provider_rivet/dags.py
-@@ -556,9 +556,6 @@ def _dag_of_config(dag_id: str, as_cdc: bool, doc: Mapping[str, Any], unit: _Uni
-                 f"{config} has an export named `{WATCHER_ID}` beside other CDC streams: its group would take the id of the "
-                 "DAG's watcher task; rename the export",
-             )
--        unresolved = [name_of(e) for e in cdc if any(placeholder_decides_compaction(doc, e, t) for t in tables_of(e))]
--        if unresolved:
--            raise ConfigRefusal(*_unresolved_compaction(config, unresolved))
-         return _cdc_dag(dag_id, streams, bool(doc.get("load")), unit)
-     maybe = [
-         name_of(e) if mode_of(e) == "cdc" else f"{name_of(e)}: `{mode_of(e)}` may be cdc"
-@@ -573,9 +570,6 @@ def _dag_of_config(dag_id: str, as_cdc: bool, doc: Mapping[str, Any], unit: _Uni
+diff --git a/airflow_provider_rivet/dags/config.py b/airflow_provider_rivet/dags/config.py
+--- a/airflow_provider_rivet/dags/config.py
++++ b/airflow_provider_rivet/dags/config.py
+@@ -108,9 +108,6 @@ def _cdc_streams(config: Path, doc: Mapping[str, Any], exports: Sequence[Any]) -
+             f"{config} has an export named `{WATCHER_ID}` beside other CDC streams: its group would take the id of the "
+             "DAG's watcher task; rename the export",
+         )
+-    unresolved = [name_of(e) for e in cdc if any(placeholder_decides_compaction(doc, e, t) for t in tables_of(e))]
+-    if unresolved:
+-        raise ConfigRefusal(*_unresolved_compaction(config, unresolved))
+     return streams
+ 
+ 
+@@ -130,9 +127,6 @@ def _batch_exports(config: Path, doc: Mapping[str, Any], exports: Sequence[Any])
              "CDC and a batch DAG needs two names, or a `config_dir` and a `state_root` per mode: build the batch DAG "
              "from its own",
          )

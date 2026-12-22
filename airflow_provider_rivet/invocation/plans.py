@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import time
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from .. import _yaml
 from ..codes import Code
@@ -15,15 +15,12 @@ from ..fsutil import (
     CRASHED,
     PLANS,
     STALE_AFTER,
-    _idle_folders,
+    idle_folders,
     remove_stale,
+    same_file,
 )
-from ..preflight import PreflightRefusal
-from ..reading import _json_of
-
-if TYPE_CHECKING:
-    from .session import _Session
-
+from ..jsonio import read_json
+from ..refusal import PreflightRefusal
 
 PLAN_ERRORS = (ValueError, KeyError, IndexError, TypeError, AttributeError)
 
@@ -54,7 +51,7 @@ def plan_layout(plan: Any) -> list[dict[str, Any]]:
     return layout
 
 
-def _prune_stale(work: Path, now: float | None = None) -> None:
+def prune_stale(work: Path, now: float | None = None) -> None:
     """Remove expired plan artifacts and crashed ledgers untouched for STALE_AFTER, and the run folders left empty (D33).
 
     A run folder is removed only when it was itself untouched for STALE_AFTER before this pass: a task creates the
@@ -68,9 +65,9 @@ def _prune_stale(work: Path, now: float | None = None) -> None:
             files = [p for p in (work / kind).rglob("*") if p.is_file() and p.stat().st_mtime < cutoff]
         except OSError:
             continue
-        idle = _idle_folders(work / kind, cutoff) if kind == PLANS else []
+        idle = idle_folders(work / kind, cutoff) if kind == PLANS else []
         for path in files:
-            if _unexpired(path) if kind == PLANS else not isinstance(_read_json(path), list):
+            if unexpired(path) if kind == PLANS else not isinstance(read_json(path), list):
                 continue
             path.unlink(missing_ok=True)  # pragma: no mutate - just listed; gone only if a parallel task removed it
         for folder in idle:
@@ -80,18 +77,9 @@ def _prune_stale(work: Path, now: float | None = None) -> None:
                 pass
 
 
-def _read_json(path: Path) -> Any:
-    """Parse a JSON file rivet wrote, `None` when it is absent or not JSON."""
-    try:
-        raw = path.read_bytes()
-    except OSError:
-        return None
-    return _json_of(raw)
-
-
-def _unexpired(artifact: Path) -> bool:
+def unexpired(artifact: Path) -> bool:
     """True when a sealed plan artifact exists and its `expires_at` is still ahead."""
-    doc = _read_json(artifact)
+    doc = read_json(artifact)
     try:
         expires = datetime.fromisoformat(str(doc["expires_at"]))
     except (TypeError, KeyError, ValueError):
@@ -101,11 +89,11 @@ def _unexpired(artifact: Path) -> bool:
     return expires > datetime.now(UTC)
 
 
-def _plan_inputs(s: _Session, export: str) -> str:
+def plan_inputs(config_path: str, config: Mapping[str, Any], export: str) -> str:
     """16 hex digits over what a plan of this export is made from: the config's path, its bytes, the export's query file."""
-    source = Path(s.req.config).resolve()
+    source = Path(config_path).resolve()
     parts = [str(source).encode(), source.read_bytes()]
-    for entry in s.pf.config.get("exports") or []:
+    for entry in config.get("exports") or []:
         if isinstance(entry, dict) and _yaml.text_of(entry.get("name")) == export and entry.get("query_file"):
             try:
                 parts.append((source.parent / str(entry["query_file"])).read_bytes())
@@ -117,21 +105,13 @@ def _plan_inputs(s: _Session, export: str) -> str:
     return digest.hexdigest()[:16]
 
 
-def _same_file(recorded: str, given: str) -> bool:
-    """True when two spellings name one existing file, whatever their case, Unicode form or symlinks; False when either is gone."""
-    try:
-        return os.path.samefile(recorded, given)
-    except (OSError, ValueError):
-        return False
-
-
-def _refuse_foreign_artifact(artifact: Path, export: str, config: str) -> None:
+def refuse_foreign_artifact(artifact: Path, export: str, config: str) -> None:
     """Refuse a plan object that does not record this task's export and config, expired or not; the file is left alone."""
-    doc = _read_json(artifact)
+    doc = read_json(artifact)
     if not isinstance(doc, dict):
         return
     named, planned = doc.get("export_name"), doc.get("config_path")
-    same_config = isinstance(planned, str) and _same_file(planned, config)
+    same_config = isinstance(planned, str) and same_file(planned, config)
     if named != export or not same_config:
         raise PreflightRefusal(
             Code.PLAN_ARTIFACT_FOREIGN,

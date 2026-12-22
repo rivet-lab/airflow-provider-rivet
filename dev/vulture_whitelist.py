@@ -8,7 +8,7 @@ build_config_dag  # 2026-11-02: public DAG builder (docs/dag-builders.md)
 build_dags_from_file  # 2026-11-05: public DAG builder (docs/dags-from-file.md)
 cloud_environment  # 2026-11-02: public helper, asserted by tests/test_connections.py; no product caller
 DEGRADATIONS  # 2026-11-02: the degradation vocabulary; tests/test_contract.py holds it to docs/capabilities.md
-retries  # 2026-11-02: Airflow 3 reads the watcher's retries attribute; set to 0 on purpose (dags.py)
+retries  # 2026-11-02: Airflow 3 reads the watcher's retries attribute; set to 0 on purpose (dags/common.py)
 template_fields  # 2026-11-02: Airflow operator attribute, read by Airflow's templating
 ui_color  # 2026-11-02: Airflow operator attribute, read by the Airflow UI
 on_kill  # 2026-11-02: Airflow calls it when a task is killed

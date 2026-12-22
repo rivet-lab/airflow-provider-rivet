@@ -28,7 +28,7 @@ from typing import Any
 
 import duckdb
 
-from . import dagspec, warehouse
+from . import dagspec, oracle, warehouse
 from .sources import MYSQL
 from .stand import sh, state_conn_id, state_db
 
@@ -103,14 +103,8 @@ def run_problems(
 ) -> list[str]:
     """The stream's run and every task of it succeeded, and its run moved exactly `rows` rows (the changes made since the
     run before: fewer is a gap, more a duplicate); `rows` None: not counted (the baseline)."""
-    problems = [] if state == "success" else [f"run {state}"]
-    bad = {t: i.get("state") for t, i in tasks.items() if i.get("state") not in ("success", "skipped")}
-    if bad or not tasks:
-        problems.append(f"tasks {bad or 'none'}")
-    error = (payload or {}).get("error") or {}
-    if error:
-        problems.append(f"rivet stopped [{error.get('code')}] exit {(payload or {}).get('exit_status')}")
-    elif rows is not None:
+    problems = oracle.run_problems(state, tasks, payload)
+    if rows is not None and not (payload or {}).get("error"):
         moved = sum(u["rows"] for u in (payload or {}).get("units") or [] if type(u.get("rows")) is int)
         if moved != rows:
             kind = "a gap" if moved < rows else "a duplicate"
@@ -340,9 +334,7 @@ class Migration:
             con.execute(f"ATTACH '{dsn}' AS src (TYPE mysql, READ_ONLY)")
             out = {}
             for table, cols in TABLES.items():
-                cur = con.execute(f"SELECT {', '.join(cols)} FROM src.{table}")
-                names = [d[0] for d in cur.description]
-                out[table] = [dict(zip(names, row, strict=True)) for row in cur.fetchall()]
+                out[table] = oracle.table_rows(con, f"src.{table}", cols)
             return out
         finally:
             con.close()
@@ -611,10 +603,7 @@ class Migration:
                 print(f"MIGRATE batch {step} {t} failed: {json.dumps(p.get('error'))} units {p.get('units')}", flush=True)
             except Exception as exc:  # the log says why there is none
                 print(f"MIGRATE batch {step} {t} failed, no XCom: {exc}", flush=True)
-        problems = [] if state == "success" else [f"run {state}"]
-        bad = {t: i.get("state") for t, i in tasks.items() if i.get("state") not in ("success", "skipped")}
-        if bad or not tasks:
-            problems.append(f"tasks {bad or 'none'}")
+        problems = oracle.run_problems(state, tasks, None)
         if rows is not None and total != rows:
             problems.append(f"the extracts moved {total} row(s), the source changed {rows}")
         family = "wayback" if step == "back" else "migrate"

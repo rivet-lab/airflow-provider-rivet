@@ -1,8 +1,8 @@
-diff --git a/airflow_provider_rivet/connections.py b/airflow_provider_rivet/connections.py
-index e1b07a0..136d77d 100644
---- a/airflow_provider_rivet/connections.py
-+++ b/airflow_provider_rivet/connections.py
-@@ -119,12 +119,6 @@ def url_host(conn: Any) -> str:
+diff --git a/airflow_provider_rivet/connections/url.py b/airflow_provider_rivet/connections/url.py
+index b7a95de..434e221 100644
+--- a/airflow_provider_rivet/connections/url.py
++++ b/airflow_provider_rivet/connections/url.py
+@@ -34,12 +34,6 @@ def url_host(conn: Any) -> str:
                  f"connection `{getattr(conn, 'conn_id', '?')}` has host `{host}`, which holds a `:` but is no IPv6 address, "
                  "and a port as well; put the port in the port field only",
              ) from None
@@ -14,4 +14,4 @@ index e1b07a0..136d77d 100644
 -            ) from None
          return host
      if percent:
-         zone = _quote(unquote(zone[2:] if bracketed and zone.startswith("25") else zone))
+         zone = quote(unquote(zone[2:] if bracketed and zone.startswith("25") else zone))

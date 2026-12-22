@@ -21,6 +21,7 @@ from ..connections import (
 )
 from ..events import Event
 from ..exports import checkpoints
+from ..fsutil import stat_of
 from ..invocation import (
     Outcome,
     Request,
@@ -30,7 +31,8 @@ from ..invocation import (
     worker_environment,
 )
 from ..locks import Busy
-from ..preflight import STATE_URL_ENV, PreflightRefusal, _stat, read_config
+from ..preflight import STATE_URL_ENV, read_config
+from ..refusal import PreflightRefusal
 from ..result import BUSY, error_text, unstarted
 from .base import XCOM_KEY, _RivetTask
 
@@ -68,7 +70,7 @@ class RivetBaseOperator(_RivetTask):
         "cwd",
     )
 
-    def __init__(
+    def __init__(  # noqa: PLR0913
         self,
         *,
         config: str,
@@ -113,19 +115,24 @@ class RivetBaseOperator(_RivetTask):
         self.export = export
         self.table = table
         self.plan_file = plan_file
-        settings = RunSettings(
-            deployment=deployment,
-            extra_args=extra_args,
-            lock_wait=lock_wait,
-            rivet_notifications=rivet_notifications,
-            crashed_retries=crashed_retries,
-            stderr_dir=stderr_dir,
-            stream_stderr=stream_stderr,
-            progress_every=progress_every,
-            log_keep=log_keep,
-            cwd=cwd,
-            single_host=single_host,
+        self._keep_settings(
+            RunSettings(
+                deployment=deployment,
+                extra_args=extra_args,
+                lock_wait=lock_wait,
+                rivet_notifications=rivet_notifications,
+                crashed_retries=crashed_retries,
+                stderr_dir=stderr_dir,
+                stream_stderr=stream_stderr,
+                progress_every=progress_every,
+                log_keep=log_keep,
+                cwd=cwd,
+                single_host=single_host,
+            )
         )
+
+    def _keep_settings(self, settings: RunSettings) -> None:
+        """Keep the settings of the invocation as the attributes the operator and its templates read."""
         self.deployment = settings.deployment
         self.extra_args = settings.extra_args
         self.lock_wait = settings.lock_wait
@@ -302,7 +309,7 @@ class RivetCdcRunOperator(RivetBaseOperator):
             if not self._table_count(conn, "export_state"):
                 return
             evidence = f"the Connection's own database `{own}` holds rivet's state (`export_state`)"
-        elif (held := _stat(checkpoint)) is not None and stat.S_ISREG(held.st_mode) and held.st_size:
+        elif (held := stat_of(checkpoint)) is not None and stat.S_ISREG(held.st_mode) and held.st_size:
             evidence = f"the stream's checkpoint {checkpoint} exists"
         else:
             return

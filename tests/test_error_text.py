@@ -12,20 +12,6 @@ from test_slack_alerts import posted
 
 from airflow_provider_rivet.result import ERROR_TEXT_LIMIT, ErrorObject, error_text
 
-PLANTED = "hunter2-planted-by-a-connection"
-
-
-@pytest.fixture
-def planted() -> str:
-    """A value registered with Airflow's secrets masker, as a Connection's password is when a task reads it."""
-    try:
-        from airflow.sdk.log import mask_secret
-    except ImportError:
-        from airflow.utils.log.secrets_masker import mask_secret
-    mask_secret(PLANTED)
-    return PLANTED
-
-
 # --- error_text -----------------------------------------------------------------------------------------------------
 
 

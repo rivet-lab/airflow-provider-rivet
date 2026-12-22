@@ -12,20 +12,24 @@ from ..codes import Code
 from ..events import Event
 from ..fsutil import (
     PLANS,
-    _private_dir,
-    _tighten,
+    private_dir,
+    publish,
     remove_stale,
+    stat_of,
+    tighten,
 )
-from ..locks import _export_lock
+from ..jsonio import read_json
+from ..locks import export_lock
 from ..names import path_name
-from ..preflight import PreflightRefusal, _stat, run_preflight
+from ..preflight import run_preflight
+from ..refusal import PreflightRefusal
 from ..result import ErrorObject, UnitResult
 from .model import Emit, Outcome, Request
-from .plans import PLAN_ERRORS, _plan_inputs, _read_json, _refuse_foreign_artifact, _unexpired, plan_layout
-from .session import _Session
+from .plans import PLAN_ERRORS, plan_inputs, plan_layout, refuse_foreign_artifact, unexpired
+from .session import Session
 
 
-def _run(s: _Session) -> Outcome:
+def _run(s: Session) -> Outcome:
     """`rivet run`, for one export or the whole config."""
     cfg = s.config_for()
     summary = s.work / f"{s.name}.summary.json"
@@ -37,32 +41,32 @@ def _run(s: _Session) -> Outcome:
     return s.outcome(step, s.read.run_units(step, doc, error, s.req.export), error)
 
 
-def _apply(s: _Session) -> Outcome:
+def _apply(s: Session) -> Outcome:
     """`rivet plan -e X -o artifact` when no unexpired artifact exists, then `rivet apply artifact`.
 
     One sealed plan per try series (Airflow's `max_tries`, which a clear moves): a retry replays it, a clear after a
     success plans again instead of replaying a snapshot the successful apply already moved the cursor past (D04). The
-    run folder is touched on every use, so `_prune_stale` leaves it. rivet >= 0.32 answers a replay of a plan it already
+    run folder is touched on every use, so `prune_stale` leaves it. rivet >= 0.32 answers a replay of a plan it already
     applied with the run that applied it (an earlier try's result lost to a dead task process); an incremental plan
     replays as an empty run of its moved cursor."""
     export = s.req.export or ""
     cfg = s.config_for()
     series = () if s.req.series is None else (f"s{int(s.req.series)}",)
-    name = path_name(export, s.req.label[2], *series, _plan_inputs(s, export))
-    folder = _private_dir(s.work, PLANS, s.run)
+    name = path_name(export, s.req.label[2], *series, plan_inputs(s.req.config, s.pf.config, export))
+    folder = private_dir(s.work, PLANS, s.run)
     os.utime(folder)
     artifact = folder / f"{name}.json"
-    _refuse_foreign_artifact(artifact, export, cfg)
-    if not _unexpired(artifact):
+    refuse_foreign_artifact(artifact, export, cfg)
+    if not unexpired(artifact):
         plan_argv = [s.pf.binary, "plan", "--config", cfg, "--export", export, "--format", "json"]
         plan_argv += ["--output", str(artifact), "--json-errors"]
         planned = s.step("plan", plan_argv)
         error = s.read.classify(planned)
         if error is not None:
             return s.outcome(planned, [UnitResult(export, status="failed", error=error)], error)
-        _refuse_foreign_artifact(artifact, export, cfg)
-        _tighten(artifact)
-        sealed = _read_json(artifact)
+        refuse_foreign_artifact(artifact, export, cfg)
+        tighten(artifact)
+        sealed = read_json(artifact)
         s.emit(
             {
                 "event": Event.PLAN_SEALED,
@@ -80,12 +84,12 @@ def _apply(s: _Session) -> Outcome:
     return s.outcome(step, units, error)
 
 
-def _emit_already_applied(s: _Session, export: str, unit: UnitResult, artifact: Path) -> None:
+def _emit_already_applied(s: Session, export: str, unit: UnitResult, artifact: Path) -> None:
     """The record that an earlier try applied the sealed plan, as rivet answered the replay."""
     s.emit({"event": Event.APPLY_ALREADY_APPLIED, "export": export, "run_id": unit.run_id, "artifact": str(artifact)})
 
 
-def _plan(s: _Session) -> Outcome:
+def _plan(s: Session) -> Outcome:
     """`rivet plan --format json` for the whole config, swapped into `plan_file` only when a builder can read it."""
     target = Path(str(s.req.plan_file))
     remove_stale(target.parent, f"{glob.escape(target.name)}.*.tmp")
@@ -103,16 +107,15 @@ def _plan(s: _Session) -> Outcome:
     error = s.read.classify(step)
     if error is None:
         try:
-            plan_layout(_read_json(scratch))
-            held = _stat(target, Code.PLAN_FILE)
-            os.chmod(scratch, stat.S_IMODE(held.st_mode) if held else 0o644)
-            os.replace(scratch, target)
+            plan_layout(read_json(scratch))
+            held = stat_of(target, Code.PLAN_FILE)
+            publish(scratch, target, stat.S_IMODE(held.st_mode) if held else 0o644)
         except PLAN_ERRORS:
             error = ErrorObject(None, None, "internal", 6, False, None, "rivet plan printed no plan layout")
     return s.outcome(step, [UnitResult(None, status="failed" if error else "success", error=error)], error)
 
 
-def _load(s: _Session) -> Outcome:
+def _load(s: Session) -> Outcome:
     """`rivet load` / `rivet compact` for one export and, when asked, one table."""
     cmd, export, table = s.req.command, s.req.export, s.req.table
     argv = [s.pf.binary, cmd, "--config", s.config_for()]
@@ -176,9 +179,9 @@ def _invoke(request: Request, emit: Emit, on_process: Callable | None, stopped: 
     )
     for key, text in pf.warnings:
         emit({"event": Event.WARNING, "warning": key, "text": text})
-    session = _Session(request, pf, emit, on_process, stopped)
+    session = Session(request, pf, emit, on_process, stopped)
     try:
-        with _export_lock(session):
+        with export_lock(session):
             return _DISPATCH[request.command](session)
     finally:
         session.close()

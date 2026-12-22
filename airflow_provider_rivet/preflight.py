@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import errno
 import os
 import shutil
 import uuid
@@ -15,25 +14,16 @@ from . import _yaml
 from .capabilities import GCP_SECRET_MIN_RIVET_VERSION, MIN_RIVET_VERSION, Capabilities, ProbeFailed, probe
 from .codes import Code
 from .exports import entries_of, may_be_cdc, mode_of, name_of
+from .fsutil import path_exists
+from .refusal import SETUP_GUIDE, PreflightRefusal
 
 MARKER_NAME = ".rivet_airflow_marker"
 STATE_DB_NAME = ".rivet_state.db"
-ABSENT_ERRNOS = (errno.ENOENT, errno.ENOTDIR, errno.EBADF, errno.ELOOP)
-DENIED_ERRNOS = (errno.EACCES, errno.EPERM)
-SETUP_GUIDE = "https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/state.md#local-worker-setup-guide"
 STATE_URL_ENV = "RIVET_STATE_URL"
 # The `source:` keys that name a Google Secret Manager secret: rivet reads them from GCP_SECRET_MIN_RIVET_VERSION on.
 SECRET_SOURCE_KEYS = ("url_secret", "password_secret")
 POSTGRES_STATE_SCHEMES = ("postgres://", "postgresql://")
 SQLITE_STATE_SCHEME = "sqlite:"
-
-
-class PreflightRefusal(Exception):
-    """A task the package refuses to start; never retried."""
-
-    def __init__(self, code: Code, message: str) -> None:
-        super().__init__(f"[{code}] {message}")
-        self.code = code
 
 
 class ConfigRefusal(PreflightRefusal, ValueError):
@@ -218,32 +208,6 @@ def check_state_dir(state_dir: str | None) -> Path:
     return path
 
 
-def _stat(path: Path, code: Code = Code.STATE_UNREADABLE) -> os.stat_result | None:
-    """`path`'s one `stat`, following links: None for a NUL or the errors that mean no file, a refusal coded `code` for any
-    other, so a path the worker cannot search reads the same on every Python (3.14's `Path.exists` swallows EACCES)."""
-    try:
-        return path.stat()
-    except ValueError:
-        return None
-    except OSError as exc:
-        if exc.errno in ABSENT_ERRNOS:
-            return None
-        remedy = (
-            f"; give the worker's user search permission on every directory of {path}, then run again"
-            if exc.errno in DENIED_ERRNOS
-            else ""
-        )
-        raise PreflightRefusal(
-            code,
-            f"cannot tell whether {path} exists: [Errno {exc.errno}] {exc.strerror}{remedy}; see {SETUP_GUIDE}",
-        ) from exc
-
-
-def _exists(path: Path, code: Code = Code.STATE_UNREADABLE) -> bool:
-    """Whether `path` exists, from one `stat` (`_stat`)."""
-    return _stat(path, code) is not None
-
-
 def check_nothing_left_beside_config(
     config_path: str, config: dict[str, Any], state_dir: Path, state_db: Path | None, export: str | None
 ) -> None:
@@ -252,7 +216,7 @@ def check_nothing_left_beside_config(
     if origin == state_dir.resolve():
         return
     left = origin / STATE_DB_NAME
-    if state_db is not None and _exists(left) and not _exists(state_db):
+    if state_db is not None and path_exists(left) and not path_exists(state_db):
         raise PreflightRefusal(
             Code.STATE_BESIDE_CONFIG,
             f"{left} exists and {state_db} does not: rivet would start from an empty state there and "
@@ -267,7 +231,7 @@ def check_nothing_left_beside_config(
         if "${" in str(ref):
             refuse_unresolved(config_path, "cdc.checkpoint", str(ref))
         # An absolute checkpoint is one path from both directories, so it never reads as left behind.
-        if _exists(origin / str(ref)) and not _exists(state_dir / str(ref)):
+        if path_exists(origin / str(ref)) and not path_exists(state_dir / str(ref)):
             raise PreflightRefusal(
                 Code.CHECKPOINT_BESIDE_CONFIG,
                 f"the checkpoint of `{entry.get('name')}` is at {origin / str(ref)}, and under Airflow the relative "
@@ -277,20 +241,8 @@ def check_nothing_left_beside_config(
             )
 
 
-def run_preflight(
-    *,
-    rivet_bin: str,
-    config_path: str,
-    env: Mapping[str, str],
-    state_dir: str | None,
-    deployment: str,
-    export: str | None = None,
-    cdc: bool,
-    upstream_markers: tuple[str, ...] = (),
-    extra_args: Sequence[str] = (),
-    spreads_hosts: str | None = None,
-) -> Preflight:
-    """Run every check; raise `PreflightRefusal` or return what the invocation needs."""
+def _checked_binary(rivet_bin: str, env: Mapping[str, str]) -> tuple[str, Capabilities]:
+    """The rivet binary and what it answers to its probes, or a refusal: not found, broken or older than the floor."""
     binary = resolve_binary(rivet_bin, env)
     try:
         caps = probe(binary)
@@ -307,7 +259,11 @@ def run_preflight(
             Code.BINARY_TOO_OLD,
             f"rivet {caps.version_text} at {binary} is older than {floor}, the minimum this package runs",
         )
-    config = read_config(config_path, env, _yaml.params_of(extra_args))
+    return binary, caps
+
+
+def _refuse_old_secret_reader(config: Mapping[str, Any], config_path: str, binary: str, caps: Capabilities) -> None:
+    """Refuse a config that names a Google Secret Manager secret when the binary is too old to read it."""
     secret = secret_sources(config)
     if secret and not caps.at_least(GCP_SECRET_MIN_RIVET_VERSION):
         need = ".".join(str(n) for n in GCP_SECRET_MIN_RIVET_VERSION)
@@ -316,54 +272,103 @@ def run_preflight(
             f"config {config_path} names its source by `{secret[0]}`, a Google Secret Manager secret that rivet {need} "
             f"or newer reads; rivet {caps.version_text} at {binary} does not: upgrade rivet to {need} or newer",
         )
-    where = detect_deployment(env, deployment)
-    kind = state_kind(env)
-    result = Preflight(binary, caps, kind, None, config)
-    modes = result.export_modes()
+
+
+def _refuse_unknown_export(config_path: str, modes: Mapping[str, str], export: str | None) -> None:
+    """Refuse an `export` the config does not have, or an unresolved `${...}` name that may be it."""
     if export is not None and modes and export not in modes:
         for name in modes:
             if "${" in name:
                 refuse_unresolved(config_path, "export name", name)
         raise PreflightRefusal(Code.EXPORT_UNKNOWN, f"config {config_path} has no export `{export}`")
-    is_cdc = cdc or any(may_be_cdc(mode) for name, mode in modes.items() if export in (None, name))
 
+
+def _refuse_pod(kind: str, is_cdc: bool) -> None:
+    """Refuse a pod whose state would be lost with it: SQLite state, or a CDC stream's checkpoint file."""
+    if kind != "postgres":
+        raise PreflightRefusal(
+            Code.STATE_SQLITE_ON_POD,
+            "this worker is an ephemeral pod and RIVET_STATE_URL is not a postgres URL; SQLite state would be "
+            "lost with the pod and every later task would start from an empty state",
+        )
+    if is_cdc:
+        raise PreflightRefusal(
+            Code.CDC_ON_POD,
+            "CDC is refused on an ephemeral pod: the stream's checkpoint is a file and would live on the pod's "
+            "disk; this holds until rivet stores the checkpoint in the state database",
+        )
+
+
+def _prepare_local_state(  # noqa: PLR0913
+    result: Preflight,
+    *,
+    config_path: str,
+    env: Mapping[str, str],
+    state_dir: str | None,
+    export: str | None,
+    upstream_markers: tuple[str, ...],
+    spreads_hosts: str | None,
+) -> None:
+    """Check and mark the state directory of a local worker, refusing what would split or lose the state. Only SQLite
+    state is read from the directory by the next task: on PostgreSQL state each host keeps its own directory."""
+    kind = result.state_kind
+    result.state_dir = check_state_dir(state_dir)
+    result.marker = ensure_marker(result.state_dir)
+    others = sorted({m for m in upstream_markers if m and m != result.marker}) if kind == "sqlite" else []
+    if others:
+        raise PreflightRefusal(
+            Code.STATE_DIR_DIFFERS,
+            f"an upstream task of this DAG run used another state directory than {state_dir} on this worker "
+            f"(marker {others[0][:8]} against {result.marker[:8]}); every task must see the same path; see {SETUP_GUIDE}",
+        )
+    state_db = sqlite_state_file(env, result.state_dir) if kind == "sqlite" else None
+    check_nothing_left_beside_config(config_path, result.config, result.state_dir, state_db, export)
+    if kind != "sqlite":
+        return
+    if spreads_hosts:
+        raise PreflightRefusal(
+            Code.STATE_SQLITE_MULTI_HOST,
+            f"SQLite state in {state_db} lives on this worker's disk, and the {spreads_hosts} may run this DAG's "
+            "next task on another worker, whose empty state would re-read every table and write it again; set "
+            "RIVET_STATE_URL to a PostgreSQL state, or pass single_host=True when this deployment has one worker; "
+            f"see {SETUP_GUIDE}",
+        )
+    result.warnings.append(("sqlite_single_host", f"SQLite state in {state_db}: this setup is single-host; see {SETUP_GUIDE}"))
+
+
+def run_preflight(  # noqa: PLR0913
+    *,
+    rivet_bin: str,
+    config_path: str,
+    env: Mapping[str, str],
+    state_dir: str | None,
+    deployment: str,
+    export: str | None = None,
+    cdc: bool,
+    upstream_markers: tuple[str, ...] = (),
+    extra_args: Sequence[str] = (),
+    spreads_hosts: str | None = None,
+) -> Preflight:
+    """Run every check; raise `PreflightRefusal` or return what the invocation needs."""
+    binary, caps = _checked_binary(rivet_bin, env)
+    config = read_config(config_path, env, _yaml.params_of(extra_args))
+    _refuse_old_secret_reader(config, config_path, binary, caps)
+    where = detect_deployment(env, deployment)
+    kind = state_kind(env)
+    result = Preflight(binary, caps, kind, None, config)
+    modes = result.export_modes()
+    _refuse_unknown_export(config_path, modes, export)
+    is_cdc = cdc or any(may_be_cdc(mode) for name, mode in modes.items() if export in (None, name))
     if where == "pod":
-        if kind != "postgres":
-            raise PreflightRefusal(
-                Code.STATE_SQLITE_ON_POD,
-                "this worker is an ephemeral pod and RIVET_STATE_URL is not a postgres URL; SQLite state would be "
-                "lost with the pod and every later task would start from an empty state",
-            )
-        if is_cdc:
-            raise PreflightRefusal(
-                Code.CDC_ON_POD,
-                "CDC is refused on an ephemeral pod: the stream's checkpoint is a file and would live on the pod's "
-                "disk; this holds until rivet stores the checkpoint in the state database",
-            )
+        _refuse_pod(kind, is_cdc)
     elif kind == "sqlite" or is_cdc or state_dir:
-        result.state_dir = check_state_dir(state_dir)
-        result.marker = ensure_marker(result.state_dir)
-        # Only SQLite state is read from the directory by the next task: on PostgreSQL state each host of several keeps
-        # its own directory (locks, plans, logs), and a task on another host than its upstream is the deployment.
-        others = sorted({m for m in upstream_markers if m and m != result.marker}) if kind == "sqlite" else []
-        if others:
-            raise PreflightRefusal(
-                Code.STATE_DIR_DIFFERS,
-                f"an upstream task of this DAG run used another state directory than {state_dir} on this worker "
-                f"(marker {others[0][:8]} against {result.marker[:8]}); every task must see the same path; see {SETUP_GUIDE}",
-            )
-        state_db = sqlite_state_file(env, result.state_dir) if kind == "sqlite" else None
-        check_nothing_left_beside_config(config_path, config, result.state_dir, state_db, export)
-        if kind == "sqlite" and spreads_hosts:
-            raise PreflightRefusal(
-                Code.STATE_SQLITE_MULTI_HOST,
-                f"SQLite state in {state_db} lives on this worker's disk, and the {spreads_hosts} may run this DAG's "
-                "next task on another worker, whose empty state would re-read every table and write it again; set "
-                "RIVET_STATE_URL to a PostgreSQL state, or pass single_host=True when this deployment has one worker; "
-                f"see {SETUP_GUIDE}",
-            )
-        if kind == "sqlite":
-            result.warnings.append(
-                ("sqlite_single_host", f"SQLite state in {state_db}: this setup is single-host; see {SETUP_GUIDE}")
-            )
+        _prepare_local_state(
+            result,
+            config_path=config_path,
+            env=env,
+            state_dir=state_dir,
+            export=export,
+            upstream_markers=upstream_markers,
+            spreads_hosts=spreads_hosts,
+        )
     return result

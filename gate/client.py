@@ -21,7 +21,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from . import dagspec, warehouse
+from . import dagspec, oracle, warehouse
 from .migrate import OLD_BIN
 from .sources import read_config, stream_equals_source
 from .stand import sh
@@ -62,14 +62,8 @@ def continues_problems(
 ) -> list[str]:
     """Step 6: the stream's first run under Airflow continued where cron stopped: it and its tasks succeeded and it moved
     exactly the changes made since (a new baseline moves the whole table; a lost position, fewer)."""
-    problems = [] if state == "success" else [f"run {state}"]
-    bad = {t: i.get("state") for t, i in tasks.items() if i.get("state") not in ("success", "skipped")}
-    if bad or not tasks:
-        problems.append(f"tasks {bad or 'none'}")
-    error = (payload or {}).get("error") or {}
-    if error:
-        problems.append(f"rivet stopped [{error.get('code')}] exit {(payload or {}).get('exit_status')}")
-    else:
+    problems = oracle.run_problems(state, tasks, payload)
+    if not (payload or {}).get("error"):
         moved = sum(u["rows"] for u in (payload or {}).get("units") or [] if type(u.get("rows")) is int)
         if moved != rows:
             problems.append(f"the run moved {moved} row(s), the changes since cron stopped are {rows}")

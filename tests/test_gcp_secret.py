@@ -33,6 +33,8 @@ def test_a_secret_source_is_refused_by_a_rivet_too_old_to_read_it_naming_the_ver
     assert isinstance(exc, AirflowFailException), exc
     assert ti.store[("task", "return_value")]["preflight_refusal"] == "RIVET_AIRFLOW_BINARY_TOO_OLD"
     assert ".".join(map(str, GCP_SECRET_MIN_RIVET_VERSION)) in str(exc) and "0.32.2" in str(exc)
+    assert f"config {rig.config} names its source" in str(exc)
+    assert f"at {rig.bin / 'rivet'} does not" in str(exc)
     assert not rig.calls(), "a refused task must not start rivet"
 
 

@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .jsonio import json_of
 from .operators import XCOM_KEY
-from .reading import _json_of
 from .result import REFUSED, airflow_retries, redact
 from .stderr import tail_lines
 
@@ -75,7 +75,7 @@ def _rivet_errors(payload: Mapping[str, Any]) -> list[tuple[str | None, str]]:
     found: list[tuple[str | None, str]] = []
     plain: list[tuple[str | None, str]] = []
     for line in lines:
-        obj = _json_of(line)
+        obj = json_of(line)
         if obj is None:
             if line.lstrip().lower().startswith("error:"):
                 plain.append((None, line.strip()))

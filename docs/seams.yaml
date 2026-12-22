@@ -1,22 +1,17 @@
 # Seams of airflow_provider_rivet, read by tests/test_architecture.py; exception counts are exact.
 rules:
   - id: json-loads
-    owner: airflow_provider_rivet/reading.py::_json_of
+    owner: airflow_provider_rivet/jsonio.py::json_of
     kind: call
     match: json.loads
     scope: [airflow_provider_rivet]
-    allowed: [airflow_provider_rivet/reading.py, airflow_provider_rivet/stderr.py]
+    allowed: [airflow_provider_rivet/jsonio.py, airflow_provider_rivet/stderr.py]
     exceptions:
-      - at: airflow_provider_rivet/dags.py::read_plan_layout
-        count: 1
-        date: 2026-11-02
-        reason: "reads the operator's `rivet plan --format json` file, not stderr"
-        closes: "a plan reader in reading.py beside `_json_of`"
       - at: airflow_provider_rivet/invocation/ledger.py::crashed_retry_allowed
         count: 1
         date: 2026-11-02
         reason: "reads the crash ledger, a JSON file of tries, not stderr"
-        closes: "the ledger reader moves beside `_json_of` in reading.py"
+        closes: "the ledger reader keeps its OSError refusal apart from `jsonio.read_json`"
   - id: fail-channel
     owner: airflow_provider_rivet/operators/base.py::_RivetTask._fail
     kind: raise
@@ -61,12 +56,12 @@ rules:
     scope: [airflow_provider_rivet]
     allowed: [airflow_provider_rivet/exports.py]
     exceptions:
-      - at: airflow_provider_rivet/invocation/plans.py::_plan_inputs
+      - at: airflow_provider_rivet/invocation/plans.py::plan_inputs
         count: 1
         date: 2026-11-02
         reason: "reads an export entry's name or query file beside exports.py"
         closes: "`exports.name_of` and one query-file reader (seams-6)"
-      - at: airflow_provider_rivet/invocation/queryfiles.py::_copy_query_files
+      - at: airflow_provider_rivet/invocation/queryfiles.py::copy_query_files
         count: 1
         date: 2026-11-02
         reason: "reads an export entry's name or query file beside exports.py"
@@ -76,7 +71,7 @@ rules:
         date: 2026-11-02
         reason: "reads an export entry's name in the checkpoint refusal and in the entry-shape check, beside exports.py"
         closes: "`exports.name_of` (seams-6)"
-      - at: airflow_provider_rivet/checks.py::baseline
+      - at: airflow_provider_rivet/checks/discovery.py::baseline
         count: 1
         date: 2026-11-06
         reason: "reads `tables` of `rivet init --discover` JSON, not of an export entry"
