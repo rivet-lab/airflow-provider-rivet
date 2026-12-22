@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import jsonschema
 import pytest
@@ -23,8 +24,17 @@ from airflow_provider_rivet.sources import (
     kept,
     read_sources_file,
     skipped_by_init,
+    template_settings,
 )
-from airflow_provider_rivet.sources_schema import SCHEMA_FILE, error_in_words, mark_of, position, schema
+from airflow_provider_rivet.sources_schema import (
+    SCHEMA_FILE,
+    error_in_words,
+    mark_of,
+    placeholders,
+    position,
+    schema,
+    schema_errors,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 HEAD = "version: 1\nstate_root: /opt/airflow/rivet-state\nstate_connection: rivet_state\n"
@@ -460,3 +470,59 @@ def test_a_schema_error_of_a_kind_no_one_worded_is_told_as_the_validator_said_it
         "['a', 'a']",
         "non-unique",
     )
+
+
+def test_a_type_error_that_is_no_list_given_as_text_has_no_hint() -> None:
+    error = SimpleNamespace(validator="type", validator_value=["string", "null"], instance=3, message="")
+    assert error_in_words(error) == "is int 3, expected string or null"
+
+
+def test_an_empty_text_where_one_is_needed_is_called_empty() -> None:
+    assert error_in_words(SimpleNamespace(validator="minLength", message="x")) == "is empty"
+
+
+def test_every_placeholder_of_a_list_is_found(tmp_path: Path) -> None:
+    found = placeholders(tmp_path / "f", {"a": "{x}", "b": ["{y}", "{z}"]}, {})
+    assert says(" ".join(found), "{x}", "{y}", "{z}") and len(found) == 3
+
+
+def test_an_unknown_key_with_no_mark_of_its_own_is_placed_at_its_mapping(tmp_path: Path) -> None:
+    mark = yaml.Mark("f", 0, 6, 4, "", 0)
+    doc = {"version": 1, "state_root": "/x", "state_connection": "s", "sources": {"a": {"datset": 1}}}
+    found = schema_errors(tmp_path / "f", doc, {("sources",): mark})
+    assert found == [f"{tmp_path / 'f'}:7:5: unknown key `datset`; did you mean `bigquery_dataset`?"]
+
+
+def test_a_load_that_is_no_mapping_gives_no_bigquery_project(tmp_path: Path) -> None:
+    config = tmp_path / "shop.yaml"
+    config.write_text("load: [bigquery]\nexports: []\n")
+    assert "bigquery_project" not in template_settings(config)
+
+
+def test_the_array_hint_is_given_only_to_a_text_where_a_list_is_wanted() -> None:
+    assert error_in_words(SimpleNamespace(validator="type", validator_value="array", instance=3)) == "is int 3, expected array"
+    assert (
+        error_in_words(SimpleNamespace(validator="type", validator_value="object", instance="x")) == "is str 'x', expected object"
+    )
+
+
+def test_unknown_keys_of_different_types_are_all_reported_in_order(tmp_path: Path) -> None:
+    doc = {"version": 1, "state_root": "/x", "state_connection": "s", "sources": {"a": {}}, 2: 1, "b": 1}
+    found = [line for line in schema_errors(tmp_path / "f", doc, {}) if "unknown key" in line]
+    assert [line.split("unknown key ")[1].split(";")[0] for line in found] == ["`2`", "`b`"]
+
+
+def test_a_yaml_error_with_no_mark_names_the_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*args: object, **kwargs: object) -> None:
+        raise yaml.MarkedYAMLError(problem="boom")
+
+    monkeypatch.setattr(yaml, "compose", broken)
+    with pytest.raises(SourcesFileError) as caught:
+        _composed(tmp_path / "f.yaml", "a: 1\n")
+    assert str(caught.value) == f"{tmp_path / 'f.yaml'}: not YAML: boom"
+
+
+def test_a_project_of_a_load_that_is_not_bigquery_is_not_a_bigquery_project(tmp_path: Path) -> None:
+    config = tmp_path / "shop.yaml"
+    config.write_text("load: {target: clickhouse, project: p}\nexports: []\n")
+    assert "bigquery_project" not in template_settings(config)

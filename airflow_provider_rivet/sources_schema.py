@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import difflib
 import re
 from collections.abc import Mapping, Sequence
@@ -58,8 +57,9 @@ def schema_errors(path: Path, doc: Any, marks: Mapping[tuple[Any, ...], yaml.Mar
     import jsonschema
 
     schema_doc = schema()
-    checked = copy.deepcopy(schema_doc)
-    checked["properties"]["sources"]["additionalProperties"] = {"$ref": "#/$defs/settings"}
+    properties = schema_doc["properties"]
+    sources = {**properties["sources"], "additionalProperties": {"$ref": "#/$defs/settings"}}
+    checked = {**schema_doc, "properties": {**properties, "sources": sources}}
     if isinstance(doc, Mapping) and isinstance(doc.get("sources"), Mapping):
         doc = {**doc, "sources": {k: {} if v is None else v for k, v in doc["sources"].items()}}
     out: list[tuple[int, int, str]] = []
