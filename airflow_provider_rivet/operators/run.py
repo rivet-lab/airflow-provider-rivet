@@ -115,19 +115,24 @@ class RivetBaseOperator(_RivetTask):
         self.export = export
         self.table = table
         self.plan_file = plan_file
-        settings = RunSettings(
-            deployment=deployment,
-            extra_args=extra_args,
-            lock_wait=lock_wait,
-            rivet_notifications=rivet_notifications,
-            crashed_retries=crashed_retries,
-            stderr_dir=stderr_dir,
-            stream_stderr=stream_stderr,
-            progress_every=progress_every,
-            log_keep=log_keep,
-            cwd=cwd,
-            single_host=single_host,
+        self._keep_settings(
+            RunSettings(
+                deployment=deployment,
+                extra_args=extra_args,
+                lock_wait=lock_wait,
+                rivet_notifications=rivet_notifications,
+                crashed_retries=crashed_retries,
+                stderr_dir=stderr_dir,
+                stream_stderr=stream_stderr,
+                progress_every=progress_every,
+                log_keep=log_keep,
+                cwd=cwd,
+                single_host=single_host,
+            )
         )
+
+    def _keep_settings(self, settings: RunSettings) -> None:
+        """Keep the settings of the invocation as the attributes the operator and its templates read."""
         self.deployment = settings.deployment
         self.extra_args = settings.extra_args
         self.lock_wait = settings.lock_wait
