@@ -37,7 +37,7 @@ def written(doc: Any, since: str) -> dict[str, Any] | None:
         return None
     run = parts[0].get("run_id")
     mine = [f for f in parts if f.get("run_id") == run]
-    rows = sum(f["row_count"] for f in mine if isinstance(f.get("row_count"), int) and f["row_count"] > 0)
+    rows = sum(max(0, f["row_count"]) for f in mine if isinstance(f.get("row_count"), int))
     return {"parts": len(mine), "rows": rows, "at_least": len(doc) >= FILES_SEEN}
 
 

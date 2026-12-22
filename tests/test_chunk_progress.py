@@ -14,7 +14,7 @@ from conftest import Rig
 from test_dags_from_file import dags_folder, parse
 
 from airflow_provider_rivet import chunks
-from airflow_provider_rivet.chunks import ChunkWatch, chunk_text, counts, written
+from airflow_provider_rivet.chunks import ChunkWatch, _rows, _span, chunk_text, counts, written
 from airflow_provider_rivet.events import Event
 from airflow_provider_rivet.invocation import session
 from airflow_provider_rivet.operators import RivetRunOperator
@@ -209,3 +209,58 @@ def test_an_export_with_no_checkpoint_shows_the_parts_it_wrote(monkeypatch: pyte
     assert "at least" in one and "1 part," in one
     monkeypatch.setattr(chunks.subprocess, "run", Answers("null"))
     assert ChunkWatch(["c"], {}, "/").beat(60.0) == {"none": True}
+
+
+def test_the_row_and_time_words_change_at_their_boundaries() -> None:
+    assert [_rows(n) for n in (0, 999, 1000, 1500, 999_999, 1_000_000, 2_500_000)] == [
+        "0 rows",
+        "999 rows",
+        "1K rows",
+        "1K rows",
+        "999K rows",
+        "1.0M rows",
+        "2.5M rows",
+    ]
+    assert [_span(n) for n in (0, 59, 60, 89, 3599, 3600, 7500)] == [
+        "0 s",
+        "59 s",
+        "1 min",
+        "1 min",
+        "60 min",
+        "1 h 0 min",
+        "2 h 5 min",
+    ]
+
+
+def test_a_part_with_no_rows_or_a_negative_count_adds_none() -> None:
+    parts = listed(("r", "2026-12-22T10:05", 0), ("r", "2026-12-22T10:04", -7), ("r", "2026-12-22T10:03", 4))
+    assert written(parts, "")["rows"] == 4
+    assert written([{"run_id": "r", "created_at": "2026-12-22T10:05", "row_count": None}], "")["rows"] == 0
+
+
+def test_only_a_run_or_apply_step_of_one_export_with_a_known_config_is_watched() -> None:
+    def make(export: str | None, config: str | None) -> Any:
+        req = SimpleNamespace(export=export, env={"E": "1"}, cwd="/w", config="/c/x.yaml")
+        return SimpleNamespace(req=req, config_read=config, pf=SimpleNamespace(binary="/bin/rivet"))
+
+    watch = session.Session._watch
+    assert watch(make("orders", "/c/x.yaml"), "plan") is None and watch(make("orders", "/c/x.yaml"), "load") is None
+    assert watch(make(None, "/c/x.yaml"), "run") is None and watch(make("", "/c/x.yaml"), "run") is None
+    assert watch(make("orders", None), "run") is None
+    for step in ("run", "apply"):
+        w = watch(make("orders", "/cfg.yaml"), step)
+        assert w.argv == ["/bin/rivet", "state", "chunks", "--config", "/cfg.yaml", "--export", "orders", "--json"]
+        assert w.files_argv == [
+            "/bin/rivet",
+            "state",
+            "files",
+            "--config",
+            "/cfg.yaml",
+            "--export",
+            "orders",
+            "--last",
+            str(chunks.FILES_SEEN),
+            "--json",
+        ]
+        assert (w.env, w.cwd) == ({"E": "1"}, "/w")
+    assert watch(make("orders", "/cfg.yaml"), "run").cwd == "/w"
