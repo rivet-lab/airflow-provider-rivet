@@ -103,18 +103,26 @@ which mutants are accepted and why.
 ```bash
 make dev                                              # PostgreSQL batch + CDC: stand, variables, smoke
 make dev ENGINES=postgres,mysql,mssql CLICKHOUSE=1    # more engines, extract to MinIO and load into ClickHouse
+make dev SHARED=1                                     # on the stand already running on the default ports, not an isolated copy
 make dev-status                                       # what would be reused, started or refused; starts nothing
 make dev-down                                         # remove what `make dev` started, nothing else
 ```
 
 `dev/dev_stack.py` checks `uv`, Docker (installed, daemon answering, `docker compose`) and the rivet clone (`../rivet`, or `RIVET_SRC`) and names each
-one that is missing with the command that fixes it. It starts the stand services the engines need from the rivet clone's `docker-compose.yaml`
-under its own compose project, `rivet-provider-dev`, then runs `uv run --group gate python dev/smoke.py` with `RIVET_SRC` and the stand's URLs set
-(a variable you set yourself wins). A service that already runs on its stand port (your own stand, any compose project) is reused, never restarted
-or recreated; a port or the fixed `rivet-clickhouse` name held by anything else stops the command with the container's name, and nothing is
-touched. MinIO and ClickHouse must be both running already or both started here. A second `make dev` reuses what the first left running.
-`make dev-down` removes the containers, volumes and networks labelled with the project `rivet-provider-dev` and no others; it never touches
-a stand that was running before, or any replication slot in it. Oracle and the first image pulls take minutes; the wait is 15 minutes.
+one that is missing with the command that fixes it. By default it starts its own, isolated copy of the stand services the engines need, from the
+rivet clone's `docker-compose.yaml`, under the compose project `rivet-provider-dev`. Each service goes on its default port plus 20000 (PostgreSQL
+25432, MySQL 23306, SQL Server 21433, Oracle 21521, MongoDB 47017, MinIO 29000, ClickHouse 28123) or, when that is taken, the next free one; the URLs of
+the smoke (`RIVET_PG_URL`, `RIVET_SMOKE_<ENGINE>_<BATCH|CDC>_URL`, the ClickHouse and MinIO addresses) are set from the chosen ports, whatever your shell
+had in them. ClickHouse's fixed container name is replaced by `rivet-provider-dev-clickhouse`. So a tunnel or a local database on 5432 does not matter,
+and your own stand is never read or written: the smoke writes into databases and creates replication slots, and this copy has its own. A second
+`make dev` finds the containers by their compose label, keeps their ports and reuses them. Then it runs `uv run --group gate python dev/smoke.py`.
+
+`SHARED=1` (`--shared-stand`) uses the stand already running on the default ports instead: a running service of the right name is reused, never
+restarted; a port held by anything else, or the `rivet-clickhouse` name, stops the command with the holder's name; MinIO and ClickHouse must be both
+there or both started. The URLs you set yourself win there, and the smoke writes into that stand's databases.
+
+`make dev-down` removes the containers, volumes and networks labelled with the project `rivet-provider-dev` and no others. Oracle and the first
+image pulls take minutes; the wait for health is 15 minutes.
 
 The same by hand:
 

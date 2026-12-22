@@ -58,22 +58,66 @@ def test_services_follow_the_engines_and_clickhouse_adds_minio_and_clickhouse() 
 
 def test_every_service_has_a_port() -> None:
     every = {s for names in stack.ENGINE_SERVICES.values() for s in names} | set(stack.CLICKHOUSE_SERVICES)
-    assert every == set(stack.PORTS)
+    assert every == set(stack.DEFAULT_PORTS)
 
 
-def test_the_smoke_gets_the_stand_urls_but_keeps_the_ones_the_caller_set(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("RIVET_SRC", str(tmp_path))
-    monkeypatch.setenv("RIVET_PG_URL", "postgresql://mine")
-    monkeypatch.delenv("RIVET_PG_CDC_URL", raising=False)
-    monkeypatch.delenv("RIVET_CLICKHOUSE_URL", raising=False)
-    plain = stack.smoke_env(False)
-    assert (plain["RIVET_PG_URL"], plain["RIVET_PG_CDC_URL"], plain["RIVET_SRC"]) == (
-        "postgresql://mine",
-        stack.SMOKE_ENV["RIVET_PG_CDC_URL"],
-        str(tmp_path),
+def test_a_url_keeps_everything_but_the_port_of_its_host() -> None:
+    assert (
+        stack.with_port("sqlserver://sa:Rivet_Passw0rd!@127.0.0.1:1433/rivet", 21433)
+        == "sqlserver://sa:Rivet_Passw0rd!@127.0.0.1:21433/rivet"
     )
-    assert "RIVET_CLICKHOUSE_URL" not in plain
-    assert stack.smoke_env(True)["RIVET_CLICKHOUSE_URL"] == "http://127.0.0.1:8123"
+    assert (
+        stack.with_port("mongodb://127.0.0.1:27018/rivet?directConnection=true", 47018)
+        == "mongodb://127.0.0.1:47018/rivet?directConnection=true"
+    )
+
+
+def test_every_engine_source_url_of_the_smoke_names_the_port_of_its_service() -> None:
+    ports = {s: 40000 + i for i, s in enumerate(stack.DEFAULT_PORTS)}
+    urls = stack.smoke_urls(list(stack.ENGINE_SERVICES), ports)
+    assert urls["RIVET_PG_URL"].endswith(f"@127.0.0.1:{ports['postgres']}/rivet")
+    assert urls["RIVET_PG_CDC_URL"].endswith(f"@127.0.0.1:{ports['postgres-cdc']}/rivet")
+    assert f":{ports['mysql-cdc']}/" in urls["RIVET_SMOKE_MYSQL_CDC_URL"]
+    assert f":{ports['mongo-rs']}/" in urls["RIVET_SMOKE_MONGO_CDC_URL"]
+    assert f":{ports['oracle']}/" in urls["RIVET_SMOKE_ORACLE_BATCH_URL"]
+    assert "RIVET_SMOKE_ORACLE_CDC_URL" not in urls
+    assert len(urls) == 2 + 2 * 3 + 1
+
+
+def test_the_isolated_smoke_overrides_the_callers_urls_and_the_shared_one_keeps_them(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("RIVET_SRC", str(tmp_path))
+    monkeypatch.setenv("RIVET_PG_URL", "postgresql://tunnel")
+    ports = {"postgres": 25433, "postgres-cdc": 25434, "minio": 29000, "clickhouse": 28123}
+    own = stack.smoke_env(["postgres"], True, ports, shared=False)
+    assert own["RIVET_PG_URL"].endswith(":25433/rivet")
+    assert (own["RIVET_CLICKHOUSE_URL"], own["RIVET_SMOKE_MINIO_ENDPOINT"]) == (
+        "http://127.0.0.1:28123",
+        "http://127.0.0.1:29000",
+    )
+    assert stack.smoke_env(["postgres"], False, ports, shared=True)["RIVET_PG_URL"] == "postgresql://tunnel"
+
+
+def test_a_taken_port_moves_the_choice_up_to_the_first_free_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(stack, "port_busy", lambda port: port in (25432, 25433))
+    monkeypatch.setattr(stack, "containers", lambda *a, **k: [])
+    assert stack.free_port(25432, set()) == 25434
+    assert stack.free_port(25432, {25434}) == 25435
+
+
+def test_a_service_of_this_project_keeps_the_port_it_has(monkeypatch: pytest.MonkeyPatch) -> None:
+    mine = stack.Container("id1", "rivet-provider-dev-mysql-1", stack.PROJECT, "mysql")
+    monkeypatch.setattr(stack, "ours", lambda service: [mine] if service == "mysql" else [])
+    monkeypatch.setattr(stack, "bound_port", lambda container, service: 23999)
+    monkeypatch.setattr(stack, "free_port", lambda wanted, taken: wanted)
+    ports, extra = stack.own_ports(["mysql", "clickhouse"])
+    assert ports == {"mysql": 23999, "clickhouse": 8123 + stack.PORT_SHIFT}
+    assert set(extra) == set(stack.EXTRA_PORT_VARS["clickhouse"])
+
+
+def test_every_service_has_a_compose_port_variable_and_an_internal_port() -> None:
+    assert set(stack.PORT_VARS) == set(stack.INTERNAL_PORTS) == set(stack.DEFAULT_PORTS)
 
 
 def test_problems_name_a_missing_rivet_clone_and_how_to_get_it(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
