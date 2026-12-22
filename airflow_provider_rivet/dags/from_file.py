@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from .._compat import DAG
 from ..codes import Code
@@ -92,6 +92,7 @@ def _source_dag(
         **dag_settings,
     )
     for dag in dags.values():
-        if "init" in dag.task_ids:
-            cast(RivetInitOperator, dag.get_task("init")).init_origins = dict(source.origins)
+        task = dag.get_task("init") if "init" in dag.task_ids else None
+        if isinstance(task, RivetInitOperator):
+            task.init_origins = dict(source.origins)
     return dags

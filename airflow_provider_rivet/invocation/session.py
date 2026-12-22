@@ -169,7 +169,7 @@ class Session:
 
     def _watch(self, name: str) -> ChunkWatch | None:
         """The reader of the export's chunk checkpoint for a `run` or `apply` step of one export, else `None`."""
-        if name not in ("run", "apply") or not self.req.export or not self.config_read:
+        if name not in ("run", "apply") or not self.req.export or self.config_read is None:
             return None
         argv = [self.pf.binary, "state", "chunks", "--config", self.config_read, "--export", self.req.export, "--json"]
         files = [

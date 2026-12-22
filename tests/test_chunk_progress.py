@@ -264,3 +264,43 @@ def test_only_a_run_or_apply_step_of_one_export_with_a_known_config_is_watched()
         ]
         assert (w.env, w.cwd) == ({"E": "1"}, "/w")
     assert watch(make("orders", "/cfg.yaml"), "run").cwd == "/w"
+
+
+def test_a_part_with_no_creation_time_is_not_counted_and_the_first_sight_gives_no_estimate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert written([{"run_id": "r", "row_count": 5}], "2026") is None
+    answers = Answers(json.dumps(checkpoint(3, 10)), json.dumps(checkpoint(5, 10)))
+    w = watch(monkeypatch, answers)
+    assert "eta" not in w.beat(60.0) and "eta" not in w.beat(60.0)
+    assert answers.calls[0][1]["text"] is True
+
+
+def test_the_percent_is_of_the_chunks_and_a_whole_part_count_has_no_at_least() -> None:
+    assert "96% of chunks" in chunk_text({"done": 29, "failed": 0, "total": 30, "rows": 1}, {})
+    seen = chunk_text({"none": True, "written": {"parts": 2, "rows": 5, "at_least": False}}, {})
+    assert "checkpoint: 2 parts" in seen
+    assert "progress: rivet records none for this export" in chunk_text({"none": True}, {}, cdc=True)
+
+
+def test_a_session_has_no_config_read_until_one_is_asked_for(tmp_path: Path) -> None:
+    from test_invocation_session import session as make_session
+
+    assert make_session(tmp_path, state=False).config_read is None
+
+
+def test_a_sources_file_says_which_layer_gave_each_setting(tmp_path: Path) -> None:
+    from airflow_provider_rivet.sources import read_sources_file
+
+    (tmp_path / "rivet").mkdir()
+    (tmp_path / "rivet" / "shop.yaml").write_text(
+        "source: {type: mysql, url_env: U}\nexports:\n  - name: s\n    mode: cdc\n    tables: [a]\n"
+        "    destination: {type: gcs, bucket: bk}\n"
+    )
+    head = "version: 1\nstate_root: /s\nstate_connection: c\ntemplate: shop\n"
+    path = tmp_path / "rivet_sources.yaml"
+    path.write_text(head + "defaults:\n  tls: require\nsources:\n  shop:\n  b:\n    bigquery_dataset: d\n")
+    origins = read_sources_file(path).sources["b"].origins
+    assert (
+        "defaults" in origins["tls"] and "own entry" in origins["bigquery_dataset"] and "template `shop`" in origins["gcs_bucket"]
+    )
