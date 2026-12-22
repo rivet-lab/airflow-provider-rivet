@@ -244,6 +244,17 @@ def prepare_airflow(home: Path) -> None:
         subprocess.run([sys.executable, "-m", "airflow", *command], check=True, env=os.environ.copy())
 
 
+def verdict_text(state: str, missing: list[str], differ: dict) -> str:
+    """The verdict line's text: only the checks that ran are named, and a check that did not run says why."""
+    if state != "success":
+        return f"run {state}: the tables were not compared"
+    if missing:
+        return f"run {state}, no Parquet for {missing}: the tables were not compared"
+    if differ:
+        return f"run {state}, fingerprint differs for {differ}"
+    return f"run {state}, every table has the fingerprint of its source"
+
+
 def run_dag(module, dag_id: str, state_dir: Path, args: argparse.Namespace, engine: str) -> tuple[bool, str]:
     """Run one DAG of an engine and compare its tables with the source; whether it passed and the text of the verdict."""
     dag = getattr(module, dag_id)
@@ -254,7 +265,7 @@ def run_dag(module, dag_id: str, state_dir: Path, args: argparse.Namespace, engi
     diffs = {} if missing or result.state != "success" else fingerprint_diffs(dag_id, tables, parquet_of, engine)
     differ = {t: d for t, d in diffs.items() if d}
     ok = result.state == "success" and not missing and not differ
-    return ok, f"run {result.state}, no Parquet for {missing or 'none'}, fingerprint differs for {differ or 'none'}"
+    return ok, verdict_text(result.state, missing, differ)
 
 
 def run_engine(engine: str, args: argparse.Namespace, ap: argparse.ArgumentParser, state_dir: Path) -> int:

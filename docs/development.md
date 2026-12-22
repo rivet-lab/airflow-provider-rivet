@@ -98,6 +98,26 @@ which mutants are accepted and why.
 `dag.test()` and fails unless each run succeeds and each table's Parquet has the same fingerprint as its source query (row count, distinct `id`, non-null counts, numeric sums, text lengths: rivet's `dev/correctness/verify_export.py`, read from `RIVET_SRC`). It needs a `rivet` binary and the stand's PostgreSQL
 (5432) and CDC PostgreSQL (5434, `docker compose --profile cdc up -d postgres-cdc`); minutes, not the gate's hours.
 
+### One command: `make dev`
+
+```bash
+make dev                                              # PostgreSQL batch + CDC: stand, variables, smoke
+make dev ENGINES=postgres,mysql,mssql CLICKHOUSE=1    # more engines, extract to MinIO and load into ClickHouse
+make dev-status                                       # what would be reused, started or refused; starts nothing
+make dev-down                                         # remove what `make dev` started, nothing else
+```
+
+`dev/dev_stack.py` checks `uv`, Docker (installed, daemon answering, `docker compose`) and the rivet clone (`../rivet`, or `RIVET_SRC`) and names each
+one that is missing with the command that fixes it. It starts the stand services the engines need from the rivet clone's `docker-compose.yaml`
+under its own compose project, `rivet-provider-dev`, then runs `uv run --group gate python dev/smoke.py` with `RIVET_SRC` and the stand's URLs set
+(a variable you set yourself wins). A service that already runs on its stand port (your own stand, any compose project) is reused, never restarted
+or recreated; a port or the fixed `rivet-clickhouse` name held by anything else stops the command with the container's name, and nothing is
+touched. MinIO and ClickHouse must be both running already or both started here. A second `make dev` reuses what the first left running.
+`make dev-down` removes the containers, volumes and networks labelled with the project `rivet-provider-dev` and no others; it never touches
+a stand that was running before, or any replication slot in it. Oracle and the first image pulls take minutes; the wait is 15 minutes.
+
+The same by hand:
+
 ```bash
 RIVET_PG_URL=postgresql://rivet:rivet@127.0.0.1:5432/rivet RIVET_PG_CDC_URL=postgresql://rivet:rivet@127.0.0.1:5434/rivet \
   uv run --group gate python dev/smoke.py
