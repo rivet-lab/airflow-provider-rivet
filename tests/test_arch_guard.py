@@ -139,6 +139,9 @@ def test_a_baseline_that_grew_against_its_base_fails() -> None:
 
 
 def test_the_repository_stands_at_its_baseline() -> None:
+    files = guard.read_files(ROOT)
+    if any("__mutmut_orig" in text for path, text in files.items() if path.startswith(f"{PKG}/")):
+        pytest.skip("a mutmut copy holds trampolines, not the source the baseline counts")
     assert guard.main([]) == 0
 
 
