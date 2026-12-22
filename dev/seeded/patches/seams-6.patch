@@ -1,8 +1,8 @@
-diff --git a/airflow_provider_rivet/operators.py b/airflow_provider_rivet/operators.py
-index 142d33c..70a18eb 100644
---- a/airflow_provider_rivet/operators.py
-+++ b/airflow_provider_rivet/operators.py
-@@ -584,7 +584,7 @@ URL_SCHEMES = {"gcs": "gs"}
+diff --git a/airflow_provider_rivet/operators/config_files.py b/airflow_provider_rivet/operators/config_files.py
+index 9714c73..5e5e940 100644
+--- a/airflow_provider_rivet/operators/config_files.py
++++ b/airflow_provider_rivet/operators/config_files.py
+@@ -26,7 +26,7 @@ URL_SCHEMES = {"gcs": "gs"}
  def places(doc: Mapping[str, Any]) -> set[str]:
      """Where a config writes: each export's bucket prefix (`s3://b/p/`) and its warehouse dataset or database."""
      out = set()
@@ -11,12 +11,16 @@ index 142d33c..70a18eb 100644
          dest = export.get("destination") or {}
          if dest.get("bucket"):
              scheme = URL_SCHEMES.get(str(dest.get("type")), dest.get("type"))
-@@ -844,7 +844,7 @@ class RivetInitOperator(_SourceTask):
-             return {"config": str(target), "written": False}
-         finally:
-             staged.unlink(missing_ok=True)
--        exports = [{"name": name_of(e), "mode": mode_of(e), "tables": tables_of(e)} for e in entries_of(doc)]
-+        exports = [{"name": e.get("name"), "mode": e.get("mode"), "tables": e.get("tables")} for e in doc.get("exports") or []]
-         for e in exports:
-             self.log.info("export %s (%s)%s", e["name"], e["mode"], f": {', '.join(e['tables'])}" if e["tables"] else "")
-         self.log.info("%s written; the next DAG parse replaces this task with the rivet tasks it describes", target)
+diff --git a/airflow_provider_rivet/operators/init_logic.py b/airflow_provider_rivet/operators/init_logic.py
+index 5a1749d..9c847cb 100644
+--- a/airflow_provider_rivet/operators/init_logic.py
++++ b/airflow_provider_rivet/operators/init_logic.py
+@@ -69,7 +69,7 @@ def init_argv(mode: str, source_env: str, draft: Path, init_args: Sequence[str])
+ 
+ def exports_written(doc: Mapping[str, Any]) -> list[dict[str, Any]]:
+     """The exports of a written config, as the task's XCom lists them."""
+-    return [{"name": name_of(e), "mode": mode_of(e), "tables": tables_of(e)} for e in entries_of(doc)]
++    return [{"name": e.get("name"), "mode": e.get("mode"), "tables": e.get("tables")} for e in doc.get("exports") or []]
+ 
+ 
+ def export_line(export: Mapping[str, Any]) -> str:

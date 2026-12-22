@@ -52,7 +52,7 @@ def test_d05_a_connection_id_that_does_not_exist_is_refused_without_retry(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, kwargs: dict
 ) -> None:
     """D05: a missing Connection is a configuration error; it was an `AirflowNotFoundException`, retried, with no XCom."""
-    monkeypatch.setattr("airflow_provider_rivet.operators.BaseHook.get_connection", missing_connection)
+    monkeypatch.setattr("airflow_provider_rivet.operators.base.BaseHook.get_connection", missing_connection)
     code, text = refusal(rig, rig.operator(RivetRunOperator, export="orders", env={}, **kwargs))
     assert code == "RIVET_AIRFLOW_CONNECTION_MISSING"
     assert "no_such_conn" in text

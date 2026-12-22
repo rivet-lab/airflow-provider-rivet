@@ -226,7 +226,7 @@ def test_the_config_the_environment_reads_resolves_the_variable_too(rig: Rig, mo
         seen["config"] = spec.config
         return {}
 
-    monkeypatch.setattr(operators, "build_environment", record)
-    monkeypatch.setattr(operators, "get_connection", lambda conn_id: None)
+    monkeypatch.setattr(operators.base, "build_environment", record)
+    monkeypatch.setattr(operators.base, "get_connection", lambda conn_id: None)
     op._environment(rig.tmp)
     assert seen["config"]["source"]["url_secret"] == "projects/rivet-data-tool/secrets/shop-url"

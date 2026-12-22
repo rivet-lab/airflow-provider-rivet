@@ -44,7 +44,7 @@ def test_a_refusal_before_rivet_is_on_every_surface(rig: Rig, monkeypatch: pytes
     """A refusal made before rivet starts: a final exception, the XCom payload, a task-log block and the Slack text."""
     refusal = PreflightRefusal(code, "refused for the surface test")
     lines = _TaskLog()
-    monkeypatch.setattr(operators, "invoke", _raising(refusal))
+    monkeypatch.setattr(operators.run, "invoke", _raising(refusal))
     monkeypatch.setattr(RivetBaseOperator, "log", property(lambda self: lines))
     exc, ti = rig.run(rig.operator(RivetApplyOperator, export="orders"))
     assert type(exc) is AirflowFailException and str(exc) == str(refusal)

@@ -15,6 +15,7 @@ from conftest import DOCS, SECRET, FakeTI, Rig, fixture
 from rivet_shapes import load_row, run_entry
 
 from airflow_provider_rivet import fsutil, names
+from airflow_provider_rivet.connections import connection_url
 from airflow_provider_rivet.dags import read_plan_layout
 from airflow_provider_rivet.invocation import ENV_ALLOWLIST, crashed_retry_allowed, session
 from airflow_provider_rivet.operators import (
@@ -25,7 +26,6 @@ from airflow_provider_rivet.operators import (
     RivetLoadOperator,
     RivetPlanOperator,
     RivetRunOperator,
-    connection_url,
 )
 
 # An apply that failed retryably: its retry replays the sealed plan. A retry after an apply that SUCCEEDED is answered
@@ -472,7 +472,7 @@ def test_a_connection_becomes_an_env_url_and_is_never_a_rendered_field(rig: Rig,
         conn_id="rivet_pg", conn_type="generic", login="u", password="p", host="h", port=1, schema="d", extra_dejson={}
     )
     assert connection_url(generic, "postgresql") == "postgresql://u:p@h:1/d"
-    monkeypatch.setattr("airflow_provider_rivet.operators.BaseHook.get_connection", lambda conn_id: generic)
+    monkeypatch.setattr("airflow_provider_rivet.operators.base.BaseHook.get_connection", lambda conn_id: generic)
     exc, ti = rig.run(rig.operator(RivetRunOperator, export="orders", env={}, env_from_connections={"RIVET_PG_URL": "rivet_pg"}))
     assert isinstance(exc, AirflowFailException) and not rig.calls(), "a connection type that names no rivet scheme is refused"
     assert ti.store[("task", "return_value")]["preflight_refusal"] == "RIVET_AIRFLOW_CONNECTION_SCHEME"
@@ -481,7 +481,7 @@ def test_a_connection_becomes_an_env_url_and_is_never_a_rendered_field(rig: Rig,
     )
     rig.run(explicit)
     assert rig.calls()[-1]["env"]["RIVET_PG_URL"] == "postgresql://u:p@h:1/d"
-    monkeypatch.setattr("airflow_provider_rivet.operators.BaseHook.get_connection", lambda conn_id: conn)
+    monkeypatch.setattr("airflow_provider_rivet.operators.base.BaseHook.get_connection", lambda conn_id: conn)
     op = rig.operator(RivetRunOperator, export="orders", env={}, env_from_connections={"RIVET_PG_URL": "rivet_pg"})
     payload, _ = rig.run(op)
     assert rig.calls()[-1]["env"]["RIVET_PG_URL"].startswith("postgresql://rivet:p%40ss")
@@ -1332,7 +1332,7 @@ def test_sqlite_state_under_an_executor_of_several_hosts_is_refused_unless_one_h
     customers and 4965 of 5000 orders with exit 0. Owner: refuse it, `single_host=True` opts out."""
     from airflow_provider_rivet import operators
 
-    monkeypatch.setattr(operators, "executor_spreading_hosts", lambda: "CeleryExecutor")
+    monkeypatch.setattr(operators.run, "executor_spreading_hosts", lambda: "CeleryExecutor")
     rig.scenario(run={"summary": {"per_export": [entry("orders", rows=7, files=1)]}})
     exc, _ = rig.run(rig.operator(RivetRunOperator, export="orders"))
     assert isinstance(exc, AirflowFailException) and "RIVET_AIRFLOW_STATE_SQLITE_MULTI_HOST" in str(exc)
