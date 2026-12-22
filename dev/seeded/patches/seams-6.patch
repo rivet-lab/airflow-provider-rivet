@@ -1,8 +1,8 @@
 diff --git a/airflow_provider_rivet/operators.py b/airflow_provider_rivet/operators.py
-index d714c0d..f76d385 100644
+index 142d33c..70a18eb 100644
 --- a/airflow_provider_rivet/operators.py
 +++ b/airflow_provider_rivet/operators.py
-@@ -479,7 +479,7 @@ def config_present(path: Path) -> bool:
+@@ -584,7 +584,7 @@ URL_SCHEMES = {"gcs": "gs"}
  def places(doc: Mapping[str, Any]) -> set[str]:
      """Where a config writes: each export's bucket prefix (`s3://b/p/`) and its warehouse dataset or database."""
      out = set()
@@ -10,8 +10,8 @@ index d714c0d..f76d385 100644
 +    for export in doc.get("exports") or []:
          dest = export.get("destination") or {}
          if dest.get("bucket"):
-             out.add(f"{dest.get('type')}://{dest['bucket']}/{dest.get('prefix') or ''}")
-@@ -690,7 +690,7 @@ class RivetInitOperator(_RivetTask):
+             scheme = URL_SCHEMES.get(str(dest.get("type")), dest.get("type"))
+@@ -844,7 +844,7 @@ class RivetInitOperator(_SourceTask):
              return {"config": str(target), "written": False}
          finally:
              staged.unlink(missing_ok=True)

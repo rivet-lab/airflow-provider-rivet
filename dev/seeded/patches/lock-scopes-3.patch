@@ -1,8 +1,8 @@
 diff --git a/airflow_provider_rivet/exports.py b/airflow_provider_rivet/exports.py
-index f5fee4a..df86ccd 100644
+index 1e1075e..5a3b3ba 100644
 --- a/airflow_provider_rivet/exports.py
 +++ b/airflow_provider_rivet/exports.py
-@@ -39,7 +39,7 @@ def tables_of(entry: Mapping[str, Any]) -> list[str]:
+@@ -76,7 +76,7 @@ def tables_of(entry: Mapping[str, Any]) -> list[str]:
  
  def named_exports(config: Mapping[str, Any]) -> list[tuple[str, list[str]]]:
      """The (name, tables) of each named entry; an export that names no table is loaded under its own name."""

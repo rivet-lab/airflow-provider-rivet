@@ -60,6 +60,31 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 - The failure callback and the step's error line parse rivet's stderr lines through `reading._json_of`, as the summary
   does: the same result, one parser.
 
+- **First run**: every DAG built from the file starts with a `preflight` task (`RivetPreflightOperator`, `preflight:
+  false` leaves it out) that checks what the next tasks need and logs one PASS / WARN / FAIL / SKIP line per check with
+  what to change: the rivet binary and its version, the config and state folders, the state database, the source's
+  CDC settings (MySQL binlog settings, grants, `server_id`; PostgreSQL `wal_level`, `REPLICATION`, slots), the GCS
+  bucket and the BigQuery dataset (written to and in one location) until the stream has a checkpoint, and `rivet check`
+  once the config exists. A remote state server whose Connection names no `sslmode` rivet dials fails it before `init`
+  meets `RIVET_STATE_URL_TLS_REQUIRED`. The GCP key file is read as google-auth reads it (a service account key or the
+  file of `gcloud auth application-default login`); one it cannot read is a FAIL line, not a crash. A FAIL fails it with no retry. A check whose
+  client library is not installed is a SKIP that names the command to run by hand.
+- Every task logs where it reads and writes (`state    database ...`, `writes   bigquery ..., gcs ...`). While a rivet
+  step runs, a heartbeat every `progress_every` seconds (default 60, `None` for none) says how long it has run, the size
+  of its stderr and when rivet last wrote; the first names `tail -f <stderr path>`. `stream_stderr=True` copies rivet's
+  stderr lines into the task log as they come; DAGs built from the file set it (`stream_stderr: false` in the file).
+- `preflight` before `init` of a CDC source runs `rivet init --discover` with init's table arguments and WARNs of each
+  table rivet would page that the first run reads in one `SELECT` (a one-table source), with the fix: a paged
+  `backfill: auto` recipe (`chunk_by_key`, `parallel`) in place of `initial: snapshot` (rivet-lab/rivet#878). The bucket and dataset checks write once per place: a pass is recorded in
+  `<state_dir>/.preflight-staging.json` and checked again only when the bucket, prefix, project or dataset changes.
+  The state TLS check counts a host as local as rivet does: `localhost`, any loopback address (`127.0.0.0/8`, `::1`,
+  `[::1]`), a socket path, and every host of a comma list.
+- Docs: the bucket and the dataset are not created for you; running on Docker Compose (host and container paths, two
+  compose files and `--env-file`, `up -d --build`, a grey queued task, the hashed config is a working copy, restarting a
+  source); troubleshooting, with a 403 on served logs (the same `AIRFLOW__WEBSERVER__SECRET_KEY` on every service), and the
+  statement timeout of a one-table source's baseline (one `SELECT` of the whole table, stopped at 300 s), and `init`
+  left in the grid below `watcher` (a task of the DAG's first version).
+
 ### Changed (behaviour change)
 
 - Operators: the refusal, stop and process-release handling every rivet task repeated around its work is one helper,
@@ -79,6 +104,10 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 - A broken rivet binary (found on the `PATH`, but `--version` exits non-zero, times out or prints no version) is refused as `RIVET_AIRFLOW_BINARY_BROKEN` with the remedy "reinstall rivet or point `rivet_bin` at a binary that runs `--version`". It was `RIVET_AIRFLOW_BINARY_MISSING`, whose remedy was to install rivet. **Upgrade:** an alert rule, Slack filter or runbook that matches `RIVET_AIRFLOW_BINARY_MISSING` for a binary that is installed but broken must also match `RIVET_AIRFLOW_BINARY_BROKEN`; `BINARY_MISSING` is kept for a binary that is not found.
 - The state database create (`RivetInitOperator`) refuses a failed connection or `CREATE DATABASE` (a wrong host, a refused connection, a missing CREATEDB privilege, a name collision) as `RIVET_AIRFLOW_STATE_DATABASE` with the driver's text, redacted and cut, instead of a raw driver exception. Its password is masked before the text is read. **Upgrade:** the refusal is final: Airflow no longer retries an init task whose state server refused the connection, so a transient outage of the state server during init fails the task at once; clear the task and run it again once the server answers.
 - A `cdc.checkpoint` path (or the state directory's copy of it) under a directory the worker's user may not search is refused before rivet starts as `RIVET_AIRFLOW_STATE_UNREADABLE`, naming the path (and, for a permission denial, the remedy), instead of a raw `PermissionError` out of the preflight. **Upgrade:** a task that failed with a `PermissionError` traceback there (and was retried by Airflow) now fails once with the coded refusal; when the refusal reads `Permission denied`, give the worker's user search permission on the directories of the named path and run again; any other errno (for example a path name too long) is printed with its errno text and no permission remedy. A path with an embedded NUL reads as absent, as before.
+
+- The places a task writes are URLs to paste: `gs://bucket/prefix/`, not `gcs://`.
+- `examples/rivet_cdc_per_source.py` is deprecated in favour of `build_dags_from_file`.
+- The folders and the config a task creates are group-writable (`g+w`, the config `0o664`), never world-writable.
 
 ### Fixed
 

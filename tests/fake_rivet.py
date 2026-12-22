@@ -330,7 +330,8 @@ def main():
         print(json.dumps(error_line(text, 1, code)), file=sys.stderr)
         return 1
     play = {}
-    for key in (f"{sub}:{export}:{table}", f"{sub}:{export}", sub):
+    discover = ("init --discover",) if sub == "init" and "--discover" in argv else ()
+    for key in (*discover, f"{sub}:{export}:{table}", f"{sub}:{export}", sub):
         if key in spec:
             play = spec[key]
             break
