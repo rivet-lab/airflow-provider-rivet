@@ -65,7 +65,7 @@ MYSQL_OK = {
 def mysql(answers: dict[str, Any], server_id: int | None = 4271) -> list[Check]:
     db = Db({**MYSQL_OK, **answers})
     found = checks.mysql_source(MYSQL, server_id, lambda source: db)
-    assert db.closed
+    assert db.closed is True
     return found
 
 
@@ -80,7 +80,7 @@ PG_OK = {
 def postgres(answers: dict[str, Any]) -> list[Check]:
     db = Db({**PG_OK, **answers})
     found = checks.postgres_source(PG, lambda source: db)
-    assert db.closed
+    assert db.closed is True
     return found
 
 
