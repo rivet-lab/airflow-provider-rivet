@@ -5,11 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .._compat import DAG
 from ..codes import Code
-from ..operators import config_present
+from ..operators import RivetInitOperator, config_present
 from ..preflight import PreflightRefusal
 from ..sources import Source, SourcesFile, read_sources_file
 from .common import unit_of
@@ -93,5 +93,5 @@ def _source_dag(
     )
     for dag in dags.values():
         if "init" in dag.task_ids:
-            dag.get_task("init").init_origins = dict(source.origins)
+            cast(RivetInitOperator, dag.get_task("init")).init_origins = dict(source.origins)
     return dags
