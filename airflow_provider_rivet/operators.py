@@ -632,8 +632,8 @@ def check_writable(folder: Path) -> None:
 def make_shared_folder(folder: Path) -> None:
     """Create `folder` and its missing parents group-writable (g+w, never world-writable); existing ones are untouched."""
     missing = [p for p in (folder, *folder.parents) if not p.exists()]
+    folder.mkdir(parents=True, exist_ok=True)
     for path in reversed(missing):
-        path.mkdir(exist_ok=True)
         os.chmod(path, path.stat().st_mode | 0o020)
 
 
@@ -1044,7 +1044,7 @@ class RivetPreflightOperator(_SourceTask):
 
     def _staging(self, doc: Mapping[str, Any], env: Mapping[str, str], state_dir: Path) -> list[Check]:
         """The bucket and dataset the tasks write, written to once per place: `STAGING_CHECKED` records the ones passed."""
-        staged = staging_of(doc) if doc else {}
+        staged = staging_of(doc)
         if not doc:
             flags = {"--gcs-bucket": "bucket", "--bigquery-project": "project", "--bigquery-dataset": "dataset"}
             staged = {key: value for flag, key in flags.items() if (value := _value_of(self.init_args, flag))}

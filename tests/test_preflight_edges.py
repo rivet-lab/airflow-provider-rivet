@@ -9,12 +9,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from test_first_run import Caps
 from test_preflight_lines import Run, op_of
 from test_source_dags import Init
 
 from airflow_provider_rivet import checks, stderr
 from airflow_provider_rivet.checks import Check
-from airflow_provider_rivet.operators import RivetPreflightOperator
+from airflow_provider_rivet.operators import RivetPreflightOperator, _InitFailed, _refusal
 from airflow_provider_rivet.stderr import Follower
 
 pytest_plugins = ["test_preflight_lines"]
@@ -34,7 +35,7 @@ def blocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_a_baseline_that_cannot_use_its_work_folder_is_skipped_by_name_with_the_reason(init: Init, blocked: Path) -> None:
     found = op_of(init)._baseline("rivet", {}, blocked)
     assert (found.name, found.status) == ("baseline", "SKIP")
-    assert str(blocked / ".init") in found.detail and "Permission denied" in found.detail and not found.fix
+    assert str(blocked / ".init") in found.detail and "Permission denied" in found.detail and "Errno" not in found.detail
 
 
 def test_a_rivet_check_that_cannot_make_its_work_folder_is_skipped_by_name_with_the_reason(init: Init, blocked: Path) -> None:
@@ -43,16 +44,99 @@ def test_a_rivet_check_that_cannot_make_its_work_folder_is_skipped_by_name_with_
     assert str(blocked / ".init") in found.detail and "Permission denied" in found.detail
 
 
-def test_a_failed_rivet_check_carries_what_rivet_said_and_points_at_its_output(init: Init, run: Run) -> None:
-    init.run(init_args=["--tls", "disable"])
-    init.spec(yaml=init.config.read_text(), check_exit=2)
-    run()
-    [line] = [x for x in run.payload()["checks"] if x.startswith("FAIL rivet check")]
-    assert "binlog_format is STATEMENT" in line or "2" in line.partition(":")[2].partition(" -> fix:")[0]
-    assert (
-        line.endswith("-> fix: its output is above")
-        and "rivet check" in line.partition(":")[2].partition(" -> fix:")[0] + "rivet check"
+def test_a_failed_rivet_check_is_a_fail_by_name_carrying_what_failed_and_a_fix(
+    init: Init, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def failing(self: Any, *args: Any, **kwargs: Any) -> None:
+        raise _InitFailed("rivet check exited 2 at line 41", _refusal())
+
+    monkeypatch.setattr(RivetPreflightOperator, "_rivet", failing)
+    found = op_of(init)._rivet_check("rivet", {}, init.tmp / "state")
+    assert (found.name, found.status) == ("rivet check", "FAIL")
+    assert "line 41" in found.detail and found.fix
+
+
+def test_rivet_check_runs_in_the_work_folder_of_the_state_folder_and_leaves_the_outcome_to_the_check(
+    init: Init, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[Any] = []
+
+    def spy(self: Any, binary: str, argv: list[str], env: Any, work: Path, **kwargs: Any) -> None:
+        seen.append((binary, argv, work, kwargs))
+
+    monkeypatch.setattr(RivetPreflightOperator, "_rivet", spy)
+    found = op_of(init)._rivet_check("rivet", {}, init.tmp / "state")
+    assert found.status == "PASS" and seen == [
+        ("rivet", ["check", "--config", str(init.config)], init.tmp / "state" / ".init", {"outcome": ""})
+    ]
+
+
+def test_the_checks_read_the_config_with_the_environment_they_are_given(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
+    init.config.parent.mkdir(parents=True, exist_ok=True)
+    init.config.write_text("source: {type: mysql, url_env: '${SRC}'}\nexports:\n  - {name: a, table: t, mode: full}\n")
+    monkeypatch.setattr(RivetPreflightOperator, "_binary", lambda self, env: (None, []))
+    out = op_of(init)._checks({"SRC": "RIVET_X"})
+    assert [c for c in out if c.name == "config"] == []
+
+
+def test_the_binary_is_probed_at_the_path_that_was_resolved(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[Any] = []
+    monkeypatch.setattr("airflow_provider_rivet.operators.probe", lambda path: seen.append(path) or Caps("0.33.0 (abc)", True))
+    found, _ = op_of(init, rivet_bin=str(init.tmp / "bin" / "rivet"))._binary({})
+    assert found is not None and seen == [found]
+
+
+def test_a_refusal_met_while_the_environment_is_built_is_published_on_the_task_instance(
+    init: Init, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from conftest import FakeTI
+
+    from airflow_provider_rivet.preflight import Code, PreflightRefusal
+    from airflow_provider_rivet.tasklog import TaskLog
+
+    def refusing(self: Any, secrets: Any) -> dict[str, str]:
+        raise PreflightRefusal(Code.CONFIG_UNRESOLVED, "no value for X")
+
+    monkeypatch.setattr(RivetPreflightOperator, "_environment", refusing)
+    ti = FakeTI(task_id="preflight")
+    op = op_of(init)
+    op._tasklog = TaskLog("preflight", None, None, lambda level, text: None)
+    with pytest.raises(Exception, match="no value for X"):
+        op._run_with_secrets(ti, "r", "preflight", init.tmp)
+    assert len(ti.store) == 1
+
+
+def test_the_stage_of_a_config_is_read_from_the_config_and_its_checks_are_all_kept(
+    init: Init, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = init.tmp / "state" / "shop"
+    state.mkdir(parents=True)
+    seen: list[Any] = []
+    monkeypatch.setattr(
+        checks, "gcs", lambda bucket, prefix, key_file=None: (seen.append(bucket) or [Check("gcs", "PASS", "ok")], "EU")
     )
+    monkeypatch.setattr(checks, "bigquery", lambda project, dataset, location, key_file=None: [Check("bq", "PASS", "ok")])
+    doc = {
+        "exports": [{"name": "a", "destination": {"type": "gcs", "bucket": "cfg-bucket"}}],
+        "load": {"target": "bigquery", "project": "p", "dataset": "d"},
+    }
+    out = op_of(init)._staging(doc, {}, state)
+    assert seen == ["cfg-bucket"] and [c.name for c in out] == ["gcs", "bq"]
+
+
+def test_a_discover_log_with_bytes_that_are_not_text_is_still_read(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
+    def spawn(argv: Any, out: Any, log: Any, env: Any, cwd: Any, hold: Any) -> int:
+        log.flush()
+        with open(log.name, "ab") as raw:
+            raw.write(b"bad \xff byte\n")
+        return 1
+
+    lines: list[str] = []
+    said = type("Said", (), {"info": lambda self, fmt, *a: lines.append(a[0])})()
+    monkeypatch.setattr(RivetPreflightOperator, "log", said, raising=False)
+    monkeypatch.setattr("airflow_provider_rivet.operators.spawn", spawn)
+    found = op_of(init)._baseline("rivet", {}, init.tmp / "state")
+    assert found.status == "WARN" and len(lines) == 1 and "bad" in lines[0]
 
 
 def test_the_source_check_reads_the_stream_s_server_id_from_the_config(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -158,7 +242,7 @@ def _spawning(monkeypatch: pytest.MonkeyPatch, log_lines: int, code: int) -> lis
     names: list[str] = []
 
     def spawn(argv: Any, out: Any, log: Any, env: Any, cwd: Any, hold: Any) -> int:
-        names.extend([Path(out.name).name, Path(log.name).name])
+        names.extend([Path(out.name).name, Path(log.name).name, cwd])
         log.write("".join(f"line {i}\n" for i in range(log_lines)))
         return code
 
@@ -171,7 +255,7 @@ def test_the_discover_run_writes_its_document_and_its_log_into_the_work_folder(
 ) -> None:
     names = _spawning(monkeypatch, 1, 1)
     op_of(init)._baseline("rivet", {}, init.tmp / "state")
-    assert names == ["discover.json", "discover.log"]
+    assert names == ["discover.json", "discover.log", str(init.tmp / "state" / ".init")]
 
 
 def test_a_failed_discover_logs_the_last_twenty_lines_of_its_stderr(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:

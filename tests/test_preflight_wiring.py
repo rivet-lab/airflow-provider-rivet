@@ -36,6 +36,11 @@ def test_the_preflight_task_of_a_written_config_takes_its_config_and_state_folde
     assert check.state_dir == "/opt/airflow/rivet-state/shop" and check.mode == "cdc"
 
 
+def test_the_preflight_task_of_a_written_config_reads_the_source_and_the_state_with_their_connections(tmp_path: Path) -> None:
+    check = built(tmp_path)["rivet_shop_cdc"].get_task("preflight")
+    assert sorted(check.env_from_connections) == [SOURCE_ENV, "RIVET_STATE_URL"]
+
+
 def test_the_operator_arguments_reach_the_preflight_task_without_a_retry(tmp_path: Path) -> None:
     check = built(tmp_path, operator_kwargs={"rivet_bin": "/opt/rivet", "retries": 3})["rivet_shop_cdc"].get_task("preflight")
     assert check.rivet_bin == "/opt/rivet" and check.retries == 0

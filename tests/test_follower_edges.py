@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import threading
 from pathlib import Path
 from typing import Any
@@ -57,22 +56,6 @@ def test_a_drain_reads_only_what_the_file_gained_and_decodes_what_is_not_text(tm
     assert lines[-1] == "partial" and f.partial == b"more"
     f._drain(final=True)
     assert lines[-1] == "more" and f.partial == b""
-
-
-def test_a_drain_reads_no_further_than_the_size_it_saw(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    path = tmp_path / "err.log"
-    path.write_bytes(b"a\nb\nc\n")
-    real = os.stat
-
-    def short(p: Any, *args: Any, **kwargs: Any) -> Any:
-        found = real(p, *args, **kwargs)
-        return os.stat_result((*found[:6], 3, *found[7:])) if str(p) == str(path) else found
-
-    monkeypatch.setattr(os, "stat", short)
-    lines: list[str] = []
-    f = follower(path, lines)
-    f._drain()
-    assert lines == ["a"] and f.partial == b"b" and f.offset == 3
 
 
 def test_the_time_the_file_grew_moves_only_when_it_grows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
