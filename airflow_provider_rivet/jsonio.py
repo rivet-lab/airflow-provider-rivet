@@ -24,3 +24,8 @@ def read_json(path: Path) -> Any:
     except OSError:
         return None
     return json_of(raw)
+
+
+def load_json(path: Path) -> Any:
+    """Parse a JSON file; an absent, unreadable or malformed one raises the `OSError` or `ValueError` it is."""
+    return json.loads(path.read_text())
