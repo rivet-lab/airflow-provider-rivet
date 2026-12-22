@@ -23,14 +23,14 @@ def name_of(entry: Mapping[str, Any]) -> str:
 
 
 def checkpoints(config: Mapping[str, Any], base: Path) -> dict[str, Path]:
-    """The checkpoint file each export of the config names under `cdc.checkpoint`, by export name; relative to `base`."""
+    """The checkpoint file each export of the config names under `cdc.checkpoint`, by export name; a relative one is under `base`."""
     out = {}
     for entry in entries_of(config):
         cdc = entry.get("cdc")
         ref = cdc.get("checkpoint") if isinstance(cdc, Mapping) else None
         if ref:
             path = Path(str(_yaml.text_of(ref)))
-            out[name_of(entry)] = path if path.is_absolute() else base / path
+            out[name_of(entry)] = base / path
     return out
 
 
