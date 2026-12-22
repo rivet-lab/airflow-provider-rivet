@@ -76,7 +76,7 @@ def test_without_rivet_on_path_the_binary_the_rivet_cli_dependency_installed_is_
     """A worker started as `/venv/bin/airflow` without activating the venv has no `/venv/bin` on PATH."""
     monkeypatch.setattr("airflow_provider_rivet.preflight._packaged_rivet", lambda: "/venv/bin/rivet")
     assert resolve_binary("rivet", {"PATH": str(tmp_path)}) == "/venv/bin/rivet"
-    with pytest.raises(PreflightRefusal):  # an explicit other binary is never swapped for the packaged one
+    with pytest.raises(PreflightRefusal):
         resolve_binary("/opt/rivet-dev", {"PATH": str(tmp_path)})
 
 
