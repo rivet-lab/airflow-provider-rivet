@@ -3,6 +3,7 @@ name: PR rules
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
+  merge_group:
 
 permissions:
   contents: read
@@ -13,6 +14,7 @@ concurrency:
 
 jobs:
   pr-rules:
+    if: github.event_name == 'pull_request'
     name: PR rules (trailers, comments, deletions, ratchet, CHANGELOG)
     runs-on: ubuntu-latest
     timeout-minutes: 5
