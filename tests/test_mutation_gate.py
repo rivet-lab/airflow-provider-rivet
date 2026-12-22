@@ -92,6 +92,63 @@ def test_changed_globs_names_the_mutmut_functions_the_diff_touches(tmp_path: Pat
     assert gate.changed_globs(base) == [f"{PKG}.x_get__mutmut_*", f"{PKG}.mod.xǁKǁm__mutmut_*"]
 
 
+def test_a_function_carried_to_another_file_unchanged_is_not_mutated_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = "def f(a):\n    return a + 1\n"
+    base = _history(tmp_path, monkeypatch, {f"{PKG}/old.py": body + "\n\ndef g():\n    return 1\n"}, {f"{PKG}/new.py": body})
+    assert gate.touched_functions(base) == [(f"{PKG}.new.x_f__mutmut_*", True)]
+    assert gate.changed_globs(base) == []
+
+
+def test_a_function_carried_to_another_file_and_edited_is_mutated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    base = _history(
+        tmp_path,
+        monkeypatch,
+        {f"{PKG}/old.py": "def f(a):\n    return a + 1\n"},
+        {f"{PKG}/new.py": "def f(a):\n    return a + 2\n"},
+    )
+    assert gate.changed_globs(base) == [f"{PKG}.new.x_f__mutmut_*"]
+
+
+def test_a_function_edited_where_it_stands_is_mutated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    base = _history(
+        tmp_path,
+        monkeypatch,
+        {f"{PKG}/mod.py": "def f(a):\n    return a + 1\n\n\ndef g(a):\n    return a\n"},
+        {f"{PKG}/mod.py": "def f(a):\n    return a - 1\n\n\ndef g(a):\n    return a\n"},
+    )
+    assert gate.changed_globs(base) == [f"{PKG}.mod.x_f__mutmut_*"]
+
+
+def test_a_move_that_changes_the_class_the_decorator_or_the_name_is_not_a_move(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = _history(
+        tmp_path,
+        monkeypatch,
+        {
+            f"{PKG}/old.py": "class A:\n    def m(self):\n        return 1\n\n\n@cache\ndef f():\n    return 1\n\n\ndef h():\n    return 1\n"
+        },
+        {
+            f"{PKG}/new.py": "class B:\n    def m(self):\n        return 1\n\n\ndef f():\n    return 1\n\n\ndef k():\n    return 1\n"
+        },
+    )
+    assert gate.changed_globs(base) == [f"{PKG}.new.xǁBǁm__mutmut_*", f"{PKG}.new.x_f__mutmut_*", f"{PKG}.new.x_k__mutmut_*"]
+
+
+def test_a_change_of_a_comment_or_the_layout_alone_is_no_change_of_the_function(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = _history(
+        tmp_path,
+        monkeypatch,
+        {f"{PKG}/mod.py": "def f(a):\n    return a+1\n"},
+        {f"{PKG}/mod.py": "def f(a):\n    # kept\n    return (a + 1)\n"},
+    )
+    assert gate.changed_globs(base) == []
+
+
 def test_mode_targets_a_pull_request_only_when_package_code_changed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     base = _history(tmp_path, monkeypatch, {f"{PKG}/mod.py": "a = 1\n", "tests/t.py": "b = 1\n"}, {"tests/t.py": "b = 2\n"})
     assert gate.mode(base)[0] == "none"
@@ -188,6 +245,7 @@ def _gate_pr_setup(
     monkeypatch: pytest.MonkeyPatch, globs: list[str], survivor_lines: dict[str, int], returncode: int = 0, stdout: str = ""
 ) -> None:
     monkeypatch.setattr(gate, "changed_globs", lambda base: globs)
+    monkeypatch.setattr(gate, "generate_mutants", lambda: None)
     monkeypatch.setattr(
         gate, "run_mutmut", lambda args, label="", globs=None: subprocess.CompletedProcess([], returncode, stdout, "")
     )
@@ -201,23 +259,55 @@ def _gate_pr_setup(
     monkeypatch.setattr(gate, "show", lambda names: None)
 
 
-def test_gate_pr_fails_on_a_survivor_of_a_changed_line_and_lists_the_others(
+def test_gate_pr_runs_only_the_mutants_on_changed_lines_and_fails_on_a_survivor_there(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
     _gate_pr_setup(monkeypatch, [f"{PKG}.mod.x_f__mutmut_*"], {"1": 5, "3": 9})
+    ran = []
+    monkeypatch.setattr(
+        gate,
+        "run_mutmut",
+        lambda args, label="", globs=None: ran.append(list(args)) or subprocess.CompletedProcess([], 0, "", ""),
+    )
     assert gate.gate_pr("main", None) == 1
     out = capsys.readouterr().out
+    assert ran == [[f"{PKG}.mod.x_f__mutmut_1", f"{PKG}.mod.x_f__mutmut_2"]] or ran == [[f"{PKG}.mod.x_f__mutmut_1"]]
     assert "1 mutant(s) on changed lines not killed" in out
     assert f"survived   {PKG}.mod.x_f__mutmut_1" in out
-    assert f"  timeout    {PKG}.mod.x_f__mutmut_3  (line 9, not changed by this pull request)" in out
+    assert "3 mutants in 1 touched functions, " in out
 
 
-def test_gate_pr_passes_when_every_survivor_is_off_the_changed_lines(
+def test_gate_pr_passes_when_no_mutant_is_on_a_changed_line_and_runs_none(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
-    _gate_pr_setup(monkeypatch, [f"{PKG}.mod.x_f__mutmut_*"], {"1": 9, "3": 9})
+    _gate_pr_setup(monkeypatch, [f"{PKG}.mod.x_f__mutmut_*"], {"1": 9, "2": 9, "3": 9})
+    monkeypatch.setattr(gate, "run_mutmut", lambda *a, **k: pytest.fail("no mutant may run"))
+    assert gate.gate_pr("main", None) == 0
+    assert "no mutant on a changed line" in capsys.readouterr().out
+
+
+def test_gate_pr_passes_when_every_mutant_on_a_changed_line_is_killed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    _gate_pr_setup(monkeypatch, [f"{PKG}.mod.x_f__mutmut_*"], {"1": 9, "2": 5, "3": 9})
+    monkeypatch.setattr(gate, "statuses", lambda: {f"{PKG}.mod.x_f__mutmut_{n}": "killed" for n in (1, 2, 3)})
     assert gate.gate_pr("main", None) == 0
     assert "every mutant on a changed line is killed" in capsys.readouterr().out
+
+
+def test_gate_pr_leaves_a_mutant_of_a_message_out_before_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    _gate_pr_setup(monkeypatch, [f"{PKG}.mod.x_f__mutmut_*"], {"1": 5, "2": 5, "3": 5})
+    monkeypatch.setattr(gate, "text_only", lambda name: name.endswith("_2"))
+    assert gate.on_changed_lines([f"{PKG}.mod.x_f__mutmut_*"], {f"{PKG}/mod.py": {5}}) == [
+        f"{PKG}.mod.x_f__mutmut_1",
+        f"{PKG}.mod.x_f__mutmut_3",
+    ]
+
+
+def test_a_shard_takes_the_mutants_whose_number_ends_in_its_digit() -> None:
+    names = [f"{PKG}.mod.x_f__mutmut_{n}" for n in (1, 11, 12, 20)]
+    assert gate.of_shard(names, 1) == names[:2]
+    assert gate.of_shard(names, None) == names
 
 
 def test_gate_pr_with_no_changed_function_runs_nothing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
@@ -266,14 +356,3 @@ def test_text_only_is_true_for_a_mutant_that_rewrites_the_words_of_a_message(
 def test_text_only_is_false_when_the_mutant_is_not_in_the_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gate, "ROOT", tmp_path)
     assert gate.text_only(f"{gate.PACKAGE}.mod.x_f__mutmut_1") is False
-
-
-def test_gate_pr_lists_but_does_not_fail_a_survivor_that_only_rewrites_a_message(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
-) -> None:
-    _gate_pr_setup(monkeypatch, [f"{PKG}.mod.x_f__mutmut_*"], {"1": 5, "3": 5})
-    monkeypatch.setattr(gate, "text_only", lambda name: name.endswith("1"))
-    assert gate.gate_pr("main", None) == 1
-    out = capsys.readouterr().out
-    assert "1 mutant(s) on changed lines not killed" in out and f"  timeout    {PKG}.mod.x_f__mutmut_3" in out
-    assert f"survived   {PKG}.mod.x_f__mutmut_1  (rewrites only the words of a message; not held to a test)" in out
