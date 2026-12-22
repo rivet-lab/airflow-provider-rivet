@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,6 +9,7 @@ from typing import Any
 
 from .._compat import DAG, TaskGroup
 from ..invocation import PLAN_ERRORS, plan_layout
+from ..jsonio import read_json
 from ..operators import RivetApplyOperator, RivetPlanOperator, RivetRunOperator, RivetWaveBarrier
 from .common import ORDER_ONLY, _dag, _load_compact, _names, _Unit, _watch, task_name
 
@@ -29,9 +29,12 @@ class _Batch:
 
 def read_plan_layout(plan_file: str) -> list[dict[str, Any]]:
     """Waves from a `rivet plan --format json` file: `[{"wave", "exports", "heavy"}]`, lowest wave first."""
+    plan = read_json(Path(plan_file))
     try:
-        return plan_layout(json.loads(Path(plan_file).read_text()))
-    except (OSError, *PLAN_ERRORS) as exc:
+        if plan is None:
+            raise ValueError("absent or not JSON")
+        return plan_layout(plan)
+    except PLAN_ERRORS as exc:
         raise RuntimeError(
             f"{plan_file} is missing or is not `rivet plan --format json` output ({type(exc).__name__}); "
             f"write it with: rivet plan --config <config> --format json > {plan_file}"
