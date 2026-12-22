@@ -69,13 +69,13 @@ class Follower:
     def _run(self) -> None:
         """Drain the file every `poll` seconds and beat every `every`, until the step ends."""
         while not self.stop.wait(self.poll):
-            self._drain(final=False)
+            self._drain()
             now = time.monotonic()
             if self.on_beat and self.every and now - self.beat >= self.every:
                 self.beat = now
                 self.on_beat(now - self.started, self.size, now - self.grew)
 
-    def _drain(self, final: bool) -> None:
+    def _drain(self, final: bool = False) -> None:
         """Note what the file gained; pass each whole line, and on the `final` drain the unfinished one too."""
         try:
             size = os.stat(self.path).st_size
