@@ -1506,3 +1506,47 @@ def test_init_takes_only_its_own_parameters_and_the_builder_keeps_the_rest_for_t
     (tmp_path / "shop.yaml").write_text(CDC_CONFIG.format(env="RIVET_SOURCE_URL"))
     run = build(tmp_path, operator_kwargs=run_kwargs)["rivet_shop_cdc"].get_task("run")
     assert (run.lock_wait, run.extra_args) == (5, ["-p", "day=1"])
+
+
+def test_a_config_or_state_dir_key_of_the_dag_kwargs_still_overrides_the_tasks_and_is_not_a_dag_argument(tmp_path: Path) -> None:
+    """Pins the old behaviour: such a key reaches the tasks, never the DAG."""
+    dags = build_source_dags(
+        ["shop"],
+        mode="cdc",
+        config_dir=str(tmp_path),
+        state_root="/st",
+        state_connection="pg",
+        config="/c/x.yaml",
+        state_dir="/s/y",
+    )
+    task = dags["rivet_shop_cdc"].get_task("init")
+    assert (task.config, task.state_dir) == ("/c/x.yaml", "/s/y")
+
+
+def test_include_and_exclude_are_lists_of_names_and_reach_init_and_preflight_as_flags(tmp_path: Path) -> None:
+    """The init DAG's `init` and `preflight` tasks get the same init_args and globs; the config DAG's preflight gets the globs."""
+    for field in ("include", "exclude"):
+        with pytest.raises(ValueError, match=f"`{field}` is a list of names"):
+            build(tmp_path, **{field: "orders"})
+    dag = build(tmp_path, preflight=True, include=["a*"], exclude=["b*"])["rivet_shop_cdc"]
+    init, check = dag.get_task("init"), dag.get_task("preflight")
+    assert init.init_args[-4:] == ["--include", "a*", "--exclude", "b*"]
+    assert (init.source_env, check.source_env) == ("RIVET_SOURCE_URL", "RIVET_SOURCE_URL")
+    assert check.init_args == init.init_args
+    assert (check.config, check.state_dir) == (init.config, init.state_dir) == (str(tmp_path / "shop.yaml"), "/srv/state/shop")
+    (tmp_path / "shop.yaml").write_text(CDC_CONFIG.format(env="RIVET_SOURCE_URL"))
+    check = build(tmp_path, preflight=True, include=["a*"], exclude=["b*"])["rivet_shop_cdc"].get_task("preflight")
+    assert (check.include, check.exclude) == (["a*"], ["b*"])
+    assert (check.config, check.state_dir, check.source_env, check.init_args) == (
+        str(tmp_path / "shop.yaml"),
+        "/srv/state/shop",
+        None,
+        [],
+    )
+
+
+def test_a_batch_dag_built_from_a_config_gets_the_dag_arguments_of_its_source(tmp_path: Path) -> None:
+    (tmp_path / "shop.yaml").write_text(BATCH_CONFIG)
+    dag = build(tmp_path, mode="batch", tags=["x"])["rivet_shop_batch"]
+    assert dag.is_paused_upon_creation is True
+    assert "x" in dag.tags

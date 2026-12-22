@@ -7,10 +7,11 @@ import inspect
 import json
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from ._compat import DAG, TaskGroup
 from .codes import Code
@@ -116,9 +117,50 @@ def _common(config: str, state_dir: str | None, operator_kwargs: Mapping[str, An
     }
 
 
-def _settings(common: Mapping[str, Any]) -> dict[str, Any]:
-    """The DAG's own arguments among a builder's: everything but what its tasks take."""
-    return {k: v for k, v in common.items() if k not in ("config", "state_dir", "operator_kwargs")}
+@dataclass(frozen=True)
+class _Unit:
+    """The settings of one DAG: the config and state folder its tasks run on, their shared operator kwargs, the DAG's own."""
+
+    config: str
+    state_dir: str | None = None
+    operator_kwargs: Mapping[str, Any] = field(default_factory=dict)
+    dag_kwargs: Mapping[str, Any] = field(default_factory=dict)
+
+    def task_kwargs(self) -> dict[str, Any]:
+        """The arguments every task of the DAG gets."""
+        return _common(self.config, self.state_dir, self.operator_kwargs)
+
+    def init_kwargs(self) -> dict[str, Any]:
+        """The operator kwargs a task that only prepares the run takes."""
+        return {k: v for k, v in self.operator_kwargs.items() if k not in RUN_ONLY}
+
+
+def _unit_of(config: str, state_dir: str | None, operator_kwargs: Mapping[str, Any], settings: Mapping[str, Any]) -> _Unit:
+    """A unit whose `config` and `state_dir` a same-named key of `settings` overrides, as it always did; the DAG gets the rest."""
+    own = {k: v for k, v in settings.items() if k not in ("config", "state_dir")}
+    return _Unit(settings.get("config", config), settings.get("state_dir", state_dir), operator_kwargs, own)
+
+
+@dataclass(frozen=True)
+class _Wiring:
+    """How a source's tasks reach it: its Connection, its state Connection, and the globs a preflight compares."""
+
+    source: Mapping[str, Any]
+    state: Mapping[str, Any]
+    globs: tuple[Sequence[str], Sequence[str]] | None = None
+
+
+@dataclass(frozen=True)
+class _Batch:
+    """A validated batch DAG: its waves and what each export gets."""
+
+    waves: list[dict[str, Any]]
+    names: list[str]
+    plan_file: str | None
+    refresh_plan: bool
+    extract: str
+    load: bool
+    compact_exports: list[str]
 
 
 def _load_compact(units: Mapping[str, tuple[Any, dict[str, Any]]], compacted: Collection[str], common: Mapping[str, Any]) -> None:
@@ -136,12 +178,12 @@ def _load_compact(units: Mapping[str, tuple[Any, dict[str, Any]]], compacted: Co
                     loads[key] >> RivetCompactOperator(**task_kwargs, **common)
 
 
-def _built_or_refused(dag_id: str, mode: str, config: Path, common: Mapping[str, Any], build: Callable[[], DAG]) -> DAG:
+def _built_or_refused(dag_id: str, mode: str, unit: _Unit, build: Callable[[], DAG]) -> DAG:
     """The DAG `build` returns, or the refused DAG of what it raised: one config must not end the DAG file."""
     try:
         return build()
     except Exception as exc:
-        return _refused_dag(dag_id, mode, config, exc, common)
+        return _refused_dag(dag_id, mode, unit, exc)
 
 
 def read_plan_layout(plan_file: str) -> list[dict[str, Any]]:
@@ -217,13 +259,21 @@ def build_batch_dag(
         raise ValueError(f"compact_exports names exports the plan does not have: {unknown}")
     if compact_exports and not load:
         raise ValueError("compact_exports needs load=True: a compaction merges what the load buffered")
-    common = _common(config, state_dir, operator_kwargs)
-    extract_cls = RivetApplyOperator if extract == "apply" else RivetRunOperator
+    batch = _Batch(waves, names, plan_file, refresh_plan, extract, load, compact_exports)
+    return _batch_dag(dag_id, batch, _Unit(config, state_dir, operator_kwargs or {}, dag_kwargs))
+
+
+def _batch_dag(dag_id: str, batch: _Batch, unit: _Unit) -> DAG:
+    """The batch DAG of validated settings: plan, then the apply group wave by wave, then load and compact."""
+    common = unit.task_kwargs()
+    waves, names = batch.waves, batch.names
+    extract_cls = RivetApplyOperator if batch.extract == "apply" else RivetRunOperator
     taken = {task_name(n) for n in names}  # the ids of the group the barriers are in: no barrier takes an export's
 
-    with _dag(dag_id, ("rivet", "batch"), dag_kwargs) as dag:
+    with _dag(dag_id, ("rivet", "batch"), unit.dag_kwargs) as dag:
         # each gate is a list of at most one task, so no stand-in for "no gate yet" can become an upstream
-        plan = [RivetPlanOperator(task_id="plan", plan_file=plan_file, **common)] if plan_file and refresh_plan else []
+        plan_file = batch.plan_file
+        plan = [RivetPlanOperator(task_id="plan", plan_file=plan_file, **common)] if plan_file and batch.refresh_plan else []
         apply_tasks: dict[str, Any] = {}
         with TaskGroup(group_id="apply"):
             wave_done: list[Any] = []
@@ -246,9 +296,9 @@ def build_batch_dag(
                         RivetWaveBarrier(task_id=_barrier_id(f"wave_{wave['wave']}_done", taken), trigger_rule=ORDER_ONLY)
                     ]
                     [apply_tasks[name] for name in wave["exports"]] >> wave_done[0]
-        if load:
+        if batch.load:
             units = {name: (apply_tasks[name], {"task_id": task_name(name), "export": name}) for name in names}
-            _load_compact(units, compact_exports, common)
+            _load_compact(units, batch.compact_exports, common)
         _watch(dag)
     return dag
 
@@ -268,23 +318,18 @@ def build_cdc_dag(
     """One `run` task for the stream, then load.T >> compact.T per captured table."""
     tables = _names("tables", tables)
     return _cdc_dag(
-        dag_id, [(export, tables, tables if compact else [])], load, _common(config, state_dir, operator_kwargs), dag_kwargs
+        dag_id, [(export, tables, tables if compact else [])], load, _Unit(config, state_dir, operator_kwargs or {}, dag_kwargs)
     )
 
 
-def _cdc_dag(
-    dag_id: str,
-    streams: Sequence[tuple[str, Sequence[str], Sequence[str]]],
-    load: bool,
-    common: Mapping[str, Any],
-    dag_kwargs: Mapping[str, Any],
-) -> DAG:
+def _cdc_dag(dag_id: str, streams: Sequence[tuple[str, Sequence[str], Sequence[str]]], load: bool, unit: _Unit) -> DAG:
     """The CDC DAG of one or more streams: one stream's tasks at the top (`run`, `load.T`, `compact.T`), several streams'
     each in a group named after its export (rivet init writes one stream per table on SQL Server, Oracle, MongoDB and
     PostgreSQL outside `public`); the streams run side by side, each under its own export's lock."""
+    common = unit.task_kwargs()
     if load and any(not tables for _, tables, _ in streams):
         raise ValueError("`tables` lists the captured tables the load and compact tasks are built for")
-    with _dag(dag_id, ("rivet", "cdc"), dag_kwargs) as dag:
+    with _dag(dag_id, ("rivet", "cdc"), unit.dag_kwargs) as dag:
         for export, tables, compacted in streams:
             if len(streams) == 1:
                 _cdc_stream(export, tables, load, compacted, common)
@@ -372,33 +417,25 @@ def build_source_dags(
             "env_from_connections": {SOURCE_ENV: source, "RIVET_STATE_URL": state},
             "env_from_variables": variables,
         }
-        settings = {"is_paused_upon_creation": True, **dag_kwargs}
         dag_id = f"rivet_{name}_{mode}"
-        common = {"config": str(config), "state_dir": str(Path(state_root) / name), "operator_kwargs": kwargs, **settings}
+        unit = _unit_of(str(config), str(Path(state_root) / name), kwargs, {"is_paused_upon_creation": True, **dag_kwargs})
         source_init_args = [*(a.replace("{name}", name) for a in init_args), *filters]
         if not config_present(config):
-            dags[dag_id] = _init_dag(dag_id, mode, source_init_args, common)
+            dags[dag_id] = _init_dag(dag_id, mode, source_init_args, unit)
             if preflight:
-                _with_preflight(dags[dag_id], mode, source_init_args, common, SOURCE_ENV)
+                _with_preflight(dags[dag_id], mode, unit, init_args=source_init_args, source_env=SOURCE_ENV)
             continue
-        globs = (include, exclude) if preflight else None
-        build = partial(_config_dag, dag_id, mode, config, common, kwargs, source, state, globs)
-        dags[dag_id] = _built_or_refused(dag_id, mode, config, common, build)
+        wiring = _Wiring(source, state, (include, exclude) if preflight else None)
+        build = partial(_config_dag, dag_id, mode, unit, wiring)
+        dags[dag_id] = _built_or_refused(dag_id, mode, unit, build)
     return dags
 
 
-def _config_dag(
-    dag_id: str,
-    mode: str,
-    config: Path,
-    common: Mapping[str, Any],
-    kwargs: dict[str, Any],
-    source: Mapping[str, Any],
-    state: Mapping[str, Any],
-    globs: tuple[Sequence[str], Sequence[str]] | None = None,
-) -> DAG:
-    """The DAG built from a source's config; with `globs` (include, exclude), `preflight` first, comparing them."""
-    doc = read_config(str(config))
+def _config_dag(dag_id: str, mode: str, unit: _Unit, wiring: _Wiring) -> DAG:
+    """The DAG built from a source's config; with `wiring.globs` (include, exclude), `preflight` first, comparing them."""
+    kwargs = cast(dict[str, Any], unit.operator_kwargs)  # pragma: no mutate -- `cast` returns its value whatever the type
+    state, source, globs = wiring.state, wiring.source, wiring.globs
+    doc = read_config(unit.config)
     source_block = doc.get("source") or {}
     url_env = source_block.get("url_env")
     # rivet reads the secret itself: no source Connection is read for a `url_secret`, nor for a `password_secret` whose
@@ -407,33 +444,34 @@ def _config_dag(
         kwargs["env_from_connections"] = {"RIVET_STATE_URL": state}
     elif url_env and url_env != SOURCE_ENV:  # a config moved from cron names its own variable
         kwargs["env_from_connections"] = {url_env: source, "RIVET_STATE_URL": state}
-    dag = _dag_of_config(dag_id, mode == "cdc", config, doc, common)
+    dag = _dag_of_config(dag_id, mode == "cdc", doc, unit)
     if globs is not None:
-        _with_preflight(dag, mode, [], common, globs=globs)
+        _with_preflight(dag, mode, unit, globs=globs)
     return dag
 
 
 def _with_preflight(
     dag: DAG,
     mode: str,
-    init_args: list[str],
-    common: Mapping[str, Any],
+    unit: _Unit,
+    *,
+    init_args: list[str] | None = None,
     source_env: str | None = None,
     globs: tuple[Sequence[str], Sequence[str]] = ((), ()),
 ) -> None:
     """Put `preflight` (`RivetPreflightOperator`) before every task that starts the run; the watcher waits for it too."""
     roots = [t for t in dag.tasks if not t.upstream_task_ids]
-    task_kwargs = {k: v for k, v in common["operator_kwargs"].items() if k not in RUN_ONLY}
+    task_kwargs = unit.init_kwargs()
     with dag:
         check = RivetPreflightOperator(
             task_id=PREFLIGHT_ID,
             mode=mode,
             source_env=source_env,
-            init_args=init_args,
+            init_args=init_args or [],
             include=globs[0],
             exclude=globs[1],
-            config=common["config"],
-            state_dir=common["state_dir"],
+            config=unit.config,
+            state_dir=unit.state_dir,
             **{**task_kwargs, "retries": 0},
         )
         check.set_downstream(roots)
@@ -457,15 +495,15 @@ def build_config_dag(
     if mode is not None and mode not in MODES:
         raise ValueError("`mode` is 'cdc', 'batch' or None (read from the config)")
     _refuse_owned_kwargs(operator_kwargs)
-    common = {"config": config, "state_dir": state_dir, "operator_kwargs": dict(operator_kwargs or {}), **dag_kwargs}
+    unit = _Unit(config, state_dir, dict(operator_kwargs or {}), dag_kwargs)
 
     def build() -> DAG:
         """The DAG of the config read now, its mode the one given or the config's."""
         doc = read_config(config)
         as_cdc = any(mode_of(e) == "cdc" for e in entries_of(doc)) if mode is None else mode == "cdc"
-        return _dag_of_config(dag_id, as_cdc, Path(config), doc, common)
+        return _dag_of_config(dag_id, as_cdc, doc, unit)
 
-    return _built_or_refused(dag_id, mode or "config", Path(config), common, build)
+    return _built_or_refused(dag_id, mode or "config", unit, build)
 
 
 def _unresolved_compaction(config: Path, names: list[str]) -> tuple[Code, str]:
@@ -477,8 +515,9 @@ def _unresolved_compaction(config: Path, names: list[str]) -> tuple[Code, str]:
     )
 
 
-def _dag_of_config(dag_id: str, as_cdc: bool, config: Path, doc: Mapping[str, Any], common: Mapping[str, Any]) -> DAG:
+def _dag_of_config(dag_id: str, as_cdc: bool, doc: Mapping[str, Any], unit: _Unit) -> DAG:
     """The CDC (`as_cdc`) or batch DAG of a config read as `doc`; a config with no export for the mode is refused, coded."""
+    config = Path(unit.config)
     exports = entries_of(doc)
     held = shape_placeholders(doc)
     if held:
@@ -521,8 +560,7 @@ def _dag_of_config(dag_id: str, as_cdc: bool, config: Path, doc: Mapping[str, An
         unresolved = [name_of(e) for e in cdc if any(placeholder_decides_compaction(doc, e, t) for t in tables_of(e))]
         if unresolved:
             raise ConfigRefusal(*_unresolved_compaction(config, unresolved))
-        task_common = _common(common["config"], common["state_dir"], common["operator_kwargs"])
-        return _cdc_dag(dag_id, streams, bool(doc.get("load")), task_common, _settings(common))
+        return _cdc_dag(dag_id, streams, bool(doc.get("load")), unit)
     maybe = [
         name_of(e) if mode_of(e) == "cdc" else f"{name_of(e)}: `{mode_of(e)}` may be cdc"
         for e in exports
@@ -549,35 +587,40 @@ def _dag_of_config(dag_id: str, as_cdc: bool, config: Path, doc: Mapping[str, An
         exports=[name_of(e) for e in exports],
         load=bool(doc.get("load")),
         compact_exports=[name_of(e) for e in exports if compacts(doc, e)],  # a base_buffer export merges what it loads
-        **common,
+        config=unit.config,
+        state_dir=unit.state_dir,
+        operator_kwargs=unit.operator_kwargs,
+        **unit.dag_kwargs,
     )
 
 
-def _refused_dag(dag_id: str, mode: str, config: Path, exc: Exception, common: Mapping[str, Any]) -> DAG:
+def _refused_dag(dag_id: str, mode: str, unit: _Unit, exc: Exception) -> DAG:
     """The DAG of a source whose config could not be built: its one task fails naming the refusal. A refusal is shown as
     coded; any other exception (a config shape nobody foresaw) as what it is, so no config can end the DAG file."""
     refusal = (
         exc
         if isinstance(exc, PreflightRefusal)
-        else PreflightRefusal(Code.CONFIG_UNBUILDABLE, f"cannot build a DAG from {config}: {type(exc).__name__}: {exc}")
+        else PreflightRefusal(
+            Code.CONFIG_UNBUILDABLE, f"cannot build a DAG from {Path(unit.config)}: {type(exc).__name__}: {exc}"
+        )
     )
-    with _dag(dag_id, ("rivet", mode, "refused"), _settings(common)) as dag:
+    with _dag(dag_id, ("rivet", mode, "refused"), unit.dag_kwargs) as dag:
         # Airflow 3 stores retries=None as 0 and Airflow 2.10 keeps None: its CI job asserts 0
         RivetConfigRefused(task_id="config", refusal=str(refusal), code=refusal.code, retries=0)  # pragma: no mutate
     return dag
 
 
-def _init_dag(dag_id: str, mode: str, init_args: list[str], common: Mapping[str, Any]) -> DAG:
+def _init_dag(dag_id: str, mode: str, init_args: list[str], unit: _Unit) -> DAG:
     """The DAG of a source with no config yet: its one task writes the config."""
-    task_kwargs = {k: v for k, v in common["operator_kwargs"].items() if k not in RUN_ONLY}
-    with _dag(dag_id, ("rivet", mode, "init"), _settings(common)) as dag:
+    task_kwargs = unit.init_kwargs()
+    with _dag(dag_id, ("rivet", mode, "init"), unit.dag_kwargs) as dag:
         RivetInitOperator(
             task_id="init",
             mode=mode,
             source_env=SOURCE_ENV,
             init_args=init_args,
-            config=common["config"],
-            state_dir=common["state_dir"],
+            config=unit.config,
+            state_dir=unit.state_dir,
             **{**task_kwargs, "retries": 0},  # a failed init is re-run by the operator, after reading why it failed
         )
     return dag
@@ -608,8 +651,9 @@ def build_dags_from_file(
             dags.update(_source_dag(spec, source, operator_kwargs, dag_kwargs))
         except Exception as exc:
             refusal = PreflightRefusal(Code.SOURCES_FILE_REFUSED, f"source `{name}` of {path}: {type(exc).__name__}: {exc}")
-            common = {"is_paused_upon_creation": True, **dag_kwargs}
-            dags[dag_id] = _refused_dag(dag_id, spec.mode, spec.config_dir / f"{name}.yaml", refusal, common)
+            config = str(spec.config_dir / f"{name}.yaml")  # pragma: no mutate -- a coded refusal never prints the config path
+            unit = _unit_of(config, None, {}, {"is_paused_upon_creation": True, **dag_kwargs})  # pragma: no mutate -- same
+            dags[dag_id] = _refused_dag(dag_id, spec.mode, unit, refusal)
     return dags
 
 
