@@ -85,12 +85,10 @@ class Follower:
             self.size, self.grew = size, time.monotonic()
         if not self.on_line:
             return
-        data = b""
-        if size > self.offset:
-            with open(self.path, "rb") as handle:
-                handle.seek(self.offset)
-                data = handle.read(size - self.offset)
-            self.offset += len(data)
+        with open(self.path, "rb") as handle:
+            handle.seek(self.offset)
+            data = handle.read()
+        self.offset += len(data)
         *whole, self.partial = (self.partial + data).split(b"\n")
         if final and self.partial:
             whole, self.partial = [*whole, self.partial], b""
