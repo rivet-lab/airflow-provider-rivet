@@ -88,7 +88,7 @@ def _optional(*modules: str) -> Any:
     """The first of `modules` this worker can import, or None."""
     for module in modules:
         try:
-            return __import__(module, fromlist=["_"])
+            return __import__(module, fromlist=["_"])  # pragma: no mutate - any non-empty fromlist returns the module itself
         except ImportError:
             continue
     return None

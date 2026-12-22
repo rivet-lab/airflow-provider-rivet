@@ -14,7 +14,7 @@ DISCOVERY_FLAGS = ("--include", "--exclude", "--schema", "--table", "--tls", "--
 def discovery_args(init_args: Sequence[str]) -> list[str]:
     """The arguments of `init_args` that choose the tables, for `rivet init --discover`, which refuses the others."""
     out: list[str] = []
-    keep = False
+    keep = False  # pragma: no mutate - None and False both leave leading non-flag arguments out
     for arg in init_args:
         if arg.startswith("-"):
             keep = flag_of(arg) in DISCOVERY_FLAGS
