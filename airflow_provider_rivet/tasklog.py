@@ -41,7 +41,7 @@ STOP_WORD = {"refusal": "REFUSED", "crashed": "CRASHED"}
 
 
 def _plural(count: int, word: str) -> str:
-    return f"{count} {word}" if 1 == count else f"{count} {word}s"
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
 
 
 def _secs(seconds: float) -> str:
