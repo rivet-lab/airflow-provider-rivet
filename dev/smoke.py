@@ -278,6 +278,8 @@ def run_engine(engine: str, args: argparse.Namespace, ap: argparse.ArgumentParse
         os.environ["RIVET_EXAMPLE_LOAD"] = "1"
         os.environ.setdefault("RIVET_TEST_MINIO_AK", "minioadmin")
         os.environ.setdefault("RIVET_TEST_MINIO_SK", "minioadmin")
+    if args.clickhouse and engine != "postgres":
+        engines.require_rivet(spec, os.environ.get("RIVET_BIN", "rivet"))
     if engine == "postgres":
         if args.clickhouse:
             render_configs(state_dir, run)

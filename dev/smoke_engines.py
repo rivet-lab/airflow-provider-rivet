@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import urllib.parse
 from dataclasses import dataclass, field
@@ -52,6 +53,7 @@ class Engine:
     cdc_tables: tuple[str, ...] = tuple(TABLES)
     cdc_keys: dict = field(default_factory=dict)
     cdc_skip: str = ""
+    cdc_load_min: tuple[int, int, int] = (0, 0, 0)
     collections: bool = False
 
 
@@ -94,8 +96,29 @@ ENGINES = {
         None,
         "mongo",
         collections=True,
+        cdc_load_min=(0, 34, 0),
     ),
 }
+
+
+def rivet_version(binary: str) -> tuple[int, int, int]:
+    """The version of a rivet binary, from `rivet --version` ("rivet 0.34.0 (26fd1314b)")."""
+    out = subprocess.run([binary, "--version"], check=True, capture_output=True, text=True).stdout
+    found = re.search(r"(\d+)\.(\d+)\.(\d+)", out)
+    if not found:
+        raise SystemExit(f"smoke: `{binary} --version` printed no version: {out!r}")
+    return tuple(int(part) for part in found.groups())
+
+
+def require_rivet(engine: Engine, binary: str) -> None:
+    """Refuse a rivet too old to load the engine's CDC stream, naming the version that can."""
+    have = rivet_version(binary)
+    if have < engine.cdc_load_min:
+        need = ".".join(map(str, engine.cdc_load_min))
+        raise SystemExit(
+            f"smoke: {engine.name} CDC into ClickHouse needs rivet {need} or newer, this is {'.'.join(map(str, have))} "
+            "(older rivet refuses the load with RIVET_CONFIG_SOURCE_MODE_UNSUPPORTED); set RIVET_BIN to a newer rivet"
+        )
 
 
 def parse_engines(text: str) -> list[str]:

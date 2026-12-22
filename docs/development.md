@@ -122,7 +122,11 @@ What each engine runs, and what the source is compared on:
 | mysql | yes | yes, three tables | DuckDB's scanner; inside the container (`mysql`) when it cannot |
 | mssql | yes | `users` only: SQL Server captures per table, and the smoke makes `users` in the CDC instance with change capture on | `sqlcmd` inside the container |
 | oracle | yes | no: rivet refuses Oracle CDC on the stand's tables (BOOLEAN, JSON and identity columns) and cannot load an Oracle stream; the line says SKIP | `sqlplus` inside the container |
-| mongo | yes | yes, three collections | document count (`mongosh` inside the container); the Parquet shape is a `document` column, not columns |
+| mongo | yes | yes, three collections; loading it into ClickHouse needs rivet 0.34.0 or newer, the smoke says so and stops with FAIL on an older one | `_id` and the fields of the JSON `document`, aggregated by `mongosh` inside the container |
+
+`uv.lock` holds rivet-cli 0.34.0, the rivet the checks and `uv run --group gate python dev/smoke.py` use; the package still admits 0.32.2 (`MIN_RIVET_VERSION`), and the CI matrix job installs exactly that floor. On a rivet older than 0.34.0 the smoke refuses `--engines mongo --clickhouse` by saying that version is needed.
+
+Any error of an engine is a `FAIL` line for it, the other engines go on, and the exit code is not zero.
 
 The fingerprint is the one of PostgreSQL (rows, distinct `id`, non-null counts, numeric sums, text lengths), computed by the source itself where DuckDB has no scanner, and compared to a billionth. The container is the one that publishes the source's port; the smoke stops when none or several do.
 

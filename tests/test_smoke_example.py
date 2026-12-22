@@ -248,3 +248,13 @@ def test_a_failure_while_comparing_is_a_fail_line_and_not_an_abort(
     monkeypatch.setattr(smoke, "run_engine", boom)
     assert smoke.main(["--engines", "mysql"]) == 1
     assert "smoke mysql: FAIL (RuntimeError: source went away)" in capsys.readouterr().out
+
+
+def test_a_rivet_too_old_to_load_a_mongodb_stream_is_refused_with_the_version_that_can(engines, tmp_path: Path) -> None:
+    old = tmp_path / "rivet-old"
+    old.write_text("#!/bin/sh\necho 'rivet 0.32.2 (abc1234)'\n")
+    old.chmod(0o755)
+    assert engines.rivet_version(str(old)) == (0, 32, 2)
+    with pytest.raises(SystemExit, match=r"mongo CDC into ClickHouse needs rivet 0\.34\.0 or newer, this is 0\.32\.2"):
+        engines.require_rivet(engines.ENGINES["mongo"], str(old))
+    engines.require_rivet(engines.ENGINES["mysql"], str(old))
