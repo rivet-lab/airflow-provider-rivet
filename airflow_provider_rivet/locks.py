@@ -42,7 +42,14 @@ class LockOwner(Protocol):
     """The task a lock is taken for: its request, preflight, event sink, stop probe and the descriptors it holds."""
 
     stopped: Callable[[], bool] | None
-    lock_fds: tuple[int, ...]
+
+    @property
+    def lock_fds(self) -> tuple[int, ...]:
+        """The descriptors of the locks held."""
+        ...
+
+    @lock_fds.setter
+    def lock_fds(self, fds: tuple[int, ...]) -> None: ...
 
     @property
     def req(self) -> LockRequest:
