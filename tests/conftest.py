@@ -239,7 +239,7 @@ def own_temp_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def pauses(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     """The seconds a preflight check would sleep between connection tries, recorded instead of slept."""
     slept: list[float] = []
-    monkeypatch.setattr(checks, "sleep", slept.append)
+    monkeypatch.setattr(checks.base, "sleep", slept.append)
     return slept
 
 
