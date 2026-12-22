@@ -2,7 +2,7 @@ diff --git a/airflow_provider_rivet/operators/init.py b/airflow_provider_rivet/o
 index 0687124..94462d4 100644
 --- a/airflow_provider_rivet/operators/init.py
 +++ b/airflow_provider_rivet/operators/init.py
-@@ -170,7 +170,6 @@ class RivetInitOperator(_SourceTask):
+@@ -170,7 +170,6 @@ class RivetInitOperator(SourceTask):
              os.link(staged, target)
          except FileExistsError:
              self.log.info("%s was written meanwhile; it is kept", target)

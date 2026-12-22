@@ -25,7 +25,7 @@ unseeded:
     closes: the hostile test asserts the result is not None before it reads it
   - bug: seams-4
     date: "2026-11-02"
-    reason: architecture cleanup with no behaviour to seed; the run/refuse loop is one _RivetTask._guarded, the constructors keep their parameters because Airflow reads default_args and mapping kwargs from each class's signature
+    reason: architecture cleanup with no behaviour to seed; the run/refuse loop is one RivetTask._guarded, the constructors keep their parameters because Airflow reads default_args and mapping kwargs from each class's signature
     closes: the seams-3 seed, whose cells red when the init path stops reporting through the shared helper
   - bug: seams-5
     date: "2026-11-02"

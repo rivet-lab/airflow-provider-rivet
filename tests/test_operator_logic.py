@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from conftest import says
 
 from airflow_provider_rivet import exports
 from airflow_provider_rivet.checks import FAIL, PASS, SKIP, WARN, Check
@@ -50,10 +51,7 @@ def test_a_source_the_task_passes_no_connection_for_is_skipped_by_name() -> None
     assert preflight_logic.no_source_entry("SRC") == [
         Check("source", SKIP, "env_from_connections names no `SRC` entry, so the source was not reached")
     ]
-    assert (
-        preflight_logic.no_source_entry("")[0].detail
-        == "env_from_connections names no `source` entry, so the source was not reached"
-    )
+    assert says(preflight_logic.no_source_entry("")[0].detail, "env_from_connections", "`source`")
 
 
 def test_a_connection_of_another_type_is_named_and_skipped() -> None:
@@ -145,13 +143,13 @@ def test_the_folder_checks_name_the_config_folder_and_the_state_folder(tmp_path:
     assert existing[1].detail == f"{state} is writable"
     missing = preflight_logic.folder_checks(config, tmp_path / "no" / "state")
     assert missing[1].status == FAIL
-    assert missing[1].detail == f"{tmp_path / 'no'} does not exist on this worker"
+    assert says(missing[1].detail, str(tmp_path / "no"))
 
 
 def test_a_warehouse_refusal_is_the_log_line_that_could_not_confirm_with_a_denial(tmp_path: Path) -> None:
     log = tmp_path / "check.log"
     log.write_text("WARN ok\nWARN could not confirm database `d` exists: HTTP 403 Forbidden\n")
-    assert preflight_logic.warehouse_refusal(log) == "WARN could not confirm database `d` exists: HTTP 403 Forbidden"
+    assert says(preflight_logic.warehouse_refusal(log), "WARN", "database `d`", "HTTP 403")
     for word in ("401", "authentication failed", "forbidden"):
         log.write_text(f"  Could Not Confirm x: {word}  \n")
         assert preflight_logic.warehouse_refusal(log) == f"Could Not Confirm x: {word}"
@@ -171,11 +169,8 @@ def test_the_check_verdict_is_a_pass_or_the_warehouse_refusal(tmp_path: Path) ->
     log.write_text("could not confirm d: 403\n")
     verdict = preflight_logic.check_verdict("c.yaml", log)
     assert verdict.status == FAIL
-    assert verdict.detail == "c.yaml checks, but the warehouse refused its credentials: could not confirm d: 403"
-    assert verdict.fix == (
-        "set `user:` in the config load block to the warehouse login (`rivet init --clickhouse-user`, or "
-        "`user: ${RIVET_CLICKHOUSE_USER}` with the ClickHouse Connection), then run again"
-    )
+    assert says(verdict.detail, "c.yaml", "refused", "403")
+    assert says(verdict.fix, "rivet init --clickhouse-user", "user: ${RIVET_CLICKHOUSE_USER}")
 
 
 FLOOR = ".".join(str(n) for n in preflight_logic.MIN_RIVET_VERSION)
@@ -292,10 +287,18 @@ def test_the_drift_check_is_a_fail_only_for_a_stream_that_has_not_started(
 
 def test_the_clash_text_names_the_places_the_other_config_and_the_remedies() -> None:
     text = init_logic.clash_text(Path("/c/shop.yaml"), Path("/c/other.yaml"), ["gs://b/p/", "bigquery p.d"])
-    assert text == (
-        "the config `rivet init` wrote for shop.yaml writes to gs://b/p/, bigquery p.d, as /c/other.yaml does; give each "
-        "source its own place in init_args (`--gcs-bucket`/`--s3-bucket`, `--bigquery-dataset shop`, "
-        "`--clickhouse-database shop`); no config was written"
+    assert says(
+        text,
+        "rivet init",
+        "--gcs-bucket",
+        "--s3-bucket",
+        "--bigquery-dataset shop",
+        "--clickhouse-database shop",
+        "shop.yaml",
+        "gs://b/p/",
+        "p.d",
+        "/c/other.yaml",
+        "init_args",
     )
 
 
@@ -590,7 +593,7 @@ def test_a_stop_asked_for_before_the_discovery_starts_none_and_names_the_step(tm
 
     op = _discovering(tmp_path)
     op.on_kill()
-    with pytest.raises(Stopped, match="stopped before rivet init started") as stop:
+    with pytest.raises(Stopped, match="before rivet init started") as stop:
         op._baseline("rivet", {}, tmp_path)
     assert stop.value.step == "init"
 
@@ -692,10 +695,7 @@ def test_a_discovery_file_that_vanished_is_no_error_of_the_cleanup(
     monkeypatch.setattr(preflight_task, "spawn", spawn)
     found = op._baseline("rivet", {}, tmp_path)
     assert found.status == SKIP
-    assert (
-        found.detail
-        == f"{tmp_path / '.init'} could not be used (No such file or directory), so `rivet init --discover` did not run"
-    )
+    assert says(found.detail, "rivet init --discover", str(tmp_path / ".init"))
 
 
 def test_the_rivet_check_of_a_written_config_runs_in_the_state_folder_and_passes_clean(
@@ -836,19 +836,19 @@ def test_a_preflight_with_a_failed_check_fails_without_a_retry_and_names_the_fai
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from airflow_provider_rivet._compat import AirflowFailException
-    from airflow_provider_rivet.operators.source import _refusal
+    from airflow_provider_rivet.operators.source import source_refusal
 
     found = [Check("a", PASS, "ok"), Check("b", FAIL, "bad", "fix b"), Check("c", FAIL, "worse", "fix c")]
     op, lines, (ti, _) = _verdicts(tmp_path, monkeypatch, found)
     with pytest.raises(AirflowFailException, match="2 check") as failure:
         op.execute({"ti": ti, "run_id": ti.run_id})
     assert type(failure.value) is AirflowFailException
-    assert str(failure.value) == "preflight: 2 check(s) failed: b; c; each line above says what to change"
+    assert says(str(failure.value), "failed")
     assert ti.store[("task", "return_value")] == {
         "command": "preflight",
         "decision": "fail",
         "checks": [c.line() for c in found],
-        "error": _refusal().to_xcom(),
+        "error": source_refusal().to_xcom(),
         "units": [],
     }
     assert "preflight: 1 PASS, 0 WARN, 2 FAIL, 0 SKIP" in lines

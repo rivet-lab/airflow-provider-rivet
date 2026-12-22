@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from . import base
-from .base import FAIL, PASS, SKIP, WARN, Check, _first, _reached, _rows
+from .base import FAIL, PASS, SKIP, WARN, Check, fetch_rows, first_value, reached_or_failed
 
 MYSQL_CDC_SETTINGS = (
     ("log_bin", ("1", "ON"), "enable the binary log: `log_bin` (and a `server_id`) under [mysqld], then restart"),
@@ -35,7 +35,7 @@ def _connector(driver: Any, tls: str | None) -> Callable[[Any], Any]:
 def _setting_checks(cur: Any) -> list[Check]:
     """One check per binary-log setting a CDC stream needs, and the replica's `log_replica_updates` when it is one."""
     out: list[Check] = []
-    values = {variable: _first(cur, f"SELECT @@global.{variable}") for variable, _, _ in MYSQL_CDC_SETTINGS}
+    values = {variable: first_value(cur, f"SELECT @@global.{variable}") for variable, _, _ in MYSQL_CDC_SETTINGS}
     for variable, wanted, fix in MYSQL_CDC_SETTINGS:
         got = values[variable]
         if got is None:
@@ -43,8 +43,8 @@ def _setting_checks(cur: Any) -> list[Check]:
             continue
         ok = str(got).upper() in wanted
         out.append(Check(f"mysql {variable}", PASS if ok else FAIL, f"is {got}", "" if ok else fix))
-    if _rows(cur, "SHOW REPLICA STATUS") or _rows(cur, "SHOW SLAVE STATUS"):
-        relog = _first(cur, "SELECT @@global.log_replica_updates") or _first(cur, "SELECT @@global.log_slave_updates")
+    if fetch_rows(cur, "SHOW REPLICA STATUS") or fetch_rows(cur, "SHOW SLAVE STATUS"):
+        relog = first_value(cur, "SELECT @@global.log_replica_updates") or first_value(cur, "SELECT @@global.log_slave_updates")
         ok = str(relog).upper() in ("1", "ON")
         out.append(
             Check(
@@ -59,7 +59,7 @@ def _setting_checks(cur: Any) -> list[Check]:
 
 def _grants_check(cur: Any, login: Any) -> Check:
     """Whether the login holds the privileges a CDC stream reads with."""
-    held = _mysql_grants(str(r[0]) for r in _rows(cur, "SHOW GRANTS"))
+    held = _mysql_grants(str(r[0]) for r in fetch_rows(cur, "SHOW GRANTS"))
     missing = [g for g in MYSQL_GRANTS if g not in held]
     return Check(
         "mysql grants",
@@ -71,8 +71,10 @@ def _grants_check(cur: Any, login: Any) -> Check:
 
 def _server_id_check(cur: Any, wanted_id: int) -> Check:
     """Whether the stream's replica id is free: not the server's own and not a connected replica's."""
-    own = _first(cur, "SELECT @@global.server_id")
-    peers = [r for r in _rows(cur, "SHOW REPLICAS") or _rows(cur, "SHOW SLAVE HOSTS") if r and str(r[0]) == str(wanted_id)]
+    own = first_value(cur, "SELECT @@global.server_id")
+    peers = [
+        r for r in fetch_rows(cur, "SHOW REPLICAS") or fetch_rows(cur, "SHOW SLAVE HOSTS") if r and str(r[0]) == str(wanted_id)
+    ]
     clash = str(own) == str(wanted_id) or peers
     return Check(
         "mysql server_id",
@@ -90,7 +92,7 @@ def mysql_source(
     name = "mysql cdc"
     sql = "SELECT @@log_bin, @@binlog_format, @@binlog_row_image, @@binlog_row_metadata; SHOW GRANTS"
     if connect is None:
-        driver = base._optional("MySQLdb", "pymysql")
+        driver = base.optional_modules("MySQLdb", "pymysql")
         if driver is None:
             return [
                 Check(
@@ -101,7 +103,7 @@ def mysql_source(
                 )
             ]
         connect = _connector(driver, tls)
-    db, refused = _reached(name, connect, source, f"{source.host}:{source.port or 3306}", f"run by hand: {sql}")
+    db, refused = reached_or_failed(name, connect, source, f"{source.host}:{source.port or 3306}", f"run by hand: {sql}")
     if refused:
         return refused
     try:

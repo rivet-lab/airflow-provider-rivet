@@ -11,17 +11,17 @@ from airflow_provider_rivet.checks import base, discovery
 
 
 def test_optional_returns_the_leaf_of_a_dotted_module() -> None:
-    assert base._optional("os.path") is os.path
+    assert base.optional_modules("os.path") is os.path
 
 
 def test_optional_skips_a_missing_module_and_takes_the_next() -> None:
     import json
 
-    assert base._optional("rivet_no_such_module_a", "json") is json
+    assert base.optional_modules("rivet_no_such_module_a", "json") is json
 
 
 def test_optional_is_none_when_nothing_imports() -> None:
-    assert base._optional("rivet_no_such_module_a", "rivet_no_such_module_b") is None
+    assert base.optional_modules("rivet_no_such_module_a", "rivet_no_such_module_b") is None
 
 
 def test_write_probe_makes_a_hidden_probe_file_and_removes_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

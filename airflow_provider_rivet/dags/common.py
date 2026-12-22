@@ -17,7 +17,7 @@ from ..operators import (
     RivetInitOperator,
     RivetLoadOperator,
     RivetRunWatcher,
-    _RivetTask,
+    RivetTask,
 )
 from ..versions import warn_mismatch
 
@@ -28,7 +28,7 @@ DEFAULT_ARGS = {"retries": 2, "retry_delay": timedelta(minutes=5)}
 RUN_ONLY = (
     frozenset(inspect.signature(RivetBaseOperator.__init__).parameters)
     - frozenset(inspect.signature(RivetInitOperator.__init__).parameters)
-    - frozenset(inspect.signature(_RivetTask.__init__).parameters)
+    - frozenset(inspect.signature(RivetTask.__init__).parameters)
 )
 NOT_IN_TASK_ID = re.compile(r"[^A-Za-z0-9_.-]")
 
@@ -57,14 +57,14 @@ def task_name(name: str) -> str:
     return f"{safe}_{hashlib.sha256(name.encode()).hexdigest()[:8]}"
 
 
-def _names(field: str, value: Any) -> list[str]:
+def names_of(field: str, value: Any) -> list[str]:
     """A list of export or table names; a bare string would be split into one task per character (D28)."""
     if isinstance(value, str | bytes):
         raise ValueError(f"`{field}` is a list of names, not a string: write {field}=[{value!r}]")
     return list(value)
 
 
-def _refuse_owned_kwargs(operator_kwargs: Mapping[str, Any] | None) -> None:
+def refuse_owned_kwargs(operator_kwargs: Mapping[str, Any] | None) -> None:
     """Every builder's tasks run only after their upstream succeeded and one try at a time: `operator_kwargs` may not
     say otherwise (D24)."""
     for key, why in OWNED_BY_BUILDERS.items():
@@ -74,7 +74,7 @@ def _refuse_owned_kwargs(operator_kwargs: Mapping[str, Any] | None) -> None:
 
 def _common(config: str, state_dir: str | None, operator_kwargs: Mapping[str, Any] | None) -> dict[str, Any]:
     """The arguments every rivet task gets; its trigger rule is the builder's gate, whatever default_args says (D24)."""
-    _refuse_owned_kwargs(operator_kwargs)
+    refuse_owned_kwargs(operator_kwargs)
     return {
         "config": config,
         "state_dir": state_dir,
@@ -85,7 +85,7 @@ def _common(config: str, state_dir: str | None, operator_kwargs: Mapping[str, An
 
 
 @dataclass(frozen=True)
-class _Unit:
+class Unit:
     """The settings of one DAG: the config and state folder its tasks run on, their shared operator kwargs, the DAG's own."""
 
     config: str
@@ -102,13 +102,13 @@ class _Unit:
         return {k: v for k, v in self.operator_kwargs.items() if k not in RUN_ONLY}
 
 
-def _unit_of(config: str, state_dir: str | None, operator_kwargs: Mapping[str, Any], settings: Mapping[str, Any]) -> _Unit:
+def unit_of(config: str, state_dir: str | None, operator_kwargs: Mapping[str, Any], settings: Mapping[str, Any]) -> Unit:
     """A unit whose `config` and `state_dir` a same-named key of `settings` overrides, as it always did; the DAG gets the rest."""
     own = {k: v for k, v in settings.items() if k not in ("config", "state_dir")}
-    return _Unit(settings.get("config", config), settings.get("state_dir", state_dir), operator_kwargs, own)
+    return Unit(settings.get("config", config), settings.get("state_dir", state_dir), operator_kwargs, own)
 
 
-def _load_compact(units: Mapping[str, tuple[Any, dict[str, Any]]], compacted: Collection[str], common: Mapping[str, Any]) -> None:
+def load_compact(units: Mapping[str, tuple[Any, dict[str, Any]]], compacted: Collection[str], common: Mapping[str, Any]) -> None:
     """A `load` group with a load per unit after its upstream task, then a `compact` group with a compaction after the
     load of each unit in `compacted`."""
     loads = {}
@@ -123,7 +123,7 @@ def _load_compact(units: Mapping[str, tuple[Any, dict[str, Any]]], compacted: Co
                     loads[key] >> RivetCompactOperator(**task_kwargs, **common)
 
 
-def _watch(dag: DAG) -> None:
+def watch_dag(dag: DAG) -> None:
     """Add the task that fails the run when any other task failed; it carries no failure callback of its own."""
     tasks = list(dag.tasks)
     watcher = RivetRunWatcher(task_id=WATCHER_ID, trigger_rule="one_failed", on_failure_callback=None)
@@ -131,7 +131,7 @@ def _watch(dag: DAG) -> None:
     tasks >> watcher
 
 
-def _dag(dag_id: str, tags: Sequence[str], dag_kwargs: Mapping[str, Any]) -> DAG:
+def make_dag(dag_id: str, tags: Sequence[str], dag_kwargs: Mapping[str, Any]) -> DAG:
     """A DAG with the overlap limits ADR-0039's lease will later make redundant; a rivet-cli older than this provider
     needs is logged once by the parse (`versions.warn_mismatch`)."""
     warn_mismatch()

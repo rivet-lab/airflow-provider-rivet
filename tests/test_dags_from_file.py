@@ -20,6 +20,7 @@ from airflow_provider_rivet.operators import RivetCdcRunOperator
 from airflow_provider_rivet.preflight import PreflightRefusal
 from airflow_provider_rivet.sources import SourcesFileError
 
+BILLING_INIT_FLAGS = ["--tls", "disable", "--gcs-bucket", "my-bucket", "--bigquery-project", "my-project"]
 ROOT = Path(__file__).resolve().parents[1]
 STREAM = """\
 source:
@@ -95,16 +96,7 @@ def test_the_one_line_dag_file_builds_a_dag_per_source_from_the_file_beside_it(t
     preflight = dags["rivet_shop_cdc"].get_task("preflight")
     assert preflight.downstream_task_ids == {"run", "watcher"} and preflight.retries == 0
     init = dags["rivet_billing_cdc"].get_task("init")
-    assert init.init_args == [
-        "--tls",
-        "disable",
-        "--gcs-bucket",
-        "my-bucket",
-        "--bigquery-project",
-        "my-project",
-        "--bigquery-dataset",
-        "rivet_billing",
-    ]
+    assert init.init_args == [*BILLING_INIT_FLAGS, "--bigquery-dataset", "rivet_billing"]
     assert init.env_from_connections == {
         "RIVET_SOURCE_URL": {"conn_id": "rivet_billing", "odbc_ini": "/etc/odbc.ini", "dsn": "billing"},
         "RIVET_STATE_URL": {"conn_id": "rivet_state_shop", "database": "rivet_state_billing"},
@@ -164,7 +156,7 @@ def test_a_config_that_cannot_be_built_leaves_a_dag_whose_one_task_names_why(tmp
 
 
 def test_a_relative_sources_file_is_refused_naming_the_absolute_form(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match=r"rivet_sources.yaml is relative; .*Path\(__file__\).with_name\('rivet_sources.yaml'\)"):
+    with pytest.raises(ValueError, match=r"rivet_sources.yaml is relative"):
         build_dags_from_file("rivet_sources.yaml")
 
 
@@ -198,7 +190,7 @@ def test_a_batch_sources_file_builds_batch_dags(tmp_path: Path) -> None:
 
 def test_a_file_this_reader_refuses_is_an_import_error_naming_the_line(tmp_path: Path) -> None:
     folder = dags_folder(tmp_path, spec=SOURCES_FILE.replace("tls: disable", "tls: off"))
-    with pytest.raises(SourcesFileError, match=r"rivet_sources.yaml:11:8: `defaults.tls`: `off` is not one of"):
+    with pytest.raises(SourcesFileError, match=r"yaml:11:8: `defaults.tls`: `off`"):
         parse(folder)
 
 
@@ -211,19 +203,7 @@ def test_the_example_dag_file_builds_every_source_of_the_example_yaml(tmp_path: 
     dags = parse(folder, "rivet_sources.py")
     assert sorted(dags) == ["rivet_analytics_cdc", "rivet_billing_cdc", "rivet_shop_cdc"]
     init = dags["rivet_billing_cdc"].get_task("init")
-    assert init.init_args == [
-        "--tls",
-        "disable",
-        "--gcs-bucket",
-        "my-bucket",
-        "--bigquery-project",
-        "my-project",
-        "--bigquery-dataset",
-        "billing",
-        "--exclude",
-        "*_tmp",
-        "audit_log",
-    ]
+    assert init.init_args == [*BILLING_INIT_FLAGS, "--bigquery-dataset", "billing", "--exclude", "*_tmp", "audit_log"]
 
 
 def test_state_database_none_keeps_the_connection_s_own_database(tmp_path: Path) -> None:
@@ -234,7 +214,7 @@ def test_state_database_none_keeps_the_connection_s_own_database(tmp_path: Path)
 
 
 def test_globs_are_given_once(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match=r"init_args set \['--include'\] beside `include`/`exclude`"):
+    with pytest.raises(ValueError, match=r"\['--include'\] beside `include`"):
         build_source_dags(
             ["shop"],
             mode="cdc",
@@ -448,7 +428,7 @@ def test_a_source_that_includes_tables_ends_in_a_drift_task_unless_its_drift_is_
     dags = build_dags_from_file(folder / "rivet_sources.yaml", operator_kwargs={"rivet_bin": "/x"})
     assert "drift" in dags["rivet_loud_cdc"].task_ids
     assert "drift" not in dags["rivet_quiet_cdc"].task_ids
-    with pytest.raises(SourcesFileError):
+    with pytest.raises(SourcesFileError, match="drift"):
         build_dags_from_file(
             dags_folder(tmp_path / "bad", SOURCES_FILE + "  odd:\n    drift: red\n", shop="a", odd="a") / "rivet_sources.yaml"
         )

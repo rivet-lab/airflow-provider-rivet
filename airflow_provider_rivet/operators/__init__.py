@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .base import XCOM_KEY, _RivetTask, airflow_connection, airflow_variable, get_connection
+from .base import XCOM_KEY, RivetTask, airflow_connection, airflow_variable, get_connection
 from .config_files import URL_SCHEMES, config_present, make_shared_folder, places
 from .drift_task import RivetDriftOperator
 from .init import RivetInitOperator
@@ -17,11 +17,11 @@ from .run import (
     RivetPlanOperator,
     RivetRunOperator,
 )
-from .source import MODES, _InitFailed, check_mode, check_writable
+from .source import MODES, InitFailed, check_mode, check_writable
 
 __all__ = [
-    "_InitFailed",
-    "_RivetTask",
+    "InitFailed",
+    "RivetTask",
     "MODES",
     "URL_SCHEMES",
     "XCOM_KEY",

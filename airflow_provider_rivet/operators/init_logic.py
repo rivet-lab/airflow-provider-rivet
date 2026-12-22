@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from ..connections import kind_of
+from ..engine_names import CLICKHOUSE
 from ..exports import entries_of, mode_of, name_of, tables_of
 from ..preflight import PreflightRefusal, read_config
 from .config_files import places
@@ -56,7 +57,7 @@ def clickhouse_login(
             kind = kind_of(conn)
         except PreflightRefusal:
             continue
-        if kind == "clickhouse" and getattr(conn, "login", None):
+        if kind == CLICKHOUSE and getattr(conn, "login", None):
             return ["--clickhouse-user", str(conn.login)], conn_id
     return [], None
 

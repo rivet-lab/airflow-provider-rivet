@@ -55,8 +55,8 @@ def test_building_a_dag_logs_the_mismatch_once_per_process(
 ) -> None:
     fake_rivet_cli(monkeypatch, "0.31.0")
     with caplog.at_level(logging.WARNING, logger=versions.log.name):
-        common._dag("first", [], {})
-        common._dag("second", [], {})
+        common.make_dag("first", [], {})
+        common.make_dag("second", [], {})
     said = [r.getMessage() for r in caplog.records if r.name == versions.log.name]
     assert len(said) == 1 and "0.31.0" in said[0]
 

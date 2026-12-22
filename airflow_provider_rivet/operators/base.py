@@ -7,6 +7,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn, TypeVar
 
@@ -60,7 +61,30 @@ def get_connection(conn_id: str) -> Any:
     return resolve_database({"conn_id": conn_id}, airflow_connection)[0]
 
 
-class _RivetTask(BaseOperator):
+@dataclass(frozen=True)
+class TaskSettings:
+    """What every rivet task is told about its config and its environment, checked once when the task is made."""
+
+    config: str
+    state_dir: str | None
+    rivet_bin: str
+    env: Mapping[str, str] | None
+    env_from_connections: Mapping[str, Any] | None
+    env_from_variables: Mapping[str, str]
+    env_passthrough: tuple[str, ...]
+    cloud_credentials: tuple[str, ...]
+    connections: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        """Refuse an unknown cloud and a variable `env` and `env_from_variables` both set."""
+        if set(self.cloud_credentials) - set(CLOUD_ENV):
+            raise ValueError(f"cloud_credentials names {sorted(CLOUD_ENV)}, got {sorted(self.cloud_credentials)}")
+        both = sorted(set(self.env_from_variables) & set(self.env or {}))
+        if both:
+            raise ValueError(f"env and env_from_variables both set {both}: a variable has one value")
+
+
+class RivetTask(BaseOperator):
     """What every rivet task of this package has: the environment rivet runs with (Connections, odbc.ini data sources,
     key files), the task log, and how a task that ends before or between rivet's steps reports it (a refusal, a stop
     Airflow asked for), with `on_kill` reaching the running rivet. `RivetBaseOperator` adds the ADR-0039 invocation,
@@ -88,20 +112,26 @@ class _RivetTask(BaseOperator):
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
-        if set(cloud_credentials) - set(CLOUD_ENV):
-            raise ValueError(f"cloud_credentials names {sorted(CLOUD_ENV)}, got {sorted(cloud_credentials)}")
-        both = sorted(set(env_from_variables or {}) & set(env or {}))
-        if both:
-            raise ValueError(f"env and env_from_variables both set {both}: a variable has one value")
-        self.config = config
-        self.state_dir = state_dir
-        self.rivet_bin = rivet_bin
-        self.env = env
-        self.env_from_connections = env_from_connections
-        self.env_from_variables = dict(env_from_variables or {})
-        self.env_passthrough = tuple(env_passthrough)
-        self.cloud_credentials = tuple(cloud_credentials)
-        self.connections = tuple(connections)
+        settings = TaskSettings(
+            config=config,
+            state_dir=state_dir,
+            rivet_bin=rivet_bin,
+            env=env,
+            env_from_connections=env_from_connections,
+            env_from_variables=dict(env_from_variables or {}),
+            env_passthrough=tuple(env_passthrough),
+            cloud_credentials=tuple(cloud_credentials),
+            connections=tuple(connections),
+        )
+        self.config = settings.config
+        self.state_dir = settings.state_dir
+        self.rivet_bin = settings.rivet_bin
+        self.env = settings.env
+        self.env_from_connections = settings.env_from_connections
+        self.env_from_variables = settings.env_from_variables
+        self.env_passthrough = settings.env_passthrough
+        self.cloud_credentials = settings.cloud_credentials
+        self.connections = settings.connections
         self._proc: Any = None
         self._servers: dict[str, Any] = {}
         self._stop_requested = False  # pragma: no mutate - only ever read as a truth value, so None reads as False

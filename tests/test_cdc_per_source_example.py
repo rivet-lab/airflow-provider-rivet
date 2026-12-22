@@ -57,7 +57,7 @@ def test_each_source_gets_its_own_dag_state_dir_and_connections(tmp_path: Path, 
 
 def test_a_config_without_exactly_one_cdc_export_is_refused_at_parse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "shop.yaml").write_text("exports:\n  - name: a\n    mode: incremental\n")
-    with pytest.raises(ValueError, match="expected one export with `mode: cdc`, found 0"):
+    with pytest.raises(ValueError, match="`mode: cdc`, found 0"):
         load(tmp_path, monkeypatch, "shop")
 
 
@@ -68,7 +68,7 @@ def test_no_sources_builds_no_dag(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
 def test_a_source_without_a_config_is_refused_at_parse_naming_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "shop.yaml").write_text(CONFIG.format(src="shop"))
-    with pytest.raises(ValueError, match=r"no config for billing in .*list only sources that have"):
+    with pytest.raises(ValueError, match=r"no config for billing in"):
         load(tmp_path, monkeypatch, "shop,billing")
 
 

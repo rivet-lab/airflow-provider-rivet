@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import _yaml
+from .engine_names import MONGO
 
 COMPACTING_TARGETS = ("bigquery",)  # rivet's `LoadTarget::compacts`: the warehouses `rivet compact` can merge a buffer in
 
@@ -108,7 +109,7 @@ def load_mode(config: Mapping[str, Any], entry: Mapping[str, Any]) -> str:
     keyset = mode == "chunked" and entry.get("keyset_incremental") is True and bool(entry.get("chunk_by_key"))
     paged = (
         mode == "full"
-        and _yaml.text_of(source.get("type")) == "mongo"
+        and _yaml.text_of(source.get("type")) == MONGO
         and isinstance(mongo, Mapping)
         and mongo.get("resume") is True
         and mongo.get("page_size") is not None

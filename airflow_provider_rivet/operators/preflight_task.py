@@ -32,10 +32,10 @@ from .preflight_logic import (
     source_name,
     staging_checks,
 )
-from .source import _InitFailed, _refusal, _SourceTask
+from .source import InitFailed, SourceTask, source_refusal
 
 
-class RivetPreflightOperator(_SourceTask):
+class RivetPreflightOperator(SourceTask):
     """Checks, first in a source's DAG, what its tasks will need, one PASS / WARN / FAIL / SKIP line each."""
 
     command = "preflight"
@@ -67,7 +67,7 @@ class RivetPreflightOperator(_SourceTask):
         if bad:
             text = f"preflight: {len(bad)} check(s) failed: {'; '.join(c.name for c in bad)}; each line above says what to change"
             self._fail(
-                ti, {**payload, "error": _refusal().to_xcom(), "units": []}, text, retry=False
+                ti, {**payload, "error": source_refusal().to_xcom(), "units": []}, text, retry=False
             )  # pragma: no mutate - `retry` is read as a truth value
         return payload
 
@@ -165,6 +165,6 @@ class RivetPreflightOperator(_SourceTask):
             self._rivet(binary, ["check", "--config", str(self.config)], env, work, outcome="")
         except OSError as exc:
             return Check("rivet check", SKIP, f"{work} could not be made ({exc.strerror or exc}), so it did not run")
-        except _InitFailed as failure:
+        except InitFailed as failure:
             return Check("rivet check", FAIL, str(failure), "its output is above")
         return check_verdict(str(self.config), work / "check.log")

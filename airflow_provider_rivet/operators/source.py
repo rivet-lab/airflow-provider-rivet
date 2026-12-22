@@ -19,7 +19,7 @@ from ..invocation import (
 from ..locks import Stopped
 from ..result import ErrorObject, error_from_exit
 from ..sources import flag_of
-from .base import _RivetTask
+from .base import RivetTask
 from .config_files import make_shared_folder
 
 MODES = ("cdc", "batch")
@@ -37,23 +37,23 @@ def check_mode(mode: str) -> None:
 
 
 def check_writable(folder: Path) -> None:
-    """Raise `_InitFailed` naming the remedy when this process cannot create a file in `folder` (made if missing)."""
+    """Raise `InitFailed` naming the remedy when this process cannot create a file in `folder` (made if missing)."""
     try:
         make_shared_folder(folder)
         write_probe(folder)
     except OSError as exc:
         found, fix = not_writable(folder, exc)
-        raise _InitFailed(
-            f"{found}, so `rivet init` could not write the config there; {fix}; nothing was written", _refusal()
+        raise InitFailed(
+            f"{found}, so `rivet init` could not write the config there; {fix}; nothing was written", source_refusal()
         ) from None
 
 
-def _refusal() -> ErrorObject:
+def source_refusal() -> ErrorObject:
     """The error object of a refusal the init makes itself: rivet's `refusal` class, never retried."""
     return ErrorObject(code=None, kind=None, class_="refusal", exit_code=None, retryable=False, action=None)
 
 
-class _InitFailed(AirflowFailException):
+class InitFailed(AirflowFailException):
     """A failure of the init itself: the exception's text, and the error object its XCom payload carries."""
 
     def __init__(self, text: str, error: ErrorObject) -> None:
@@ -61,7 +61,7 @@ class _InitFailed(AirflowFailException):
         self.error = error
 
 
-class _SourceTask(_RivetTask):
+class SourceTask(RivetTask):
     """A task about one source beside its rivet tasks: its mode, data source entry, init arguments and rivet commands."""
 
     def __init__(self, *, mode: str, source_env: str | None = None, init_args: Sequence[str] = (), **kwargs: Any) -> None:
@@ -97,9 +97,9 @@ class _SourceTask(_RivetTask):
                 "%s", line
             )  # pragma: no mutate - info(line) is the same line: a logger formats no message given no args
         if code < 0:
-            raise _InitFailed(
+            raise InitFailed(
                 f"`rivet {argv[0]}` was killed by signal {-code}; its output is above{outcome}",
                 error_from_exit(None, -code),
             )
         if code != 0:
-            raise _InitFailed(f"`rivet {argv[0]}` exited {code}; its output is above{outcome}", error_from_exit(code, None))
+            raise InitFailed(f"`rivet {argv[0]}` exited {code}; its output is above{outcome}", error_from_exit(code, None))

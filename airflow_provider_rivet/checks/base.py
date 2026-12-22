@@ -66,7 +66,7 @@ def folder(name: str, path: Path, must_exist: bool = False) -> Check:
     return Check(name, PASS, f"{path} is writable" if probe_dir == path else f"{probe_dir} is writable; {path} is created there")
 
 
-def _reach(connect: Callable[[Any], Any], target: Any) -> Any:
+def connect_to(connect: Callable[[Any], Any], target: Any) -> Any:
     """`connect(target)`, tried `CONNECT_TRIES` times 1s, 2s, ... apart; the last failure is raised."""
     for attempt in range(1, CONNECT_TRIES):
         try:
@@ -76,15 +76,15 @@ def _reach(connect: Callable[[Any], Any], target: Any) -> Any:
     return connect(target)
 
 
-def _reached(name: str, connect: Callable[[Any], Any], target: Any, where: str, fix: str) -> tuple[Any, list[Check]]:
-    """The connection `_reach` makes, or a FAIL check named `name` that says where it could not connect and what to do."""
+def reached_or_failed(name: str, connect: Callable[[Any], Any], target: Any, where: str, fix: str) -> tuple[Any, list[Check]]:
+    """The connection `connect_to` makes, or a FAIL check named `name` that says where it could not connect and what to do."""
     try:
-        return _reach(connect, target), []
+        return connect_to(connect, target), []
     except Exception as exc:
         return None, [Check(name, FAIL, f"cannot connect to {where} after {CONNECT_TRIES} tries ({type(exc).__name__})", fix)]
 
 
-def _optional(*modules: str) -> Any:
+def optional_modules(*modules: str) -> Any:
     """The first of `modules` this worker can import, or None."""
     for module in modules:
         try:
@@ -94,7 +94,7 @@ def _optional(*modules: str) -> Any:
     return None
 
 
-def _first(cur: Any, sql: str) -> Any:
+def first_value(cur: Any, sql: str) -> Any:
     """The first value of a query, or None when the server refuses it (an unknown variable on an older MySQL)."""
     try:
         cur.execute(sql)
@@ -104,7 +104,7 @@ def _first(cur: Any, sql: str) -> Any:
     return row[0] if row else None
 
 
-def _rows(cur: Any, sql: str) -> list[Any]:
+def fetch_rows(cur: Any, sql: str) -> list[Any]:
     """Every row of a query, or none when the server refuses it."""
     try:
         cur.execute(sql)

@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import re
 import subprocess
 import sys
 from collections import defaultdict
@@ -22,6 +23,7 @@ BASELINE = ROOT / "dev" / "arch_baseline.json"
 LAYERS = (
     (
         "_compat",
+        "engine_names",
         "_yaml",
         "capabilities",
         "codes",
@@ -35,7 +37,7 @@ LAYERS = (
         "source_key",
         "stderr",
     ),
-    ("checks", "connections", "locks", "preflight", "reading", "sources", "tasklog"),
+    ("checks", "connections", "locks", "preflight", "reading", "sources", "sources_schema", "tasklog"),
     ("invocation",),
     ("operators",),
     ("callbacks", "dags"),
@@ -469,6 +471,41 @@ def check_exact_text(files: Files) -> list[Found]:
     return out
 
 
+LIMIT_NOQA = re.compile(r"noqa:[^\n]*\b(?:PLR091[0-5]|C901)\b")
+
+
+def measures(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, int]:
+    """What ruff's size limits bound in one function: arguments, returns, branches, statements and complexity."""
+    a = fn.args
+    nodes = [n for stmt in fn.body for n in ast.walk(stmt)]
+    branching = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler, ast.IfExp, ast.comprehension, ast.match_case)
+    return {
+        "args": len(a.posonlyargs) + len(a.args) + len(a.kwonlyargs) + bool(a.vararg) + bool(a.kwarg),
+        "returns": sum(isinstance(n, ast.Return) for n in nodes),
+        "branches": sum(isinstance(n, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.ExceptHandler)) for n in nodes),
+        "statements": sum(isinstance(n, ast.stmt) for n in nodes),
+        "complexity": 1
+        + sum(isinstance(n, branching) for n in nodes)
+        + sum(len(n.values) - 1 for n in nodes if isinstance(n, ast.BoolOp)),
+    }
+
+
+def check_limit_exceptions(files: Files) -> list[Found]:
+    """The size of each function that switches a ruff size limit off with `noqa`: it may only shrink."""
+    out = []
+    for path in package_paths(files):
+        lines = files[path].split("\n")
+        for scope, node in scoped(ast.parse(files[path])):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            header = "\n".join(lines[node.lineno - 1 : node.body[0].lineno - 1])
+            if not LIMIT_NOQA.search(header):
+                continue
+            for name, value in measures(node).items():
+                out.append(Found("function-limit", f"{path}::{scope}::{name}", value, f"{path}::{scope} has {name} {value}"))
+    return out
+
+
 CHECKS = (
     check_cycles,
     check_layers,
@@ -480,6 +517,7 @@ CHECKS = (
     check_empty_tests,
     check_vacuous_asserts,
     check_exact_text,
+    check_limit_exceptions,
 )
 
 
@@ -514,12 +552,13 @@ def compare(found: list[Found], baseline: dict[str, dict[str, int]]) -> list[str
 
 
 def growth(base: dict[str, dict[str, int]], head: dict[str, dict[str, int]]) -> list[str]:
-    """Baseline entries that are new or larger than on the base: the baseline may only shrink."""
+    """Baseline entries that are new or larger than on the base: the baseline may only shrink; a check the base has no section for starts here."""
     return [
-        f"GROWN [{check}] {key}: {base.get(check, {}).get(key, 0)} -> {amount}"
+        f"GROWN [{check}] {key}: {base[check].get(key, 0)} -> {amount}"
         for check, keys in head.items()
+        if check in base
         for key, amount in keys.items()
-        if amount > base.get(check, {}).get(key, 0)
+        if amount > base[check].get(key, 0)
     ]
 
 

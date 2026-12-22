@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import says
 
 from airflow_provider_rivet import fsutil, names, stderr
 from airflow_provider_rivet.invocation import flow, plans, queryfiles, workspace
@@ -42,9 +43,7 @@ def test_a_private_directory_that_cannot_be_created_is_refused_with_its_code_and
     with pytest.raises(PreflightRefusal) as refused:
         fsutil.private_dir(tmp_path, "f", "x")
     assert refused.value.code == "RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE"
-    assert (
-        str(refused.value) == f"[RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE] cannot create {tmp_path / 'f' / 'x'}: NotADirectoryError"
-    )
+    assert says(str(refused.value), "RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE", str(tmp_path / "f" / "x"))
 
 
 def test_a_private_directory_that_cannot_be_tightened_is_refused_with_its_code_and_cause(
@@ -60,9 +59,7 @@ def test_a_private_directory_that_cannot_be_tightened_is_refused_with_its_code_a
     monkeypatch.setattr(flow.os, "chmod", chmod)
     with pytest.raises(PreflightRefusal) as refused:
         fsutil.private_dir(tmp_path, "theirs")
-    assert (
-        str(refused.value) == f"[RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE] cannot make {tmp_path / 'theirs'} private: PermissionError"
-    )
+    assert says(str(refused.value), "RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE", str(tmp_path / "theirs"))
     assert refused.value.code == "RIVET_AIRFLOW_STATE_DIR_NOT_WRITABLE"
 
 

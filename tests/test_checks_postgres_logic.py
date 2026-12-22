@@ -151,7 +151,7 @@ def test_the_slot_is_matched_by_membership_not_by_substring() -> None:
 
 def test_the_slot_param_defaults_to_none_and_connect_to_the_driver(monkeypatch: pytest.MonkeyPatch) -> None:
     used: list[Any] = []
-    monkeypatch.setattr(checks.base, "_optional", lambda *names: used.append(names) or None)
+    monkeypatch.setattr(checks.base, "optional_modules", lambda *names: used.append(names) or None)
     found = checks.postgres_source(SERVER)
     assert used == [("psycopg2",)]
     assert [(c.name, c.status) for c in found] == [("postgres cdc", SKIP)]
@@ -174,7 +174,7 @@ def test_the_driver_connects_with_a_postgresql_url_of_the_source(monkeypatch: py
     urls: list[str] = []
     db = Db(good())
     fake = types.SimpleNamespace(connect=lambda url: urls.append(url) or db)
-    monkeypatch.setattr(checks.base, "_optional", lambda *names: fake)
+    monkeypatch.setattr(checks.base, "optional_modules", lambda *names: fake)
     source = types.SimpleNamespace(**(vars(SERVER) | {"conn_type": "mysql"}))
     found = checks.postgres_source(source, "mine")
     assert len(urls) == 1 and urls[0].startswith("postgresql://") and "pg-host:6543" in urls[0]
@@ -185,7 +185,7 @@ def test_a_driver_connect_error_is_a_fail_not_a_skip(monkeypatch: pytest.MonkeyP
     def refuse(url: str) -> Any:
         raise OSError("down")
 
-    monkeypatch.setattr(checks.base, "_optional", lambda *names: types.SimpleNamespace(connect=refuse))
+    monkeypatch.setattr(checks.base, "optional_modules", lambda *names: types.SimpleNamespace(connect=refuse))
     monkeypatch.setattr(checks.base, "sleep", lambda s: None)
     found = checks.postgres_source(SERVER)
     assert [(c.name, c.status) for c in found] == [("postgres cdc", FAIL)]

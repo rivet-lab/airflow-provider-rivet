@@ -12,8 +12,8 @@ from ..codes import Code
 from ..operators import config_present
 from ..preflight import PreflightRefusal
 from ..sources import Source, SourcesFile, read_sources_file
-from .common import _unit_of
-from .refused import _refused_dag
+from .common import unit_of
+from .refused import refused_dag
 from .source_dags import build_source_dags
 
 
@@ -43,8 +43,8 @@ def build_dags_from_file(
         except Exception as exc:
             refusal = PreflightRefusal(Code.SOURCES_FILE_REFUSED, f"source `{name}` of {path}: {type(exc).__name__}: {exc}")
             config = str(spec.config_dir / f"{name}.yaml")  # pragma: no mutate -- a coded refusal never prints the config path
-            unit = _unit_of(config, None, {}, {"is_paused_upon_creation": True, **dag_kwargs})  # pragma: no mutate -- same
-            dags[dag_id] = _refused_dag(dag_id, spec.mode, unit, refusal)
+            unit = unit_of(config, None, {}, {"is_paused_upon_creation": True, **dag_kwargs})  # pragma: no mutate -- same
+            dags[dag_id] = refused_dag(dag_id, spec.mode, unit, refusal)
     return dags
 
 

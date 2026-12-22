@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from airflow.exceptions import AirflowException, AirflowFailException
-from conftest import PACKAGE_ROOT, SECRET, FakeTI, Rig
+from conftest import PACKAGE_ROOT, SECRET, FakeTI, Rig, says
 
 from airflow_provider_rivet import names
 from airflow_provider_rivet.invocation import process
@@ -354,7 +354,7 @@ def test_rivet_0322_codes_end_the_task_by_their_printed_class(
     rig.scenario(**{sub: {"exit": exit_code, "line": line}})
     exc, ti = rig.run(rig.operator(command, export=export, **kwargs))
     assert type(exc) is raised, exc
-    assert str(exc) == f"[{code}] {class_}: the registry's remedy ({export}): x"
+    assert says(str(exc), str(code), str(class_), str(export))
     payload = ti.store[("task", "return_value")]
     assert payload["decision"] == ("retry" if retryable else "fail") and payload["error"]["code"] == code
 

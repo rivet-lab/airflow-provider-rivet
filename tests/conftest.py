@@ -34,6 +34,14 @@ DOC_FILES = (PACKAGE_ROOT / "README.md", *sorted(p for p in (PACKAGE_ROOT / "doc
 DOCS = "\n".join(p.read_text() for p in DOC_FILES)
 
 
+def says(text: object, *parts: object) -> bool:
+    """Assert that a message holds every name, code, status and value that says what it reports; the prose around them is free."""
+    shown = str(text)
+    missing = [str(p) for p in parts if str(p) not in shown]
+    assert not missing, f"{shown!r} does not hold {missing}"
+    return True
+
+
 def doc_section(heading: str) -> str:
     """The text under one heading of the one doc page that has it, up to the next heading of the same or a higher level."""
     pages = [t for t in (p.read_text() for p in DOC_FILES) if re.search(rf"^{re.escape(heading)}$", t, re.M)]
@@ -194,6 +202,20 @@ class Rig:
     def argv(self, sub: str) -> list[str]:
         """The argv of the last call of one subcommand."""
         return [c["argv"] for c in self.calls() if c["argv"][0] == sub][-1]
+
+    def applied_with_a_load_on_another_state_dir(self) -> tuple[dict, dict, Any]:
+        """The store and the payload of an apply that ran, and a load task downstream of it with a state directory of its own."""
+        from airflow_provider_rivet.operators import RivetApplyOperator, RivetLoadOperator
+
+        store: dict = {}
+        first = self.operator(RivetApplyOperator, task_id="apply.orders", export="orders")
+        payload, _ = self.run(first, FakeTI("apply.orders", store=store))
+        store[("apply.orders", "return_value")] = payload
+        other = self.tmp / "other-state"
+        other.mkdir()
+        load = self.operator(RivetLoadOperator, task_id="load.orders", export="orders", state_dir=str(other))
+        load.upstream_task_ids.add("apply.orders")
+        return store, payload, load
 
     def operator(self, cls: Any, **kwargs: Any) -> Any:
         """An operator wired to the fake binary, recording its structured log lines."""

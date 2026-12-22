@@ -7,4 +7,4 @@ diff --git a/airflow_provider_rivet/dags/cdc.py b/airflow_provider_rivet/dags/cd
      if load:
 -        units = {t: (run, {"task_id": task_name(warehouse_table(t)), "export": export, "table": t}) for t in tables}
 +        units = {t: (run, {"task_id": task_name(t), "export": export, "table": t}) for t in tables}
-         _load_compact(units, compacted, common)
+         load_compact(units, compacted, common)
