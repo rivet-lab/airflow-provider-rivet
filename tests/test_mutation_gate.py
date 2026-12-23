@@ -244,6 +244,8 @@ def test_gate_ratchet_judges_the_survivors_of_all_shards(
 def _gate_pr_setup(
     monkeypatch: pytest.MonkeyPatch, globs: list[str], survivor_lines: dict[str, int], returncode: int = 0, stdout: str = ""
 ) -> None:
+    monkeypatch.delenv("PLAN_MUTANTS", raising=False)
+    monkeypatch.delenv("MUTANTS_CACHE", raising=False)
     monkeypatch.setattr(gate, "changed_globs", lambda base: globs)
     monkeypatch.setattr(gate, "generate_mutants", lambda: None)
     monkeypatch.setattr(
@@ -304,10 +306,48 @@ def test_gate_pr_leaves_a_mutant_of_a_message_out_before_the_run(monkeypatch: py
     ]
 
 
-def test_a_shard_takes_the_mutants_whose_number_ends_in_its_digit() -> None:
+def test_a_shard_takes_the_mutants_whose_number_leaves_its_remainder() -> None:
     names = [f"{PKG}.mod.x_f__mutmut_{n}" for n in (1, 11, 12, 20)]
     assert gate.of_shard(names, 1) == names[:2]
     assert gate.of_shard(names, None) == names
+    assert gate.of_shard(names, 2, 3) == [names[1], names[3]] and gate.of_shard(names, 0, 3) == [names[2]]
+    every = [f"{PKG}.mod.x_f__mutmut_{n}" for n in range(37)]
+    for count in range(1, 11):
+        parts = [gate.of_shard(every, i, count) for i in range(count)]
+        assert sorted(sum(parts, [])) == sorted(every)
+        assert max(map(len, parts)) - min(map(len, parts)) <= 1
+
+
+@pytest.mark.parametrize(("mutants", "shards"), [(1, 1), (15, 1), (16, 2), (36, 3), (90, 6), (150, 10), (151, 10), (5000, 10)])
+def test_a_pull_request_gets_a_shard_for_every_fifteen_mutants_at_most_ten(mutants: int, shards: int) -> None:
+    assert gate.shard_count(mutants) == shards
+
+
+def test_the_plan_runs_no_shard_without_a_mutant_on_a_changed_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gate, "mode", lambda base: ("targeted", []))
+    monkeypatch.setattr(gate, "changed_globs", lambda base: [f"{PKG}.mod.x_f__mutmut_*"])
+    monkeypatch.setattr(gate, "generate_mutants", lambda: None)
+    monkeypatch.setattr(gate, "changed_lines", lambda base, spec="": {})
+    monkeypatch.setattr(gate, "on_changed_lines", lambda globs, changed: [f"m{n}" for n in range(36)])
+    assert gate.plan("main") == ("targeted", 36)
+    monkeypatch.setattr(gate, "on_changed_lines", lambda globs, changed: [])
+    assert gate.plan("main") == ("none", 0)
+    monkeypatch.setattr(gate, "changed_globs", lambda base: [])
+    assert gate.plan("main") == ("none", 0)
+    monkeypatch.setattr(gate, "mode", lambda base: ("none", []))
+    monkeypatch.setattr(
+        gate, "generate_mutants", lambda: pytest.fail("a pull request that changes no function generates nothing")
+    )
+    assert gate.plan("main") == ("none", 0)
+
+
+def test_the_plan_prints_the_lines_the_workflow_reads(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:
+    monkeypatch.setattr(gate, "plan", lambda base: ("targeted", 36))
+    assert gate.main(["plan", "origin/main"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["mode=targeted", "mutants=36", "shards=[0, 1, 2]", "count=3"]
+    monkeypatch.setattr(gate, "plan", lambda base: ("none", 0))
+    assert gate.main(["plan"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["mode=none", "mutants=0", "shards=[]", "count=0"]
 
 
 def test_gate_pr_with_no_changed_function_runs_nothing(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture) -> None:

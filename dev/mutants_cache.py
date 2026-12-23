@@ -250,9 +250,17 @@ def split(names: list[str], cache: dict, now: dict, same_environment: bool) -> t
     return reused, rerun, reasons
 
 
-def remember(killed: list[str], now: dict, covering: dict[str, set[str]], env: dict[str, str]) -> dict:
-    """The cache after a run: every killed mutant with the tests that ran it, those tests with the functions they call, and
-    the functions with their prints, as they are now."""
+def remember(
+    killed: list[str],
+    now: dict,
+    covering: dict[str, set[str]],
+    env: dict[str, str],
+    before: dict | None = None,
+    carried: list[str] = (),
+) -> dict:
+    """The cache after a run: every mutant killed in it with the tests that ran it, those tests with the functions they call,
+    and the functions with their prints, as they are now; and the `carried` kills of `before`, as recorded there (they were
+    judged to stand, so what they rest on is as it is now)."""
     kept = {"version": VERSION, "environment": env, "functions": {}, "tests": {}, "killed": {}}
     calls: dict[str, set[str]] = {}
     for function, tests in covering.items():
@@ -269,6 +277,15 @@ def remember(killed: list[str], now: dict, covering: dict[str, set[str]], env: d
             kept["tests"][test] = {"print": now["tests"].get(test, "?"), "calls": sorted(calls[test])}
             for called in calls[test]:
                 kept["functions"][called] = now["functions"].get(called, "?")
+    for name in carried if before is not None else ():
+        entry = before["killed"][name]
+        mangled = name.rpartition("__mutmut_")[0]
+        kept["killed"][name] = entry
+        kept["functions"][mangled] = now["functions"].get(mangled, before["functions"].get(mangled, "?"))
+        for test in entry["tests"]:
+            kept["tests"][test] = before["tests"][test]
+            for called in before["tests"][test]["calls"]:
+                kept["functions"][called] = now["functions"].get(called, before["functions"].get(called, "?"))
     return kept
 
 
