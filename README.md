@@ -72,7 +72,7 @@ Then, by what you want next:
   the task; nothing secret is in argv, XCom or the task log.
 
 Status: alpha. It is versioned independently of the binary and checks
-the binary's version at run time (minimum **rivet 0.32.2**; a lower one is refused with both
+the binary's version at run time (minimum **rivet 0.32.2**, **0.33.0** for Secret Manager; the checks run on 0.34.0; a lower one is refused with both
 versions in the message). Supported: Airflow 2.10+ and 3.x, Python 3.12+ (Airflow 2.10 only on 3.12).
 
 ## Install
@@ -93,7 +93,7 @@ RUN pip install --no-cache-dir airflow-provider-rivet
 
 The operators run `rivet` from the worker's `PATH`, else the binary `rivet-cli` installed into
 Airflow's environment. To run another build, pass `rivet_bin="/abs/path/rivet"` (for example one
-copied from `ghcr.io/panchenkoai/rivet:v0.32.2`).
+copied from `ghcr.io/panchenkoai/rivet:v<version>`).
 
 **Versions.** Install one provider version in every Airflow service (scheduler, DAG processor, workers): a DAG file
 written for a newer provider fails its parse with an `ImportError` of the name it lacks. The quickstart DAG file and
