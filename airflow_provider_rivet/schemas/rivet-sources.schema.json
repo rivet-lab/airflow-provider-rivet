@@ -93,6 +93,10 @@
           "type": "boolean",
           "description": "Run the `preflight` task first in the source's DAG (the binary, folders, state database, the source's CDC settings, the bucket and dataset before the stream starts, `rivet check`); default true."
         },
+        "drift": {
+          "enum": ["fail", "warn"],
+          "description": "What the run does when the config differs from the file's include and exclude once the config exists: `fail` (default) loads the config as it is and ends the DAG run red naming the tables; `warn` leaves the preflight WARN only."
+        },
         "stream_stderr": {
           "type": "boolean",
           "description": "Copy rivet's stderr into the task log as it is written; default true. The heartbeat line comes either way."

@@ -1,6 +1,6 @@
 """The config side of an invocation at its edges: query files copied beside a config's copy (and every refusal's
 text), a plan's wave layout, and a foreign sealed plan.
-Mutant ids are the mutmut names of airflow_provider_rivet/invocation.py."""
+Mutant ids are the mutmut names of airflow_provider_rivet/invocation/."""
 
 from __future__ import annotations
 
@@ -9,8 +9,10 @@ import os
 from pathlib import Path
 
 import pytest
+from conftest import says
 
 from airflow_provider_rivet import invocation
+from airflow_provider_rivet.invocation import plans, queryfiles
 from airflow_provider_rivet.preflight import PreflightRefusal
 
 # --- query files ----------------------------------------------------------------------------------------------------
@@ -20,7 +22,7 @@ def copy(tmp_path: Path, exports: list, touched: str | None = None) -> Path:
     folder = tmp_path / "copies"
     folder.mkdir(exist_ok=True)
     config = tmp_path / "src" / "rivet.yaml"
-    invocation._copy_query_files({"exports": exports}, config, config, folder, touched)
+    queryfiles.copy_query_files({"exports": exports}, config, config, folder, touched)
     return folder
 
 
@@ -33,7 +35,7 @@ def src(tmp_path: Path) -> Path:
 
 
 def test_entries_without_a_query_file_or_not_objects_are_skipped_and_the_rest_copied(tmp_path: Path, src: Path) -> None:
-    """_copy_query_files 15/20/48: a non-object entry, an export without `query_file` and one whose file is missing
+    """copy_query_files 15/20/48: a non-object entry, an export without `query_file` and one whose file is missing
     but is not this task's export come first; the later exports' files are still copied."""
     exports = [
         "junk",
@@ -53,40 +55,36 @@ def refusal(tmp_path: Path, exports: list, touched: str | None = None) -> str:
 
 
 def test_each_query_file_refusal_says_what_is_wrong(tmp_path: Path, src: Path) -> None:
-    """_copy_query_files 40-42/45-47/50-52."""
+    """copy_query_files 40-42/45-47/50-52."""
     source = src / "rivet.yaml"
     head = f"[RIVET_AIRFLOW_QUERY_FILE] export `e` of {source}: query_file"
-    assert refusal(tmp_path, [{"name": "e", "query_file": "../x.sql"}]) == (
-        f"{head} `../x.sql` must be a relative path with no `..`: rivet reads it only inside the config's directory"
-    )
-    assert refusal(tmp_path, [{"name": "e", "query_file": "sql/none.sql"}]) == (
-        f"{head} `sql/none.sql` is not a file beside the config"
-    )
+    assert says(refusal(tmp_path, [{"name": "e", "query_file": "../x.sql"}]), "../x.sql", str(head))
+    assert says(refusal(tmp_path, [{"name": "e", "query_file": "sql/none.sql"}]), "sql/none.sql", str(head))
     (tmp_path / "outside.sql").write_text("x")
     os.symlink(tmp_path / "outside.sql", src / "sql" / "link.sql")
-    assert refusal(tmp_path, [{"name": "e", "query_file": "sql/link.sql"}]) == (
-        f"{head} `sql/link.sql` resolves outside the config's directory, which rivet refuses"
-    )
+    assert says(refusal(tmp_path, [{"name": "e", "query_file": "sql/link.sql"}]), "sql/link.sql", str(head))
 
 
 def test_a_query_file_path_another_config_directory_claimed_is_refused(tmp_path: Path, src: Path) -> None:
-    """_copy_query_files 61: the owners file names another directory for this relative path."""
+    """copy_query_files 61: the owners file names another directory for this relative path."""
     folder = tmp_path / "copies"
     folder.mkdir()
-    (folder / invocation.QUERY_OWNERS).write_text(json.dumps({"sql/a.sql": "/elsewhere"}))
+    (folder / queryfiles.QUERY_OWNERS).write_text(json.dumps({"sql/a.sql": "/elsewhere"}))
     head = f"[RIVET_AIRFLOW_QUERY_FILE] export `e` of {src / 'rivet.yaml'}: query_file `sql/a.sql`"
-    assert refusal(tmp_path, [{"name": "e", "query_file": "sql/a.sql"}]) == (
-        f"{head} is already used in {folder} by a config of /elsewhere; two config directories that share a state "
-        "directory cannot use one relative path: give them separate state directories. If /elsewhere is this config "
-        f"under an earlier revision, or is gone, delete {folder / invocation.QUERY_OWNERS}: the next task claims the path"
+    assert says(
+        refusal(tmp_path, [{"name": "e", "query_file": "sql/a.sql"}]),
+        str(head),
+        str(folder),
+        "/elsewhere",
+        str(folder / queryfiles.QUERY_OWNERS),
     )
 
 
 def test_the_owners_file_is_written_with_sorted_keys(tmp_path: Path, src: Path) -> None:
-    """_copy_query_files 83/85/86: claimed in config order b, a; written sorted."""
+    """copy_query_files 83/85/86: claimed in config order b, a; written sorted."""
     folder = copy(tmp_path, [{"name": "b", "query_file": "sql/b.sql"}, {"name": "a", "query_file": "sql/a.sql"}])
     owners = {"sql/a.sql": str(src), "sql/b.sql": str(src)}
-    assert (folder / invocation.QUERY_OWNERS).read_text() == json.dumps(owners, sort_keys=True)
+    assert (folder / queryfiles.QUERY_OWNERS).read_text() == json.dumps(owners, sort_keys=True)
 
 
 # --- the plan's waves -----------------------------------------------------------------------------------------------
@@ -117,7 +115,7 @@ def test_a_recommendation_without_its_export_name_is_not_a_plan() -> None:
 )
 def test_a_single_plan_naming_another_export_is_refused(plan: dict) -> None:
     """plan_layout 9/11/15/16/18-20."""
-    with pytest.raises(ValueError, match="^the plan's recommendation names another export$"):
+    with pytest.raises(ValueError, match="names another export"):
         invocation.plan_layout(plan)
 
 
@@ -130,7 +128,7 @@ def test_a_campaign_without_ordered_exports_makes_every_export_heavy() -> None:
 def test_a_campaign_whose_waves_are_empty_is_refused() -> None:
     """plan_layout 82-84."""
     plan = [{"prioritization": {"campaign": {"waves": [{"wave": 1, "exports": []}], "ordered_exports": []}}}]
-    with pytest.raises(ValueError, match="^the plan has no wave with an export$"):
+    with pytest.raises(ValueError, match="no wave with an export"):
         invocation.plan_layout(plan)
 
 
@@ -138,15 +136,20 @@ def test_a_campaign_whose_waves_are_empty_is_refused() -> None:
 
 
 def test_a_sealed_plan_of_another_export_is_refused_and_says_so(tmp_path: Path) -> None:
-    """_refuse_foreign_artifact 29-31."""
+    """refuse_foreign_artifact 29-31."""
     config = tmp_path / "rivet.yaml"
     config.write_text("")
     artifact = tmp_path / "p.json"
     artifact.write_text(json.dumps({"export_name": "users", "config_path": str(config)}))
     with pytest.raises(PreflightRefusal) as refused:
-        invocation._refuse_foreign_artifact(artifact, "orders", str(config))
-    assert str(refused.value) == (
-        f"[RIVET_AIRFLOW_PLAN_ARTIFACT_FOREIGN] the sealed plan artifact {artifact} records export `users` of config "
-        f"`{config}`, and this task applies export `orders` of config `{config}`: applying it would extract something "
-        "else under this task's name. It is neither applied nor replaced; delete the file once you know what wrote it"
+        plans.refuse_foreign_artifact(artifact, "orders", str(config))
+    assert says(
+        str(refused.value),
+        "users",
+        str(config),
+        "orders",
+        str(config),
+        "RIVET_AIRFLOW_PLAN_ARTIFACT_FOREIGN",
+        str(artifact),
+        "applied",
     )

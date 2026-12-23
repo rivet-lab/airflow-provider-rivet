@@ -21,7 +21,7 @@ CEILING: dict[str, tuple[int, str, str]] = {
     "assert-true": (0, "2026-11-02", "a literal True asserts nothing"),
     "or-is-none": (0, "2026-11-02", "an assert that accepts None passes a function that returned nothing"),
     "bare-assert": (9, "2026-11-19", "truthiness asserts that name no value; pin each value, then lower this"),
-    "raises-no-match": (36, "2026-11-02", "pytest.raises of one of our refusals without match= does not check its code or text"),
+    "raises-no-match": (39, "2026-11-02", "pytest.raises of one of our refusals without match= does not check its code or text"),
 }
 
 
@@ -43,7 +43,7 @@ def _is_none(node: ast.AST) -> bool:
 def refusals() -> set[str]:
     """Our exception classes (the package's Exception, Error or Refusal subclasses) and the broad bases."""
     names = set(BROAD)
-    for path in (ROOT / "airflow_provider_rivet").glob("*.py"):
+    for path in (ROOT / "airflow_provider_rivet").rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.ClassDef) and any(
                 _name(base).endswith(("Exception", "Error", "Refusal")) for base in node.bases

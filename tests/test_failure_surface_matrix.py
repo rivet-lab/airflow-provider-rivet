@@ -85,7 +85,7 @@ def _function(path: Path, name: str) -> ast.AST | None:
     return next((n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name), None)
 
 
-def _names(node: ast.AST) -> set[str]:
+def names_of(node: ast.AST) -> set[str]:
     """Every name the node reads, by AST."""
     return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
 
@@ -96,7 +96,7 @@ def _slack_problem(cell: str) -> str | None:
     if not found or _cell_problem(cell):
         return None
     test = _function(ROOT / found.group(1), found.group(2))
-    if not _names(test) & CALLBACK_ENTRY:
+    if not names_of(test) & CALLBACK_ENTRY:
         return f"{found.group(2)} does not drive the Slack callback ({', '.join(sorted(CALLBACK_ENTRY))})"
     return None
 
@@ -173,4 +173,4 @@ def test_every_slack_cell_names_a_test_that_drives_the_callback() -> None:
 def test_the_slack_helpers_call_the_callback() -> None:
     """The helpers the Slack cells name post through the real `slack_failure_callback`, not a formatter."""
     helpers = ROOT / "tests" / "test_slack_alerts.py"
-    assert all("slack_failure_callback" in _names(_function(helpers, name)) for name in ("posted", "posted_for"))
+    assert all("slack_failure_callback" in names_of(_function(helpers, name)) for name in ("posted", "posted_for"))

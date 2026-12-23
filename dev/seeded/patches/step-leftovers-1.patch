@@ -1,8 +1,8 @@
-diff --git a/airflow_provider_rivet/operators.py b/airflow_provider_rivet/operators.py
-index d714c0d..8b13851 100644
---- a/airflow_provider_rivet/operators.py
-+++ b/airflow_provider_rivet/operators.py
-@@ -665,10 +665,7 @@ class RivetInitOperator(_RivetTask):
+diff --git a/airflow_provider_rivet/operators/init.py b/airflow_provider_rivet/operators/init.py
+index 0687124..ddaacd7 100644
+--- a/airflow_provider_rivet/operators/init.py
++++ b/airflow_provider_rivet/operators/init.py
+@@ -147,10 +147,7 @@ class RivetInitOperator(SourceTask):
          draft = work / target.name
          draft.unlink(missing_ok=True)
          try:

@@ -5,8 +5,46 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ## Unreleased
 
+This section is release 0.4.0; its heading takes the version and the date when it is tagged.
+
+### Upgrade notes
+
+- **First-load progress**. The heartbeat of a `run` or `apply` task now runs `rivet state chunks --json` (and `rivet state files --json` for a keyset export) beside the task's own rivet, reading the state database only; nothing is asked of the source. When the state cannot be read, the heartbeat is the old one without progress. A CDC baseline leg shows no progress: rivet does not name it in `rivet state`.
+- **Lock files change name** (#159). The run lock is keyed by the export and the identity of its source:
+  `locks/run/<export>.lock` becomes `locks/run/<export>-<digest>.lock`, and a whole-config load no longer takes
+  `locks/<config-hash>.lock`. A run or load started on 0.3.0 and one started on 0.4.0 do not see each other's lock, so
+  they may overlap for that run's length. Upgrade every Airflow service (scheduler, DAG processor, workers) at once,
+  with no rivet task running. The old lock files stay in `airflow/locks/` and are harmless; delete them once no 0.3.0
+  task is left.
+- **Google Secret Manager** (`url_secret`, `password_secret`) needs rivet 0.33.0 or later on the worker: a task whose
+  rivet is older is refused before it starts (`RIVET_AIRFLOW_BINARY_TOO_OLD`). The provider's own floor stays
+  `rivet-cli>=0.32.2`, so pin `rivet-cli>=0.33.0` in the image yourself when a config names a secret. Grant
+  `roles/secretmanager.secretAccessor` on each secret to the credential the workers run as (the one the GCS and
+  BigQuery legs use); see "Source credentials from Google Secret Manager" in `docs/connections-and-secrets.md`.
+- **`spec_drift` and `spec_checked` are gone**. They existed only in a snapshot of `main` after the sources file landed
+  (never in a release; `RivetSpecDriftOperator` was not exported by the package root): a DAG built from `build_source_dags`
+  or `build_dags_from_file` has no such task, the include/exclude comparison is a line of `preflight`, and no task rewrites
+  the config. Nothing changes in a DAG file; code that names these task ids (dependencies, alerts, `airflow tasks clear`)
+  should drop them, and their old runs stay in Airflow's metadata as tasks the DAG no longer has.
+- **A config that differs from the sources file's `include` or `exclude` now ends the run red** (the new `drift` task).
+  Before, the preflight said WARN and the run stayed green while a table the file names was not loaded. Now the run loads
+  what the config describes, then `drift` fails naming the tables and where the config writes them; the next run is
+  unchanged (no checkpoint or state is touched). To keep only the WARN, give the source `drift: warn` in the sources file
+  or `preflight=Preflight(drift="warn")` to `build_source_dags`. A stream that has not started is still a preflight FAIL,
+  and a PostgreSQL stream counts as started (its position is in the slot).
+- `repr` of `OdbcConnection` no longer shows the password or the extras; nothing to change, but a log that matched on it
+  will not find the password there any more.
+- Install one provider version in every Airflow service: a DAG file written for 0.4.0 (`build_dags_from_file`,
+  `build_source_dags`) fails to import on an older provider.
+- The task ids of a CDC DAG over a schema-qualified table change (`load.dbo.orders` becomes `load.dbo_orders`): clear
+  its history or rename the tasks before it runs again. Other behaviour changes are listed under "Changed (behaviour
+  change)" below, each with its own upgrade line where one is needed.
+
 ### Added
 
+- A long first load shows how far it is: while a `run` or `apply` step of one export runs, each heartbeat of the task log (every `progress_every` seconds, 60 by default) reads rivet's chunk checkpoint (`rivet state chunks --json`, a read of the state database; nothing is asked of the source) and adds `chunks 18/30 (60% of chunks), 3.6M rows written by the done ones` and, once two sights give a rate, `about 7 min left, estimated from the chunk rate so far`. The percent is of chunks, never of rows: rivet does not know the table's rows in advance, and the rows are those the finished chunks wrote. An export with no chunk checkpoint (one SELECT, a CDC stream, `chunk_checkpoint` off) says once that rivet shows no progress for it until it ends. A keyset export (what `rivet init` writes for a table with one primary key) has no chunk checkpoint: its heartbeat adds the parts and rows it has written so far from `rivet state files --json`, with no total and no percent. A CDC baseline leg shows neither: `rivet state` does not name it. What rivet could give beyond this is in the pull request.
+- The `init` task of a source of a sources file names, in one log line before it runs `rivet init`, the bucket, project, dataset, TLS mode and schema it passes and the layer each came from (the source's own entry, `defaults` of the file, or the `template:` source's config); credentials are never part of it.
+- `drift` (`build_source_dags(preflight=Preflight(drift=...))`, and the source setting `drift` of the sources file): once a source's config exists and the file names an `include` or `exclude`, the run loads what the config describes and then a last task, `drift`, ends the run red when the config differs from them, naming the tables and where the config writes them. `drift: warn` keeps the preflight WARN only. A stream that has not started is still a preflight FAIL before anything runs.
 - **DAGs from one file**: `build_dags_from_file(Path(__file__).with_name("rivet_sources.yaml"))` builds one DAG per source of a YAML file, as
   `build_source_dags` builds each (same DAG ids, task ids, configs and state folders), so a new source is one line and
   no Python. Each source takes the template's settings (`template:`, the GCS bucket, BigQuery project and TLS mode of
@@ -21,11 +59,9 @@ rivet binary; its release tags will use the prefix `airflow-v`.
   (with moving from `build_cdc_dag`, the leftovers of a failed first run, and the version of each function); example:
   `examples/rivet_sources.yaml` and `examples/rivet_sources.py`.
 - `build_source_dags(state_database=..., include=..., exclude=...)`: the state database's name (`None`: the Connection's
-  own, as `build_cdc_dag`), and `rivet init`'s table globs. Once the config exists, a config that captures a table the
-  globs leave out (or misses one an include names literally) gets `spec_drift` -> `spec_checked` before the stream:
-  while the stream has not started (no checkpoint file, no run in `rivet state runs`), `spec_drift` writes the config
-  again with `rivet init` (the old one kept in `<config_dir>/.replaced/`) and skips the rest of the run; once it has,
-  it fails without a retry naming each place the config writes the table, and the stream goes on.
+  own, as `build_cdc_dag`), and `rivet init`'s table globs. Once the config exists, `preflight` compares the config
+  with the globs: a config that captures a table they leave out (or misses one an include names literally) is a FAIL
+  naming each place the config writes it while the stream has no checkpoint, and a WARN once it has.
 - A CDC `run` task refuses a state database it names in place of its Connection's own (`rivet_state_<name>`) that has
   no table while the stream's checkpoint exists (`RIVET_AIRFLOW_STATE_DATABASE_MISMATCH`): a stream moved from
   `build_cdc_dag` whose Connection names another database would otherwise start its state over.
@@ -34,6 +70,7 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 - Smoke: `examples/rivet_smoke.py` (a batch and a CDC DAG over `users`, `orders`, `events` of the rivet stand) and `dev/smoke.py`, which runs both with `dag.test()` and checks each run, each table's Parquet and its fingerprint against the source (rivet's `verify_export.py`); `--clickhouse` extracts to the stand's MinIO, loads into its ClickHouse and fingerprints the ClickHouse tables. No product code changes.
 - Guard: the PR mutation gate no longer fails a surviving mutant that only rewrites the words of a message (a string literal with a space in it, or f-string text); keys, modes, arguments, operators and conditions still must be killed (`text_only` in `dev/mutants_gate.py`). No product code changes.
+- Version mismatch at parse time (pilot lesson). The DAG builders log, once per process, a warning when the installed `rivet-cli` is older than this provider needs (`airflow_provider_rivet.versions`), naming both versions, `RIVET_AIRFLOW_BINARY_TOO_OLD` and the pip line; before, the mismatch showed only as each task's refusal. The quickstart DAG file and `examples/rivet_cdc_per_source.py` check the installed provider before importing from it (`NEEDS_PROVIDER`), so an older provider in the image fails the parse with the version to install instead of an `ImportError` of a name it lacks (as `build_source_dags` on 0.2.0 did). The README's Install section says so.
 - Guard: seeded-defect recall. `dev/seeded/seeds.yaml` holds one seed per confirmed bug whose fix is merged (the fix's product diff inverted, its tests left out); `python -m dev.seeded` reports each seed CAUGHT, MISSED or STALE, and the `seeded` CI job runs it on pull requests that touch `airflow_provider_rivet/`, `tests/` or `gate/`. Bugs with no seed are in `dev/seeded/unseeded.yaml`. Two tests were strengthened or added for seeds the first run missed (the refusal's remedy names its source; a config written meanwhile is reported as not written). No product code changes.
 - Repo guards: `dev/pr_ready.py` (the PR rules, run by the `PR rules` workflow and by the pre-push hook) refuses a commit or PR with an attribution trailer, a prose comment on an added line under the package, tests, `dev/` or `gate/`, more than 50 deleted files without a `push-guard: allow-deletes N` declaration, a raised `.mutmut-ratchet` without a dated entry and a `Ratchets raised` line in the PR body, and a package change without a CHANGELOG entry. The deletion ceiling moved there from `dev/push_guard.py`, which is gone. `tests/test_mutmut_shape.py` runs the source-reading guards on a mutmut-shaped copy of the package, so a mutant run cannot red them. No product code changes.
 
@@ -53,18 +90,18 @@ rivet binary; its release tags will use the prefix `airflow-v`.
   refusal.
 
 - Tests: `tests/test_architecture.py` reads `docs/seams.yaml` and scans the package for a bypass of each seam: a stderr
-  JSON parse outside `reading._json_of`, a raw `AirflowFailException` outside `_fail`, an `exited N` text outside its
+  JSON parse outside `jsonio.json_of`, a raw `AirflowFailException` outside `_fail`, an `exited N` text outside its
   owner, an export entry's `name` read beside `exports.py`, a `rivet.` event literal, a seeded row count in `gate/`, a
   `{name}` placeholder beside an f-string, and a module constant defined in two modules. An open site is an exception
   with its date, reason and `closes`; a count is exact, so a new site and a fixed one both fail until the file says so.
-- The failure callback and the step's error line parse rivet's stderr lines through `reading._json_of`, as the summary
+- The failure callback and the step's error line parse rivet's stderr lines through `jsonio.json_of`, as the summary
   does: the same result, one parser.
 
 - **First run**: every DAG built from the file starts with a `preflight` task (`RivetPreflightOperator`, `preflight:
   false` leaves it out) that checks what the next tasks need and logs one PASS / WARN / FAIL / SKIP line per check with
   what to change: the rivet binary and its version, the config and state folders, the state database, the source's
   CDC settings (MySQL binlog settings, grants, `server_id`; PostgreSQL `wal_level`, `REPLICATION`, slots), the GCS
-  bucket and the BigQuery dataset (written to and in one location) until the stream has a checkpoint, and `rivet check`
+  bucket and the BigQuery dataset (written to and in one location) before `init`, the include and exclude of the sources file against the config, and `rivet check`
   once the config exists. A remote state server whose Connection names no `sslmode` rivet dials fails it before `init`
   meets `RIVET_STATE_URL_TLS_REQUIRED`. The GCP key file is read as google-auth reads it (a service account key or the
   file of `gcloud auth application-default login`); one it cannot read is a FAIL line, not a crash. A FAIL fails it with no retry. A check whose
@@ -75,8 +112,9 @@ rivet binary; its release tags will use the prefix `airflow-v`.
   stderr lines into the task log as they come; DAGs built from the file set it (`stream_stderr: false` in the file).
 - `preflight` before `init` of a CDC source runs `rivet init --discover` with init's table arguments and WARNs of each
   table rivet would page that the first run reads in one `SELECT` (a one-table source), with the fix: a paged
-  `backfill: auto` recipe (`chunk_by_key`, `parallel`) in place of `initial: snapshot` (rivet-lab/rivet#878). The bucket and dataset checks write once per place: a pass is recorded in
-  `<state_dir>/.preflight-staging.json` and checked again only when the bucket, prefix, project or dataset changes.
+  `backfill: auto` recipe (`chunk_by_key`, `parallel`) in place of `initial: snapshot` (rivet-lab/rivet#878). The bucket and dataset checks write to the places `init_args` name
+  before `init`, and to the bucket, prefix and dataset the config names once it exists, until its stream has a checkpoint (`.preflight-staging.json` in the
+  state folder records a passed place).
   The state TLS check counts a host as local as rivet does: `localhost`, any loopback address (`127.0.0.0/8`, `::1`,
   `[::1]`), a socket path, and every host of a comma list.
 - Docs: the bucket and the dataset are not created for you; running on Docker Compose (host and container paths, two
@@ -85,8 +123,26 @@ rivet binary; its release tags will use the prefix `airflow-v`.
   statement timeout of a one-table source's baseline (one `SELECT` of the whole table, stopped at 300 s), and `init`
   left in the grid below `watcher` (a task of the DAG's first version).
 
+- A source can name its URL or password by a Google Secret Manager secret: `url_secret` (in place of `url`, `url_env`
+  or `url_file`) and `password_secret` (in place of `password` or `password_env`), read by rivet with the credential the
+  GCS and BigQuery legs use. A DAG built from such a config reads no source Connection. A task whose rivet is older than
+  0.33.0, the release that ships these keys, is refused before it starts, naming the version needed
+  (`RIVET_AIRFLOW_BINARY_TOO_OLD`). The guide is
+  "Source credentials from Google Secret Manager" in `docs/connections-and-secrets.md`.
+- `password_secret` without `url_env` (the host, user and database written in the config) reads no source Connection either,
+  as `url_secret` does; with `url_env` the Connection still supplies the URL.
+- `env_from_variables` on every rivet task (`_RivetTask`) and on `build_source_dags`: an environment variable filled from an
+  Airflow Variable, read when the task runs and never at parse, so a source's secret name lives in its own Variable
+  (`rivet_{name}_url_secret`) and `url_secret: ${RIVET_SOURCE_URL_SECRET}` names it. A Variable no backend defines is refused
+  with `RIVET_AIRFLOW_VARIABLE_MISSING` for that source's tasks only. The flow, the IAM grant per secret and the comparison
+  with Airflow's `CloudSecretManagerBackend` are in `docs/connections-and-secrets.md`.
+
 ### Changed (behaviour change)
 
+- Quickstart (pilot lesson: a fresh start must not need guesses). The image installs the provider from the checkout by default (`RIVET_PROVIDER=local`) or a release from PyPI (`RIVET_PROVIDER=<version>` in `.env`); before, `Dockerfile` pinned provider 0.2.0 and the quickstart DAG file, which needs 0.4.0, refused to parse. MinIO is pinned by digest. The stack needs no `.env` and no `AIRFLOW_UID`: logs and rivet's files are named volumes (`airflow-logs`, `rivet-files`), not folders owned by a user id. The host ports are 18080, 18123 and 19001, not the common 8080, 8123 and 9001 that a tunnel or another stack often holds (`up` succeeds on a taken port and the docs link opens the other service). The DAGs are created unpaused, so the pipelines start by themselves and the unpause loop is gone. `tests/test_quickstart_pins.py` fails when the image's provider, the DAG files' `NEEDS_PROVIDER`, the compose files' default and the `.env.example` disagree, or an image floats. The README's "Start here" is the one entry point; the other guides are linked from it.
+- `repr` of `OdbcConnection` no longer shows the password or the extras (a connection string with its own `PWD=` lives there), so a log line or a traceback that prints one leaks nothing.
+- Preflight: the state database, PostgreSQL and MySQL probes try to connect three times, 1s then 2s apart, before they
+  fail; a failure says `cannot connect after 3 tries`.
 - Operators: the refusal, stop and process-release handling every rivet task repeated around its work is one helper,
   `_RivetTask._guarded`; the busy-lock retry of the ADR-0039 tasks and the init failure of `RivetInitOperator` stay with
   their own task. No output changes.
@@ -109,8 +165,142 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 - `examples/rivet_cdc_per_source.py` is deprecated in favour of `build_dags_from_file`.
 - The folders and the config a task creates are group-writable (`g+w`, the config `0o664`), never world-writable.
 
+- **Behaviour change.** The quickstart's DAG file refused a pipeline whose config has more than one `mode: cdc` stream
+  (#98, because it built only the first). It now builds every stream: one DAG per pipeline with a group per stream
+  (`<export>.run`, `<export>.load.<table>`), through the new `build_config_dag`, which builds a config's DAG the way
+  `build_source_dags` does (the shape code is now one function for both). So the quickstart reads its configs with the
+  provider's config reader: a config `rivet` would refuse (an export that is not a mapping) is refused at parse, coded;
+  load tasks follow the config's `load:` section; a compact task follows the config's layout instead of being always
+  off; task ids name the warehouse table (`dbo.orders` is `load.dbo_orders`). The quickstart's own configs build the
+  DAGs they built before (same dag_id, task ids and arguments; checked against the old call). Nothing is stored and
+  nothing to migrate.
+
+- A failed task says why. rivet's error text (the `error` of the `--json-errors` line, and for a failed unit the
+  `error_message` of its `--summary-output` entry or the `message` of its error object) is on the failure headline and
+  on a failed unit's line of the task log, at the end of the `AirflowException` / `AirflowFailException` text
+  (`[code] class: action (export): text`), and in `format_failure`'s `rivet said:` line. It is read as hostile text:
+  Airflow's secrets masker reads it first, then it is cut at `\n` only, joined on one line, its control characters
+  shown as `\u{1b}`-style escapes, and bounded to 300 characters. The Slack title still holds none of it, and
+  XCom still never carries it. rivet's text can hold a **source value** (a cell that failed to convert), which the task
+  log and the exception now show; the masker knows credentials, not data. rivet 0.32.2's own `--json-errors` shape
+  (`error`, `exit_class`, `code`) is the normal path: the `error_object` degradation and its note ("rivet's failure line
+  has no class or action") are gone from the XCom `degraded` list, the task log and `docs/capabilities.md`; a line with
+  the contract's own keys (`class`, `retryable`) or a malformed one is read as before. **Upgrade:** nothing is stored
+  and nothing to migrate; a log reader that matched the old exception text exactly (`[code] class (export)`) now sees
+  `: text` after it, and one that read the `error_object` key finds it absent.
+
+- `build_source_dags` reads each export's layout as rivet resolves it, once, for both modes. A **batch** DAG over a
+  BigQuery config with `layout: base_buffer` (what `rivet init --mode incremental` writes) now has `compact.<export>`
+  after `load.<export>`; before, it had none, so `<table>` stayed the first pass's snapshot while `<table>__changes`
+  grew with every run. A **CDC** stream with `cdc.backfill` and no `layout:` on BigQuery, and a table whose own
+  `load.tables.<t>.layout` differs from the section's, now compact (or not) as rivet resolves them. An export without
+  `mode:` is `full` (rivet's default) in every reader: its task-log target is `<table>`, not `<table>__changes`, and
+  a numeric export name (`name: 2024`) is the text `2024` in task ids instead of a `TypeError` that took the DAG file
+  down. **Upgrade:** the DAGs change shape at the next parse (new `compact.*` tasks, paused DAGs stay paused); the
+  first `compact` of an export finds the buffer the earlier runs left to merge. To keep a change log
+  (no compaction), write `layout: log_view` in `load:`.
+
+- `build_source_dags`: a source whose config cannot be built no longer ends the DAG file. Before, one malformed or
+  surprising `<name>.yaml` raised at parse and Airflow registered none of the file's DAGs, so every other database's DAG
+  vanished; now that source's DAG keeps its id and has one task, `config`, that fails without retry naming the cause and
+  the remedy, and the others are built. A YAML error names its line and column (`ParserError at line 5, column 4:
+  ...`). **Behaviour change:** a **batch** DAG over a config that has a `mode: cdc` export (the config `rivet init --mode
+  cdc` wrote) is now refused with `RIVET_AIRFLOW_CONFIG_HAS_CDC_EXPORT` instead of silently running the stream's
+  baseline recipes beside the CDC DAG on one config and one state database; an all-CDC config in a batch call names that
+  cause instead of "`exports` is empty". **Remedy:** give the batch call its own source name, or its own `config_dir` and
+  `state_root` (the documented rule, now enforced); a DAG already built over such a config shows the red `config` task
+  at the next parse. In a batch plan, an export named `after_<heavy export>` or `wave_<n>_done` no longer duplicates
+  an ordering point's task id (the DAG file did not import): the ordering point is `<id>_barrier`.
+- `operator_kwargs` may no longer set `max_active_tis_per_dag` (every builder, `build_source_dags` included): it is 1 on
+  every rivet task so a task never runs beside another try of itself, and a value there silently replaced it, like a
+  `trigger_rule` (already refused). **Behaviour change:** a DAG file that passed it now fails to import with
+  `operator_kwargs may not set `max_active_tis_per_dag`...`. **Remedy:** delete the key (a limit across
+  tasks is a `pool` in `operator_kwargs`).
+- `RivetInitOperator` (`init_args` of `build_source_dags`): the flags the operator owns are refused in every spelling
+  clap reads (`--output=x`, `-oX`, `--source-env=X`, `--mode=full` in a CDC DAG, `--mode=cdc` in a batch DAG), where
+  only the exact tokens were; and a value that happens to read `cdc` (`--bigquery-dataset cdc`, a source or bucket
+  named `cdc`) is no longer refused as a request for `--mode cdc` in a batch DAG, in a CDC DAG too. A DAG already
+  built keeps working; one that passed `--output=x` now fails to import (before, rivet failed at the `init` task on
+  the repeated flag): delete it from `init_args`.
+- `quickstart/dags/rivet_quickstart.py` refuses, naming the streams, a pipeline whose config has more than one
+  `mode: cdc` stream (it built the first and never captured the others, with green runs), and reads names and tables as
+  rivet does (`name: 2024`, a missing `mode`). `examples/rivet_cdc_per_source.py` builds a stream written as `table:`
+  (it raised `KeyError: 'tables'` at parse). **Remedy for several streams:** build the pipeline with `build_source_dags`.
+
+### Changed (operator input)
+
+- A load, compact or apply task given `-p` / `--param` in `extra_args` is refused before rivet starts
+  (`RIVET_AIRFLOW_PARAM_NOT_ACCEPTED`, not retried): rivet 0.32.2 takes `-p` on `run`, `plan` and `check` only and ends the
+  others `unexpected argument '-p' found` after the lock and the copy of the config. Put the value in `env=`.
+
+- The operators no longer probe the rivet binary for flags it may lack: rivet 0.32.2, the minimum, has `--export`,
+  `--table`, `--summary-output`, `--lock-wait` and `--no-notify` on every step the package runs. Removed with them: the
+  copy of the config cut down to one export for `load` / `compact` (`RIVET_AIRFLOW_CONFIG_NARROW_UNSAFE`), the
+  `<sub> --help` reads, and the `degraded` keys `no_notify`, `lock_wait`, `load_filter`, `load_table_filter`,
+  `load_result` and `load_digest`. A `per_table` entry without `target` or without a digest key is `result_malformed`
+  (it was named from the config, or `load_digest`); a result with no entry for the table is still named from the
+  config. What the package does on 0.32.2 is unchanged.
+
+### Changed (internal)
+
+- Internal: `RivetTask` checks its arguments once in a frozen `TaskSettings`; `arch_guard` keeps the measured size of every function whose ruff size limit is switched off and fails on growth; more tests check names and values instead of whole sentences; no behaviour changes.
+- Internal: the architecture baseline shrinks (no `_private` name is shared between modules, no engine comparison is left outside the engine tables, `sources.py` is under 400 lines, no module imports a higher layer, the tests no longer pin whole sentences in 116 places); no behaviour changes.
+- Internal: `dev/arch_guard.py` and ruff's size limits (`noqa` on eleven old functions) hold the architecture rules in pre-commit and CI; no behaviour changes.
+- Internal: `read_plan_layout` parses the plan file through `jsonio.load_json`, the one place that calls `json.loads`; its refusals are unchanged.
+- Internal: `checks.py` is the package `checks/` (one module per source: `mysql`, `postgres`, `google`, `state`, `discovery`, with the shared connect step in `base`). Every name the operators use is still importable from `airflow_provider_rivet.checks`; no behaviour changes.
+- Internal: the file helpers, the lock code and the safe-name helpers of `invocation.py` moved to `fsutil.py`, `locks.py` and `names.py`, and `checks.py` shares one connect step between the MySQL and PostgreSQL checks. No behaviour changes; `Busy` and `Stopped` are now defined in `locks.py`, and the operators import them from there.
+- Internal: `dags.py` passes one frozen settings object per DAG (config, state folder, operator kwargs, DAG kwargs) between its helpers instead of a dict and up to eight arguments. `build_batch_dag`, `build_source_dags` and `build_dags_from_file` keep their signatures; no behaviour changes.
+- Internal: `operators.py` is the package `operators/` (`base`, `run`, `source`, `init`, `preflight_task`, `markers`), and what `init` and the preflight decide (shared places, the ClickHouse login, drift, the binary, the source and staging checks) is in `init_logic.py` and `preflight_logic.py`, functions of values with no Airflow. `RivetBaseOperator` keeps its signature and builds a `RunSettings` of its run options. Every public name of `airflow_provider_rivet.operators` is the same; a test that patched `operators.<name>` patches the module that uses it.
+- Internal: the source engines are one table, `checks/engines.py` (Connection types, the CDC check, how a first run reads a baseline), so a new engine is one row; `mysql_source` and `run_preflight` are split into one function per step, and `mapping_of` is the one in `exports.py`. No behaviour changes.
+- Internal: the import cycles of the invocation layer are gone: `locks` reads the task through a small protocol (`LockOwner`) instead of `Session`, `plan_inputs` takes the config and not the session, and `fsutil` no longer imports `preflight` (`PreflightRefusal` lives in `refusal.py`). One JSON parse (`jsonio.json_of`, `jsonio.read_json`), one rename into place (`fsutil.publish`), and `stat_of` / `path_exists` moved to `fsutil`. The helpers other modules import lost their leading underscore. No behaviour changes.
+- Internal: `invocation.py` is now the package `invocation/` (`process`, `flow`, `session`, `workspace`, `lockset`, `plans`, `queryfiles`, `ledger`, `errorline`, `model`); the task's folders (`Workspace`) and its lock descriptors (`LockSet`) are split out of `Session`. The public names (`invoke`, `Request`, `Outcome`, `spawn`, `worker_environment` and the rest) are still imported from `airflow_provider_rivet.invocation`. No behaviour changes.
+- Internal: `dags.py` is the package `dags/` (`common`, `batch`, `cdc`, `config`, `source_dags`, `from_file`, `refused`): one module per DAG kind, `_dag_of_config` and `build_source_dags` split into one step per refusal or setting, `RivetBaseOperator.__init__` keeps its signature and hands its invocation settings to one helper. `airflow_provider_rivet.dags` exports the same names; no behaviour changes.
+- Internal: `connections.py` is now the package `connections/` (`fields`, `engines`, `url`, `odbc`, `cloud`, `secrets`, `refs`, `environment`), split by what it reads: URLs, odbc.ini, storage and warehouse variables, key files and secrets. The per-engine tables are in `engines`. Every public name of `airflow_provider_rivet.connections` is still importable from it. No behaviour changes.
+
 ### Fixed
 
+- The preflight of a config that already exists (moved from cron, or edited after `init`) writes to the bucket, prefix and dataset the config names until its stream has a checkpoint, as it does before `init` for `init_args`: an unwritable bucket or a missing dataset fails the preflight, not the first load hours in.
+- Dogfood fixes (#168-#171).
+  - A ClickHouse Connection's login reaches the config (#169): when `init_args` name `--clickhouse-url` and no `--clickhouse-user`, `RivetInitOperator` adds `--clickhouse-user <login>` of the ClickHouse Connection in `connections` (the login is no secret). Before, `rivet init` wrote `user: default`, the check only warned, and the load was refused with 403. The preflight's `rivet check` line is a FAIL when the check log says the warehouse could not be confirmed because of a 401, 403 or failed authentication, with the fix.
+  - A closed folder is a coded refusal on both paths (#168): the preflight task reads the checkpoint through one `stat` (`RIVET_AIRFLOW_STATE_UNREADABLE`, as the run task did), and `RivetPlanOperator` refuses a `plan_file` folder it cannot write as `RIVET_AIRFLOW_PLAN_FILE` before rivet starts; a step's cleanup that cannot remove its file is a warning and no longer hides the failure it follows.
+  - `preflight` no longer advises `init` where there is none (#170): with a config present the DAG has no `init` task, so a missing state database is a FAIL with `CREATE DATABASE` and the Connection's server; before `init` it is still created by `init`.
+  - The GCS and BigQuery checks answer in 15 s, without retries (#171), and tell a refusal (403: grant the role) from a network failure (the worker cannot reach `storage.googleapis.com` / `bigquery.googleapis.com`; no IAM role involved).
+- The preflight's `include and exclude` check no longer fails a batch source with the advice to move its config aside (#147). A batch config has no checkpoint, so the check read every batch source as not started: drift on a source that had loaded for months was a FAIL that halted the DAG, and its fix threw away the per-table settings with the config (rivet's cursors stay in the state database). Drift on a batch source is now a WARN that says the check cannot tell whether the source has loaded, and its fix advises moving the config aside only if the source never loaded. A CDC stream is judged as before. The state-database guard for batch sources (the other half of #147) is still open.
+
+- The stack's two provider-side failures of #150 are coded. The CDC run's state-database guard reads the checkpoint through one `stat`: a checkpoint the worker cannot stat is `RIVET_AIRFLOW_STATE_UNREADABLE` naming the path and errno, not a raw `OSError`, and a directory or an empty file is no evidence that the stream started. The preflight task's `rivet binary` line tells a binary that is there but does not answer `--version` ("is installed but does not answer its probes", fix: reinstall it or point `rivet_bin` at one that runs) from one that is missing.
+- `preflight` no longer makes a state folder whose parent is missing (an unmounted volume): `rivet init --discover`
+  and `rivet check` ran in `<state>/.init` and created the parents, so the next run passed with the state on the
+  worker's own disk. They now run only when the state folder check passes.
+- `preflight` treats a CDC export whose config names no `cdc.checkpoint` (a PostgreSQL stream over several tables keeps
+  its position in the slot) as possibly started: a config that differs from `include`/`exclude` is a WARN, not a FAIL
+  advising to move the config aside.
+- The free replication slot check passes when the stream's own `cdc.slot` exists: a running stream on a server whose
+  slots are all taken no longer fails every run.
+- A literal `include` of a table `rivet init` left out of the stream (a `# SKIPPED <table>:` line of the config: a
+  name that cannot be a `table:` shortcut) is not reported as missing; re-running init could never add it.
+- A source's own `init_args` flag (e.g. `--gcs-bucket`) wins over the value the `template:` gives: the sources file no
+  longer turns into an import error once the template's config is written.
+- The preflight's MySQL probe dials TLS when the stream does (the config's `source.tls`, else `init_args --tls`): a
+  server that requires TLS no longer fails the probe with "cannot connect".
+- The MySQL grants check reads replication privileges only from grants `ON *.*` (`ALL PRIVILEGES` on one database no
+  longer passes) and knows MariaDB's names (`BINLOG MONITOR`, `REPLICATION REPLICA`).
+- The state TLS check reads `sslmode` from `rivet_params` too, as the URL rivet reads does; a state Connection with no
+  schema names the database PostgreSQL picks for its login instead of `None`; `::ffff:127.0.0.1` is remote, as rivet
+  reads it.
+- A MongoDB collection with a dot in its name is compared whole with `include`/`exclude`.
+- A `run` task of a stream whose config names no checkpoint (a PostgreSQL slot) refuses an empty state database too
+  when the Connection's own database holds rivet's `export_state` (`RIVET_AIRFLOW_STATE_DATABASE_MISMATCH`).
+- A bucket in a region inside the dataset's multi-region (or the reverse) is no longer a location warning.
+- A YAML alias of an anchor in a sources file is refused as one, not as an unquoted glob.
+- A missing state database the Connection names itself no longer suggests `ALTER ROLE … CREATEDB` to a role that has
+  it: `init` creates only a state database it names.
+
+- `format_title` called as 0.3.0's `docs/slack.md` documents it (no `try_number`, `max_tries`) works again and reads
+  final / retryable from the error object, as 0.3.0 did; it raised `TypeError` since the retry word followed Airflow's
+  tries.
+- A failed unit's remedy (`action`) reaches the Slack alert: each one is an `action:` line in the thread's text (or the webhook message), before rivet's error line. The `format_failure` formatter it had been lost from was dead code, reachable only from tests, and is deleted (it was named in 0.3.0's `docs/slack.md`: a caller of it builds the message from `format_title` and `format_error_text`); the matrix's Slack cells now name tests that drive `slack_failure_callback`, and a guard refuses a cell that does not.
+
+- A path the worker cannot `stat` after the preflight is a coded refusal, not a raw `PermissionError` (#150). A `query_file` the worker cannot stat is `RIVET_AIRFLOW_QUERY_FILE`, and one that is a directory is "not a file beside the config"; a `plan_file` it cannot stat is the new `RIVET_AIRFLOW_PLAN_FILE`, after `rivet plan`, and the file is left as it was; a crash ledger it cannot stat grants no crash retry and says so. Each is one `stat` that maps only the errors that mean no file to absent and names the errno, with the search-permission remedy for EACCES and EPERM, so Python 3.14 (whose `Path.exists` and `Path.is_file` swallow EACCES) refuses as 3.12 does. Guard: `docs/refusal-causes.yaml` names, per refusal code, a test that reaches it from the site that raises it, and `tests/test_refusal_causes.py` refuses a code with none, a test that injects the refusal and a code no package site raises.
 - A batch source's `query:` exports (what `rivet init` writes for MySQL, SQL Server and Oracle) count as the table they are named after when the sources file's include and exclude are compared with the config: the comparison no longer reads such a config as missing every included table, writes it again and skips the run on every run, and an excluded table the config still captures is named. `rivet init` run by the operator gets `--clickhouse-user <login>` of the ClickHouse Connection when `init_args` name a ClickHouse endpoint and no user, so the config does not say `user: default` (#169, #178).
 - Files a step creates no longer outlive it (#151). The summary and result JSON of a run or load, the plan scratch file next to the user's plan file, and the `.init` draft and log are listed as owned by the step and removed in a `finally`, so a task killed or timed out (a `BaseException` out of the process wait) leaves none of them. The `.init` logs of a successful init are removed with it; the log of a rivet init or check that failed is kept as evidence and removed by age (`remove_stale`, 24 h) at the next init, as the other files a killed process left are, and so is a staged copy of the config (`.<name>.<pid>.tmp`) that a kill left; an interrupt in the copy removes its staged file; the `.init` logs are opened private (`0600`) like the rest of the package's files. Before, the summary and result files were unlinked only after the step returned.
 
@@ -121,7 +311,6 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 - Tests (harness, no product code change): the seam guard and the weak-assert counter resolve each name through the module's imports, so an aliased import, a module alias, a subscript read or a `+`-built prefix is the same site as its spelled-out form; `pytest.raises` of a tuple and `assert bool(x)` / `len(x)` / `not not x` count as weak asserts. The refusal-code text scan is gone: `docs/failure-surface-matrix.yaml` holds each code's named test (#155).
 
 - Tests (harness, no product code change): a child process a test forks (`tests/test_retry.py`, `tests/test_process_io.py`) puts the tree under test ahead of the venv's copy of the package, and each test checks the child imported that tree. Before, the cells could silently test another checkout's `operators.py` (#153).
-- A failed unit's remedy (`action`) reaches the Slack alert: each one is an `action:` line in the thread's text (or the webhook message), before rivet's error line. The `format_failure` formatter it had been lost from was dead code, reachable only from tests, and is deleted; the matrix's Slack cells now name tests that drive `slack_failure_callback`, and a guard refuses a cell that does not.
 
 - An init draft that `rivet init` and `rivet check` accept but the config reader refuses (`exports` not a list, an
   unreadable file) is published as `RIVET_AIRFLOW_CONFIG_UNREADABLE`: the XCom payload, the task-log block and the
@@ -168,26 +357,6 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 - A Connection host that holds `@`, `/`, `?`, `#`, `\` or whitespace (outside an IPv6 literal) rewrote the URL and
   could drop its `sslmode` or send the password to another host; it is now refused `RIVET_AIRFLOW_CONNECTION_UNSUPPORTED`,
   as a host holding `:` is, and the refusal does not show the host.
-
-## 0.4.0 (2026-10-30)
-
-### Added
-
-- A source can name its URL or password by a Google Secret Manager secret: `url_secret` (in place of `url`, `url_env`
-  or `url_file`) and `password_secret` (in place of `password` or `password_env`), read by rivet with the credential the
-  GCS and BigQuery legs use. A DAG built from such a config reads no source Connection. A task whose rivet is older than
-  0.33.0, the release that ships these keys, is refused before it starts, naming the version needed
-  (`RIVET_AIRFLOW_BINARY_TOO_OLD`). The guide is
-  "Source credentials from Google Secret Manager" in `docs/connections-and-secrets.md`.
-- `password_secret` without `url_env` (the host, user and database written in the config) reads no source Connection either,
-  as `url_secret` does; with `url_env` the Connection still supplies the URL.
-- `env_from_variables` on every rivet task (`_RivetTask`) and on `build_source_dags`: an environment variable filled from an
-  Airflow Variable, read when the task runs and never at parse, so a source's secret name lives in its own Variable
-  (`rivet_{name}_url_secret`) and `url_secret: ${RIVET_SOURCE_URL_SECRET}` names it. A Variable no backend defines is refused
-  with `RIVET_AIRFLOW_VARIABLE_MISSING` for that source's tasks only. The flow, the IAM grant per secret and the comparison
-  with Airflow's `CloudSecretManagerBackend` are in `docs/connections-and-secrets.md`.
-
-### Fixed
 
 - A batch DAG of `build_source_dags` or `build_config_dag` over a config with an export whose
   `mode: ${VAR}` may resolve to `cdc` was built, though preflight already treated that export as CDC; it is now
@@ -271,84 +440,6 @@ rivet binary; its release tags will use the prefix `airflow-v`.
   `snowflake.p8` (one Connection per kind, so no name is shared).
 - The copy of a config with a long file name (about 250 bytes or more) failed with `File name too long`; the stem is
   now cut by bytes, and the hash keeps two long names apart. Names under the limit are unchanged.
-
-### Changed (behaviour change)
-
-- **Behaviour change.** The quickstart's DAG file refused a pipeline whose config has more than one `mode: cdc` stream
-  (#98, because it built only the first). It now builds every stream: one DAG per pipeline with a group per stream
-  (`<export>.run`, `<export>.load.<table>`), through the new `build_config_dag`, which builds a config's DAG the way
-  `build_source_dags` does (the shape code is now one function for both). So the quickstart reads its configs with the
-  provider's config reader: a config `rivet` would refuse (an export that is not a mapping) is refused at parse, coded;
-  load tasks follow the config's `load:` section; a compact task follows the config's layout instead of being always
-  off; task ids name the warehouse table (`dbo.orders` is `load.dbo_orders`). The quickstart's own configs build the
-  DAGs they built before (same dag_id, task ids and arguments; checked against the old call). Nothing is stored and
-  nothing to migrate.
-
-- A failed task says why. rivet's error text (the `error` of the `--json-errors` line, and for a failed unit the
-  `error_message` of its `--summary-output` entry or the `message` of its error object) is on the failure headline and
-  on a failed unit's line of the task log, at the end of the `AirflowException` / `AirflowFailException` text
-  (`[code] class: action (export): text`), and in `format_failure`'s `rivet said:` line. It is read as hostile text:
-  Airflow's secrets masker reads it first, then it is cut at `\n` only, joined on one line, its control characters
-  shown as `\u{1b}`-style escapes, and bounded to 300 characters. The Slack title still holds none of it, and
-  XCom still never carries it. rivet's text can hold a **source value** (a cell that failed to convert), which the task
-  log and the exception now show; the masker knows credentials, not data. rivet 0.32.2's own `--json-errors` shape
-  (`error`, `exit_class`, `code`) is the normal path: the `error_object` degradation and its note ("rivet's failure line
-  has no class or action") are gone from the XCom `degraded` list, the task log and `docs/capabilities.md`; a line with
-  the contract's own keys (`class`, `retryable`) or a malformed one is read as before. **Upgrade:** nothing is stored
-  and nothing to migrate; a log reader that matched the old exception text exactly (`[code] class (export)`) now sees
-  `: text` after it, and one that read the `error_object` key finds it absent.
-
-- `build_source_dags` reads each export's layout as rivet resolves it, once, for both modes. A **batch** DAG over a
-  BigQuery config with `layout: base_buffer` (what `rivet init --mode incremental` writes) now has `compact.<export>`
-  after `load.<export>`; before, it had none, so `<table>` stayed the first pass's snapshot while `<table>__changes`
-  grew with every run. A **CDC** stream with `cdc.backfill` and no `layout:` on BigQuery, and a table whose own
-  `load.tables.<t>.layout` differs from the section's, now compact (or not) as rivet resolves them. An export without
-  `mode:` is `full` (rivet's default) in every reader: its task-log target is `<table>`, not `<table>__changes`, and
-  a numeric export name (`name: 2024`) is the text `2024` in task ids instead of a `TypeError` that took the DAG file
-  down. **Upgrade:** the DAGs change shape at the next parse (new `compact.*` tasks, paused DAGs stay paused); the
-  first `compact` of an export finds the buffer the earlier runs left to merge. To keep a change log
-  (no compaction), write `layout: log_view` in `load:`.
-
-- `build_source_dags`: a source whose config cannot be built no longer ends the DAG file. Before, one malformed or
-  surprising `<name>.yaml` raised at parse and Airflow registered none of the file's DAGs, so every other database's DAG
-  vanished; now that source's DAG keeps its id and has one task, `config`, that fails without retry naming the cause and
-  the remedy, and the others are built. A YAML error names its line and column (`ParserError at line 5, column 4:
-  ...`). **Behaviour change:** a **batch** DAG over a config that has a `mode: cdc` export (the config `rivet init --mode
-  cdc` wrote) is now refused with `RIVET_AIRFLOW_CONFIG_HAS_CDC_EXPORT` instead of silently running the stream's
-  baseline recipes beside the CDC DAG on one config and one state database; an all-CDC config in a batch call names that
-  cause instead of "`exports` is empty". **Remedy:** give the batch call its own source name, or its own `config_dir` and
-  `state_root` (the documented rule, now enforced); a DAG already built over such a config shows the red `config` task
-  at the next parse. In a batch plan, an export named `after_<heavy export>` or `wave_<n>_done` no longer duplicates
-  an ordering point's task id (the DAG file did not import): the ordering point is `<id>_barrier`.
-- `operator_kwargs` may no longer set `max_active_tis_per_dag` (every builder, `build_source_dags` included): it is 1 on
-  every rivet task so a task never runs beside another try of itself, and a value there silently replaced it, like a
-  `trigger_rule` (already refused). **Behaviour change:** a DAG file that passed it now fails to import with
-  `operator_kwargs may not set `max_active_tis_per_dag`...`. **Remedy:** delete the key (a limit across
-  tasks is a `pool` in `operator_kwargs`).
-- `RivetInitOperator` (`init_args` of `build_source_dags`): the flags the operator owns are refused in every spelling
-  clap reads (`--output=x`, `-oX`, `--source-env=X`, `--mode=full` in a CDC DAG, `--mode=cdc` in a batch DAG), where
-  only the exact tokens were; and a value that happens to read `cdc` (`--bigquery-dataset cdc`, a source or bucket
-  named `cdc`) is no longer refused as a request for `--mode cdc` in a batch DAG, in a CDC DAG too. A DAG already
-  built keeps working; one that passed `--output=x` now fails to import (before, rivet failed at the `init` task on
-  the repeated flag): delete it from `init_args`.
-- `quickstart/dags/rivet_quickstart.py` refuses, naming the streams, a pipeline whose config has more than one
-  `mode: cdc` stream (it built the first and never captured the others, with green runs), and reads names and tables as
-  rivet does (`name: 2024`, a missing `mode`). `examples/rivet_cdc_per_source.py` builds a stream written as `table:`
-  (it raised `KeyError: 'tables'` at parse). **Remedy for several streams:** build the pipeline with `build_source_dags`.
-
-### Changed (operator input)
-
-- A load, compact or apply task given `-p` / `--param` in `extra_args` is refused before rivet starts
-  (`RIVET_AIRFLOW_PARAM_NOT_ACCEPTED`, not retried): rivet 0.32.2 takes `-p` on `run`, `plan` and `check` only and ends the
-  others `unexpected argument '-p' found` after the lock and the copy of the config. Put the value in `env=`.
-
-- The operators no longer probe the rivet binary for flags it may lack: rivet 0.32.2, the minimum, has `--export`,
-  `--table`, `--summary-output`, `--lock-wait` and `--no-notify` on every step the package runs. Removed with them: the
-  copy of the config cut down to one export for `load` / `compact` (`RIVET_AIRFLOW_CONFIG_NARROW_UNSAFE`), the
-  `<sub> --help` reads, and the `degraded` keys `no_notify`, `lock_wait`, `load_filter`, `load_table_filter`,
-  `load_result` and `load_digest`. A `per_table` entry without `target` or without a digest key is `result_malformed`
-  (it was named from the config, or `load_digest`); a result with no entry for the table is still named from the
-  config. What the package does on 0.32.2 is unchanged.
 
 ## 0.3.0 (2026-10-24)
 

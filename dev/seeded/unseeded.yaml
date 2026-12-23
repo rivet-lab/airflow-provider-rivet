@@ -25,11 +25,11 @@ unseeded:
     closes: the hostile test asserts the result is not None before it reads it
   - bug: seams-4
     date: "2026-11-02"
-    reason: architecture cleanup with no behaviour to seed; the run/refuse loop is one _RivetTask._guarded, the constructors keep their parameters because Airflow reads default_args and mapping kwargs from each class's signature
+    reason: architecture cleanup with no behaviour to seed; the run/refuse loop is one RivetTask._guarded, the constructors keep their parameters because Airflow reads default_args and mapping kwargs from each class's signature
     closes: the seams-3 seed, whose cells red when the init path stops reporting through the shared helper
   - bug: seams-5
     date: "2026-11-02"
-    reason: architecture cleanup with no behaviour to seed; the load/compact groups, the settings filter, build-or-refuse and the mode check are one helper each in dags.py and operators.check_mode
+    reason: architecture cleanup with no behaviour to seed; the load/compact groups, the settings filter, build-or-refuse and the mode check are one helper each in dags/ and operators.check_mode
     closes: the dag-generation-2 and dag-generation-4 seeds, re-cut onto the shared helpers, whose cells red when they change a DAG's shape
 open:
   - bug: lifecycle-1
@@ -38,5 +38,5 @@ open:
     closes: a repro that shows an empty marker id, then a test that ensure_marker never returns one
   - bug: lifecycle-2
     date: "2026-11-02"
-    reason: plausible, not confirmed; _prune_stale removes a directory without rechecking its mtime; no fix yet
+    reason: plausible, not confirmed; prune_stale removes a directory without rechecking its mtime; no fix yet
     closes: a race cell that touches the directory between the check and the rmdir and fails every time

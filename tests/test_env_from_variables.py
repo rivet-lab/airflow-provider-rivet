@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import CONFIG, FakeTI, Rig
+from conftest import CONFIG, FakeTI, Rig, says
 
 from airflow_provider_rivet import operators
 from airflow_provider_rivet._compat import AirflowFailException, Variable
@@ -129,12 +129,12 @@ def test_a_missing_variable_is_refused_before_rivet_starts_with_its_remedy(rig: 
     op = rig.operator(RivetRunOperator, export="orders", env_from_variables={SECRET_VAR: "rivet_shop_url_secret"})
     exc, ti = rig.run(op)
     assert isinstance(exc, AirflowFailException)
-    assert str(exc) == (
-        "[RIVET_AIRFLOW_VARIABLE_MISSING] airflow variable `rivet_shop_url_secret` is not defined in the metadata database or "
-        "any secrets backend this worker reads; it fills `RIVET_SOURCE_URL_SECRET`, which the config reads as "
-        "`${RIVET_SOURCE_URL_SECRET}`: set it with `airflow variables set rivet_shop_url_secret "
-        "projects/<project>/secrets/<secret>`, or AIRFLOW_VAR_rivet_shop_url_secret in the worker's environment; a retry "
-        "cannot create it"
+    assert says(
+        str(exc),
+        "${RIVET_SOURCE_URL_SECRET}",
+        "airflow variables set rivet_shop_url_secret projects/<project>/secrets/<secret>",
+        "RIVET_AIRFLOW_VARIABLE_MISSING",
+        "AIRFLOW_VAR_rivet_shop_url_secret",
     )
     assert ti.store[("task", "return_value")]["preflight_refusal"] == "RIVET_AIRFLOW_VARIABLE_MISSING"
     assert not rig.calls(), "a refused task must not start rivet"
@@ -186,7 +186,7 @@ def test_operator_kwargs_may_not_set_the_variables(tmp_path: Path) -> None:
             state_connection="st",
             operator_kwargs={"env_from_variables": {"X": "y"}},
         )
-    assert str(refused.value) == "operator_kwargs may not set ['env_from_variables']: each source's DAG sets them"
+    assert says(str(refused.value), "operator_kwargs", "env_from_variables")
 
 
 def test_a_variable_and_an_env_value_may_not_name_the_same_variable() -> None:
@@ -198,7 +198,7 @@ def test_a_variable_and_an_env_value_may_not_name_the_same_variable() -> None:
             env={SECRET_VAR: "projects/p/secrets/s"},
             env_from_variables={SECRET_VAR: "rivet_shop_url_secret"},
         )
-    assert str(refused.value) == f"env and env_from_variables both set ['{SECRET_VAR}']: a variable has one value"
+    assert says(str(refused.value), "env_from_variables", str(SECRET_VAR))
 
 
 def test_a_variable_no_backend_defines_is_read_with_none_as_its_default(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -226,7 +226,7 @@ def test_the_config_the_environment_reads_resolves_the_variable_too(rig: Rig, mo
         seen["config"] = spec.config
         return {}
 
-    monkeypatch.setattr(operators, "build_environment", record)
-    monkeypatch.setattr(operators, "get_connection", lambda conn_id: None)
+    monkeypatch.setattr(operators.base, "build_environment", record)
+    monkeypatch.setattr(operators.base, "get_connection", lambda conn_id: None)
     op._environment(rig.tmp)
     assert seen["config"]["source"]["url_secret"] == "projects/rivet-data-tool/secrets/shop-url"

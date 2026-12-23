@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import _yaml
+from .engine_names import BIGQUERY, MONGO
 
 COMPACTING_TARGETS = ("bigquery",)  # rivet's `LoadTarget::compacts`: the warehouses `rivet compact` can merge a buffer in
 
@@ -38,9 +39,18 @@ def server_id_of(config: Mapping[str, Any], default: int) -> int | None:
     """The MySQL replica id of the config's first CDC export (`cdc.server_id`, else rivet's `default`); None for none."""
     for entry in entries_of(config):
         if mode_of(entry) == "cdc":
-            cdc = _mapping(entry.get("cdc"))
+            cdc = mapping_of(entry.get("cdc"))
             value = _yaml.text_of(cdc.get("server_id"))
             return int(value) if value not in (None, "") else default
+    return None
+
+
+def slot_of(config: Mapping[str, Any]) -> str | None:
+    """The PostgreSQL replication slot the config's first CDC export names (`cdc.slot`), or None."""
+    for entry in entries_of(config):
+        slot = _yaml.text_of(mapping_of(entry.get("cdc")).get("slot"))
+        if slot:
+            return str(slot)
     return None
 
 
@@ -48,12 +58,12 @@ def staging_of(config: Mapping[str, Any]) -> dict[str, str]:
     """The `bucket`, `prefix`, `project` and `dataset` of the config's first export that stages in GCS."""
     out: dict[str, str] = {}
     for entry in entries_of(config):
-        dest = _mapping(entry.get("destination"))
+        dest = mapping_of(entry.get("destination"))
         if _yaml.text_of(dest.get("type")) == "gcs" and dest.get("bucket"):
             out = {"bucket": str(_yaml.text_of(dest["bucket"])), "prefix": str(_yaml.text_of(dest.get("prefix")) or "")}
             break
-    load = _mapping(config.get("load"))
-    if _yaml.text_of(load.get("target")) == "bigquery":
+    load = mapping_of(config.get("load"))
+    if _yaml.text_of(load.get("target")) == BIGQUERY:
         out.update({k: str(_yaml.text_of(load[k])) for k in ("project", "dataset") if load.get(k)})
     return out
 
@@ -113,7 +123,7 @@ def load_mode(config: Mapping[str, Any], entry: Mapping[str, Any]) -> str:
     keyset = mode == "chunked" and entry.get("keyset_incremental") is True and bool(entry.get("chunk_by_key"))
     paged = (
         mode == "full"
-        and _yaml.text_of(source.get("type")) == "mongo"
+        and _yaml.text_of(source.get("type")) == MONGO
         and isinstance(mongo, Mapping)
         and mongo.get("resume") is True
         and mongo.get("page_size") is not None
@@ -133,7 +143,7 @@ def layout_of(config: Mapping[str, Any], entry: Mapping[str, Any], table: str | 
     return written
 
 
-def _mapping(value: Any) -> Mapping[str, Any]:
+def mapping_of(value: Any) -> Mapping[str, Any]:
     """The value as a mapping, or an empty one."""
     return value if isinstance(value, Mapping) else {}
 
@@ -145,8 +155,8 @@ def _held(value: Any) -> bool:
 
 def shape_placeholders(config: Mapping[str, Any]) -> list[str]:
     """The fields that decide which tasks a DAG has, by name, that still hold a `${...}` after resolution."""
-    source = _mapping(config.get("source"))
-    mongo = _mapping(source.get("mongo"))
+    source = mapping_of(config.get("source"))
+    mongo = mapping_of(source.get("mongo"))
     fields = [
         ("load", config.get("load")),
         ("source.type", source.get("type")),
@@ -163,7 +173,7 @@ def shape_placeholders(config: Mapping[str, Any]) -> list[str]:
         if mode_of(entry) == "cdc":
             tables = entry.get("tables")
             listed = tables if isinstance(tables, list) else []
-            cdc = _mapping(entry.get("cdc"))
+            cdc = mapping_of(entry.get("cdc"))
             fields += [
                 ("table", entry.get("table")),
                 ("tables", tables),

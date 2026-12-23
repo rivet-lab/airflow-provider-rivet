@@ -22,6 +22,16 @@ scenario (and enforces rivet's own `query_file` rule, tied to the Rust source by
 `tests/test_dag_runs.py` runs the builders' DAGs through `dag.test()` against a SQLite metadata
 database created in a throwaway `AIRFLOW_HOME`, with real task instances and trigger rules.
 
+### Architecture guard
+
+`dev/arch_guard.py` runs as a pre-commit hook and in the CI lint job, so a bypassed hook still fails the pull request. It catches import cycles (deferred imports included), imports of a higher layer (`LAYERS` in the script), `_private` names used across modules, modules over 400 lines, engine-name comparisons outside an `engines.py` table, copied code in the package and in the tests, tests with no assertion, asserts that cannot fail and tests that pin the exact text of a message. Function size is ruff's (`C901`, `PLR0911`-`PLR0915` in `pyproject.toml`, a `# noqa` per old site). A function that switches one of those limits off with `# noqa` has its arguments, returns, branches, statements and complexity recorded in the baseline (`function-limit`): none of them may grow, and a smaller one asks for `--shrink`.
+
+Old violations live in `dev/arch_baseline.json` and the file can only shrink: CI fails a baseline entry that is new or larger than on the base branch, and one the code no longer needs (`python3 dev/arch_guard.py --shrink` lowers it). Not caught: duplicates that differ in names or order, a single responsibility in a module that is small enough, an assertion that passes but proves little, and an engine chosen by a variable instead of a literal.
+
+### Complexity limits
+
+Ruff checks the package (not `tests`, `dev`, `gate`, `examples`, `quickstart`) for function size and complexity: `C901` (complexity 10), `PLR0911` (returns 6), `PLR0912` (branches 12), `PLR0913` (arguments 6), `PLR0915` (statements 50). The limits are set in `[tool.ruff.lint.mccabe]` and `[tool.ruff.lint.pylint]` in `pyproject.toml` and run in the `ruff-check` hook and in the CI job that runs all hooks. A function over a limit carries `# noqa: PLRxxxx` and its measures are in `dev/arch_baseline.json`; the baseline only shrinks. The target for arguments is 5 (Ruff's default): lower the limit in the pull request that removes the last function with six.
+
 ### Mutation testing
 
 [mutmut](https://github.com/boxed/mutmut) 3.8 mutates `airflow_provider_rivet/` only (never `tests/`, `gate/` or
@@ -48,7 +58,7 @@ killer then takes the runner), hands the mutated tree to the child Pythons of `t
 `tests/test_process_io.py` (the task processes those tests kill), and has mutmut select those tests for every
 mutant, since a child's calls are invisible to mutmut's test selection. A timeout is not a detection: a cluster of
 timeouts in one function is a finding about its loop or wait.
-mutmut does not mutate a decorated function (`Outcome.decision`, `_prctl`, `_export_lock`): their behaviour is
+mutmut does not mutate a decorated function (`Outcome.decision`, `_prctl`, `export_lock`): their behaviour is
 held by tests alone.
 
 When mutants run (`.github/workflows/mutation.yml`, on Linux, through `dev/mutants_gate.py mode`):
@@ -73,7 +83,7 @@ leave runners to other jobs: each shard waits for one of five concurrency groups
 Each shard prints `shard N: M of TOTAL mutants`, its progress as `shard N: done/M` and
 `shard N: tested T, killed K, not killed S`. The ratchet job prints the per-shard table and fails unless the shards
 graded every mutant exactly once (`sum(tested) == total`) and `survivors N <= ratchet M`. A survivor of a function
-every test passes through (`_Session.step`) runs the whole suite, so one runner would need most of a day.
+every test passes through (`Session.step`) runs the whole suite, so one runner would need most of a day.
 
 Moving the ratchet: it changes only through a full run on demand.
 `.mutmut-survivors` lists the survivors of that run by name (the ratchet job uploads it as `mutmut-survivors`); the
@@ -87,6 +97,44 @@ which mutants are accepted and why.
 (one stream over the same three tables, baseline snapshot) against the rivet repo's stand. `dev/smoke.py` runs both with
 `dag.test()` and fails unless each run succeeds and each table's Parquet has the same fingerprint as its source query (row count, distinct `id`, non-null counts, numeric sums, text lengths: rivet's `dev/correctness/verify_export.py`, read from `RIVET_SRC`). It needs a `rivet` binary and the stand's PostgreSQL
 (5432) and CDC PostgreSQL (5434, `docker compose --profile cdc up -d postgres-cdc`); minutes, not the gate's hours.
+
+### One command: `make dev`
+
+```bash
+make dev                                              # PostgreSQL batch + CDC: stand, variables, smoke
+make dev ENGINES=postgres,mysql,mssql CLICKHOUSE=1    # more engines, extract to MinIO and load into ClickHouse
+make dev ENGINES=postgres,mysql,mssql,mongo,oracle ONE_BY_ONE=1   # each engine alone: start, smoke, remove
+make dev SHARED=1                                     # on the stand already running on the default ports, not an isolated copy
+make dev-status                                       # what would be reused, started or refused; starts nothing
+make dev-down                                         # remove what `make dev` started, nothing else
+```
+
+`dev/dev_stack.py` checks `uv`, Docker (installed, daemon answering, `docker compose`) and the rivet clone (`../rivet`, or `RIVET_SRC`) and names each
+one that is missing with the command that fixes it. By default it starts its own, isolated copy of the stand services the engines need, from the
+rivet clone's `docker-compose.yaml`, under the compose project `rivet-provider-dev`. Each service goes on its default port plus 20000 (PostgreSQL
+25432, MySQL 23306, SQL Server 21433, Oracle 21521, MongoDB 47017, MinIO 29000, ClickHouse 28123) or, when that is taken, the next free one; the URLs of
+the smoke (`RIVET_PG_URL`, `RIVET_SMOKE_<ENGINE>_<BATCH|CDC>_URL`, the ClickHouse and MinIO addresses) are set from the chosen ports, whatever your shell
+had in them. ClickHouse's fixed container name is replaced by `rivet-provider-dev-clickhouse`. So a tunnel or a local database on 5432 does not matter,
+and your own stand is never read or written: the smoke writes into databases and creates replication slots, and this copy has its own. A second
+`make dev` finds the containers by their compose label, keeps their ports and reuses them. Then it runs `uv run --group gate python dev/smoke.py`.
+
+Memory and disk are checked before anything starts. Docker's room is its total memory minus what the other running containers use now, minus the whole
+limit of each container this command already runs, minus 0.75 GB kept back. Every container this command starts gets a memory limit, and the limits
+together never exceed that room: the cap when they fit (twice the usual use; SQL Server 3 GB each, Oracle 4 GB), else squeezed toward the floor of each
+service (SQL Server and Oracle 2.5 GB, the rest 1.25 x the usual use). So a container can only run out of its own limit, and Docker kills it, not a
+neighbour. When even the floors do not fit, nothing starts and the message gives the need, the room and the command to run in parts, and the disk (5 GB
+plus 1 GB per service) is checked the same way. When the engines asked for do not all get their usual memory, `make dev` runs them one by one (start,
+smoke, remove; `ONE_BY_ONE=1` asks for it at any time; MinIO and ClickHouse stay up between engines). An engine that lacks memory is skipped with the reason and the others go on; the run ends with a summary of who passed, failed or was skipped (exit code 1 when one failed, else 2 when one was skipped). A container of this project that restarts in
+a loop or is killed for memory ends the wait at once with the reason (exit code, number of restarts, last log lines), not after 15 minutes.
+
+`SHARED=1` (`--shared-stand`) uses the stand already running on the default ports instead: a running service of the right name is reused, never
+restarted; a port held by anything else, or the `rivet-clickhouse` name, stops the command with the holder's name; MinIO and ClickHouse must be both
+there or both started. The URLs you set yourself win there, and the smoke writes into that stand's databases.
+
+`make dev-down` removes the containers, volumes and networks labelled with the project `rivet-provider-dev` and no others. Oracle and the first
+image pulls take minutes; the wait for health is 15 minutes.
+
+The same by hand:
 
 ```bash
 RIVET_PG_URL=postgresql://rivet:rivet@127.0.0.1:5432/rivet RIVET_PG_CDC_URL=postgresql://rivet:rivet@127.0.0.1:5434/rivet \

@@ -1,12 +1,12 @@
-diff --git a/airflow_provider_rivet/operators.py b/airflow_provider_rivet/operators.py
-index d714c0d..f14faa8 100644
---- a/airflow_provider_rivet/operators.py
-+++ b/airflow_provider_rivet/operators.py
-@@ -687,7 +687,6 @@ class RivetInitOperator(_RivetTask):
+diff --git a/airflow_provider_rivet/operators/init.py b/airflow_provider_rivet/operators/init.py
+index 0687124..94462d4 100644
+--- a/airflow_provider_rivet/operators/init.py
++++ b/airflow_provider_rivet/operators/init.py
+@@ -170,7 +170,6 @@ class RivetInitOperator(SourceTask):
              os.link(staged, target)
          except FileExistsError:
              self.log.info("%s was written meanwhile; it is kept", target)
 -            return {"config": str(target), "written": False}
          finally:
              staged.unlink(missing_ok=True)
-         exports = [{"name": name_of(e), "mode": mode_of(e), "tables": tables_of(e)} for e in entries_of(doc)]
+         exports = exports_written(doc)

@@ -6,7 +6,7 @@ What reaches the rivet process, and how Airflow Connections become what rivet re
 
 - rivet is configured through environment variables and nothing else, and **the subprocess gets
   a minimal environment, not the worker's**. It is built from three things:
-  1. The worker's variables on one allow-list (`ENV_ALLOWLIST` in `invocation.py`): `PATH`,
+  1. The worker's variables on one allow-list (`ENV_ALLOWLIST` in `connections/worker_env.py`): `PATH`,
      `HOME`, `USER`, `LOGNAME`, `TZ`, `LANG`, `LC_*`, `TMPDIR`, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
      `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`, `http_proxy`, `https_proxy`,
      `no_proxy`, `all_proxy`, `KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT`. Nothing else
@@ -78,9 +78,10 @@ What reaches the rivet process, and how Airflow Connections become what rivet re
   progress, even an empty one, is never removed by a sibling task's cleanup), and so is a crashed ledger untouched for 24 h (a crash of that series
   more than 24 h after its last one starts a fresh budget). A ledger that is not the ledger's JSON
   is left for a person to delete.
-- `stream_stderr=True` copies stderr into the task log when each step ends. It is the one way
-  raw stderr reaches the task log, and it is for debugging: it puts possibly data-bearing text
-  into a store with wider access than the worker.
+- `stream_stderr=True` copies rivet's stderr into the task log as rivet writes it. With the preflight's
+  `rivet init --discover` (whose last lines it logs when discovery fails), it is how raw stderr reaches
+  the task log, and it is for debugging: it puts possibly data-bearing text into a store with wider
+  access than the worker.
 
 ## Storage and warehouse connections
 

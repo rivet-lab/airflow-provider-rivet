@@ -10,10 +10,23 @@ its config with `rivet init`, then add one line here.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
+from importlib.metadata import version
 from pathlib import Path
 
-from airflow_provider_rivet.dags import build_config_dag
+#: The oldest provider this file's imports exist in. Checked before them, so an older provider in the image fails the
+#: parse with the version to install instead of an ImportError of a name it lacks.
+NEEDS_PROVIDER = "0.4.0"
+_have = version("airflow-provider-rivet")
+if tuple(int(n) for n in re.findall(r"\d+", _have)[:3]) < tuple(int(n) for n in NEEDS_PROVIDER.split(".")):
+    raise ImportError(
+        f"{__file__} needs airflow-provider-rivet>={NEEDS_PROVIDER}, and this Airflow has {_have}: pip install "
+        f"'airflow-provider-rivet>={NEEDS_PROVIDER}' in the image every Airflow service runs (scheduler, DAG processor, "
+        "workers), then let the DAG processor parse this file again"
+    )
+
+from airflow_provider_rivet.dags import build_config_dag  # noqa: E402
 
 #: pipeline name -> its Connections: `source` (required), `storage` and `warehouse` (default: the stack's own)
 PIPELINES = {

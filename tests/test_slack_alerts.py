@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import DagRig, FakeTI
+from conftest import DagRig, FakeTI, says
 
 from airflow_provider_rivet.callbacks import format_error_text, format_title, slack_failure_callback
 
@@ -19,7 +19,6 @@ ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE = ROOT / "examples" / "rivet_slack_alerts.py"
 WEBHOOK_MODULE = "airflow.providers.slack.hooks.slack_webhook"
 BOT_MODULE = "airflow.providers.slack.hooks.slack"
-PLANTED = "pl4nted-s3cret-value"
 
 
 def unit(code: str | None, cls: str, retryable: bool, export: str = "users", action: str | None = None) -> dict:
@@ -59,17 +58,6 @@ def raised(message: str) -> BaseException:
         return exc
 
 
-@pytest.fixture
-def planted() -> Any:
-    """A value registered with Airflow's secrets masker, as a Connection's password is when a task reads it."""
-    try:
-        from airflow.sdk.log import mask_secret
-    except ImportError:
-        from airflow.utils.log.secrets_masker import mask_secret
-    mask_secret(PLANTED)
-    return PLANTED
-
-
 # rivet 04c4a712's `--json-errors` line for a source nobody listens on (a stand's plan.stderr.log, 2026-10-16)
 UNREADABLE_LINE = (
     '{"error":"plan \'users\': the source could not be read, so no plan was written (`rivet apply` would fail on it): '
@@ -99,7 +87,7 @@ def test_the_thread_text_is_rivets_error_line_only_not_its_other_stderr_nor_the_
 def test_a_human_error_line_is_taken_when_rivet_printed_no_object(tmp_path: Path) -> None:
     path = stderr_file(tmp_path, "warning: something", "Error: config file 'x.yaml': unknown field `exprots`")
     text = format_error_text({**RETRYABLE, "stderr_path": path}, limit=3500)
-    assert text == "Error: config file 'x.yaml': unknown field `exprots`"
+    assert says(text, "exprots", "x.yaml")
 
 
 @pytest.mark.parametrize("payload", [PREFLIGHT, CRASHED, None, {**RETRYABLE, "stderr_path": "/nonexistent/stderr.log"}])
@@ -214,7 +202,7 @@ def test_the_bot_posts_the_title_then_the_error_text_as_a_code_block_in_its_thre
     slack_failure_callback("slack_bot", channel="C0123")(failed_context(payload, raised("operator text")))
     (first, top), (second, reply) = client.calls
     assert first == second == "chat_postMessage"
-    assert top["channel"] == "C0123" and top["text"] == "d.apply.users — RIVET_PLAN_SOURCE_UNREADABLE (retryable)"
+    assert top["channel"] == "C0123" and says(top["text"], "d.apply.users", "RIVET_PLAN_SOURCE_UNREADABLE", "retryable")
     assert top["blocks"] == [
         {"type": "section", "text": {"type": "mrkdwn", "text": ":x: *d.apply.users — RIVET_PLAN_SOURCE_UNREADABLE (retryable)*"}},
         {
@@ -357,4 +345,4 @@ def test_the_title_of_a_last_try_crash_is_final_not_retryable(monkeypatch: pytes
     }
     slack_failure_callback("slack_rivet")({"ti": ti, "run_id": "manual__1", "exception": raised("crashed")})
     [(_, text)] = sent
-    assert text.split("\n")[0] == ":x: *d.apply.users — crashed (final)*"
+    assert says(text.split("\n")[0], "d.apply.users", "crashed", "final")

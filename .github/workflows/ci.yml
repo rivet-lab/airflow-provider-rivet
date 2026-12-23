@@ -25,6 +25,8 @@ jobs:
         run: uv run --locked pre-commit run --all-files --show-diff-on-failure
         env:
           SKIP: gitleaks
+      - name: The architecture guard against the base branch's baseline (dev/arch_guard.py)
+        run: python3 dev/arch_guard.py --base "origin/${{ github.base_ref || 'main' }}"
       - name: gitleaks over the whole history
         run: docker run --rm -v "$PWD:/repo" -w /repo zricethezav/gitleaks:v8.30.1 git --redact --verbose /repo
 

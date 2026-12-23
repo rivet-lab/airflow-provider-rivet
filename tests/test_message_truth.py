@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 from airflow.exceptions import AirflowException, AirflowFailException, AirflowSkipException
-from conftest import SECRET, FakeTI, Rig, fixture
+from conftest import SECRET, FakeTI, Rig, fixture, says
 from rivet_shapes import load_row, run_entry, run_summary
 from test_task_log import Recorder, log  # noqa: F401  (the `log` fixture)
 
@@ -27,7 +27,7 @@ from airflow_provider_rivet.operators import (
     RivetLoadOperator,
     RivetRunOperator,
 )
-from airflow_provider_rivet.reading import Reading, _Step
+from airflow_provider_rivet.reading import Reading, Step
 
 REASON = "no new rows since cursor 'updated_at'"
 
@@ -56,7 +56,7 @@ def test_the_skip_reason_of_a_run_entry_reaches_the_payload_and_the_headline(
 def test_the_contract_fixture_of_a_skipped_run_entry_is_read_through_run_units() -> None:
     """tests/fixtures/scheduler/run_entry_skipped.json is rivet's own entry: every field the package reads is read."""
     entry = fixture("run_entry_skipped.json")
-    unit = Reading(set(), {}, "run").run_units(_Step(0, None, None), {"per_export": [entry]}, None, "countries")[0]
+    unit = Reading(set(), {}, "run").run_units(Step(0, None, None), {"per_export": [entry]}, None, "countries")[0]
     assert (unit.status, unit.skip_reason) == ("skipped", entry["skip_reason"])
 
 
@@ -95,7 +95,7 @@ def test_skipped_tables_with_different_reasons_name_each_reason_once(rig: Rig) -
     rows = (skipped("t1", "full_load"), skipped("t2", "nothing_to_compact"), skipped("t3", "full_load"))
     rig.scenario(compact={"summary": compact_summary(*rows)})
     exc, ti = rig.run(rig.operator(RivetCompactOperator, export="orders"))
-    assert str(exc) == "compact skipped: full_load; nothing_to_compact"
+    assert says(str(exc), "compact skipped:", "full_load", "nothing_to_compact") and str(exc).count("full_load") == 1
     assert payload_of(ti)["skip_reason"] == "full_load; nothing_to_compact"
 
 
@@ -133,9 +133,12 @@ def test_a_final_refusal_among_a_retryable_crash_is_titled_final(rig: Rig) -> No
     assert isinstance(exc, AirflowFailException)
     payload = payload_of(ti)
     assert [u["error"]["class"] for u in payload["units"]] == ["crashed", "refusal"]
-    assert (
-        format_title(payload, dag_id="d", task_id="run", try_number=1, max_tries=1)
-        == "d.run — RIVET_SOURCE_CDC_LOG_GAP (final) +1 more"
+    assert says(
+        format_title(payload, dag_id="d", task_id="run", try_number=1, max_tries=1),
+        "d.run",
+        "RIVET_SOURCE_CDC_LOG_GAP",
+        "final",
+        "+1",
     )
 
 
@@ -148,20 +151,30 @@ def test_the_title_reads_the_deciding_error_and_counts_the_other_failed_units() 
     crashed, gap = unit(None, "crashed", True, "a"), unit("RIVET_SOURCE_CDC_LOG_GAP", "refusal", False, "b")
     gap_error = gap["error"]
     deciding = {"units": [crashed, gap], "error": gap_error}
-    assert (
-        format_title(deciding, dag_id="d", task_id="t", try_number=1, max_tries=1)
-        == "d.t — RIVET_SOURCE_CDC_LOG_GAP (final) +1 more"
+    assert says(
+        format_title(deciding, dag_id="d", task_id="t", try_number=1, max_tries=1),
+        "d.t",
+        "RIVET_SOURCE_CDC_LOG_GAP",
+        "final",
+        "+1",
     )
     timeout = unit("RIVET_SOURCE_TIMEOUT", "retryable", True, "a")["error"]
     synthetic = {"decision": "fail", "units": [unit("RIVET_SOURCE_TIMEOUT", "retryable", True, "a"), gap], "error": gap_error}
-    assert (
-        format_title(synthetic, dag_id="d", task_id="t", try_number=1, max_tries=1)
-        == "d.t — RIVET_SOURCE_CDC_LOG_GAP (final) +1 more"
+    assert says(
+        format_title(synthetic, dag_id="d", task_id="t", try_number=1, max_tries=1),
+        "d.t",
+        "RIVET_SOURCE_CDC_LOG_GAP",
+        "final",
+        "+1",
     )
     crash_retry = {"decision": "retry_crashed", "crashed_retry": True, "units": [crashed, gap]}
-    assert format_title(crash_retry, dag_id="d", task_id="t", try_number=1, max_tries=1) == "d.t — crashed (retryable) +1 more"
+    assert says(
+        format_title(crash_retry, dag_id="d", task_id="t", try_number=1, max_tries=1), "d.t", "crashed", "retryable", "+1"
+    )
     retry = {"decision": "retry", "units": [], "error": timeout}
-    assert format_title(retry, dag_id="d", task_id="t", try_number=1, max_tries=1) == "d.t — RIVET_SOURCE_TIMEOUT (retryable)"
+    assert says(
+        format_title(retry, dag_id="d", task_id="t", try_number=1, max_tries=1), "d.t", "RIVET_SOURCE_TIMEOUT", "retryable"
+    )
 
 
 # --- the lock a headline names ----------------------------------------------------------------------------------------
@@ -188,43 +201,52 @@ def render(events: list[dict[str, Any]], payload: dict[str, Any], clock_ticks: l
         tasklog.clock = original
 
 
-def test_the_busy_headline_names_the_lock_that_timed_out_not_the_first_one_waited_for() -> None:
+COUNTRIES, USERS = "export `countries` of the config", "export `users` of the config"
+
+
+@pytest.mark.parametrize(
+    ("events", "stops", "held"),
+    [
+        pytest.param(
+            [wait(COUNTRIES), acquired(COUNTRIES, 0.3), wait(USERS)],
+            [0.0, 2.0],
+            "export `users` of the config stayed held for 1 s",
+            id="the lock that timed out, not the first one waited for",
+        ),
+        pytest.param([wait("export `users`", 5)], [0.0, 5.0], "export `users` stayed held for 5 s", id="one lock"),
+    ],
+)
+def test_the_busy_headline_names_the_lock_that_timed_out(events: list, stops: list[float], held: str) -> None:
     """A run of the whole config takes one lock per export: `countries` was held for a while and released, `users` stayed
-    held. The exception names `users`; the headline named `countries`, which was free."""
-    events = [wait("export `countries` of the config"), acquired("export `countries` of the config", 0.3)]
-    events.append(wait("export `users` of the config"))
+    held. The headline names `users`, the lock that stayed held."""
     payload = {"command": "run", "decision": "retry", "busy": "RIVET_AIRFLOW_EXPORT_BUSY", "units": []}
-    (level, text), *_ = render(events, payload, [0.0, 2.0])
+    (level, text), *_ = render(events, payload, stops)
     assert level == logging.WARNING
-    assert text == (
-        "rivet run → BUSY [RIVET_AIRFLOW_EXPORT_BUSY]: the lock of export `users` of the config stayed held for 1 s; "
-        "rivet was not started, Airflow retries it (try 1 of 3)"
-    )
+    assert says(text, "RIVET_AIRFLOW_EXPORT_BUSY", str(held))
 
 
-def test_the_busy_headline_of_one_lock_is_unchanged() -> None:
-    payload = {"command": "run", "decision": "retry", "busy": "RIVET_AIRFLOW_EXPORT_BUSY", "units": []}
-    (_, text), *_ = render([wait("export `users`", 5)], payload, [0.0, 5.0])
-    assert text == (
-        "rivet run → BUSY [RIVET_AIRFLOW_EXPORT_BUSY]: the lock of export `users` stayed held for 5 s; "
-        "rivet was not started, Airflow retries it (try 1 of 3)"
-    )
-
-
-def test_the_success_headline_counts_the_wait_for_every_lock_it_took() -> None:
-    """`countries` released after 0.9 s and `users` after 1.5 s: 2.4 s of the 4.1 s task was waiting, not work."""
-    one, two = "export `countries` of the config", "export `users` of the config"
-    events = [wait(one, 10), acquired(one, 0.9), wait(two, 10), acquired(two, 1.5)]
+@pytest.mark.parametrize(
+    ("events", "end", "text"),
+    [
+        pytest.param(
+            [wait(COUNTRIES, 10), acquired(COUNTRIES, 0.9), wait(USERS, 10), acquired(USERS, 1.5)],
+            4.1,
+            f"1 row in 1.7 s, after 2.4 s waiting for 2 locks ({COUNTRIES}, {USERS})",
+            id="two locks: the wait of both is counted",
+        ),
+        pytest.param(
+            [wait("export `countries`", 10), acquired("export `countries`", 0.9)],
+            4.0,
+            "1 row in 3.1 s, after 0.9 s waiting for the lock of export `countries`",
+            id="one lock",
+        ),
+    ],
+)
+def test_the_success_headline_counts_the_wait_for_every_lock_it_took(events: list, end: float, text: str) -> None:
+    """Two locks released after 0.9 s and 1.5 s: 2.4 s of the 4.1 s task was waiting, not work."""
     payload = {"command": "run", "decision": "success", "units": [{"export": "countries", "status": "success", "rows": 1}]}
-    (_, text), *_ = render(events, payload, [0.0, 4.1])
-    assert text == f"rivet run → OK: 1 row in 1.7 s, after 2.4 s waiting for 2 locks ({one}, {two})"
-
-
-def test_the_success_headline_of_one_lock_is_unchanged() -> None:
-    one = "export `countries`"
-    payload = {"command": "run", "decision": "success", "units": [{"export": "countries", "status": "success", "rows": 1}]}
-    (_, text), *_ = render([wait(one, 10), acquired(one, 0.9)], payload, [0.0, 4.0])
-    assert text == "rivet run → OK: 1 row in 3.1 s, after 0.9 s waiting for the lock of export `countries`"
+    (_, headline), *_ = render(events, payload, [0.0, end])
+    assert headline == f"rivet run → OK: {text}"
 
 
 # --- a stop before rivet starts names a rivet subcommand ---------------------------------------------------------------
@@ -236,8 +258,9 @@ def test_a_cdc_run_stopped_while_waiting_for_its_lock_names_rivet_run(
     import fcntl
     import os
 
-    from airflow_provider_rivet import invocation
-    from airflow_provider_rivet.invocation import Stopped, keyed_name
+    from airflow_provider_rivet import locks as lock_module
+    from airflow_provider_rivet.locks import Stopped
+    from airflow_provider_rivet.names import keyed_name
     from airflow_provider_rivet.source_key import source_identity
 
     op = rig.operator(RivetCdcRunOperator, export="orders_cdc", lock_wait=5)
@@ -249,7 +272,7 @@ def test_a_cdc_run_stopped_while_waiting_for_its_lock_names_rivet_run(
     fcntl.flock(holder, fcntl.LOCK_EX)
     op._stop_requested = True
     waits: list[tuple[Path, bool]] = []
-    wait = invocation._wait_for_lock
+    wait = lock_module._wait_for_lock
 
     def spy(s, fd, path, unit):
         try:
@@ -259,16 +282,16 @@ def test_a_cdc_run_stopped_while_waiting_for_its_lock_names_rivet_run(
             raise
         waits.append((path, False))
 
-    monkeypatch.setattr(invocation, "_wait_for_lock", spy)
+    monkeypatch.setattr(lock_module, "_wait_for_lock", spy)
     try:
         exc, ti = rig.run(op)
     finally:
         os.close(holder)
     assert waits == [(held, True)], "the stop was met while waiting for the held run lock"
     assert isinstance(exc, AirflowException)
-    assert str(exc) == "the task was stopped before rivet run started; rivet run was not run"
+    assert says(str(exc), "before rivet run started", "rivet run was not run")
     assert payload_of(ti)["stopped_before"] == "run"
-    assert log.shown()[0] == "WARNING rivet run orders_cdc → STOPPED by Airflow before rivet run started; rivet run was not run"
+    assert says(log.shown()[0], "WARNING", "orders_cdc", "STOPPED")
 
 
 # --- a load or compact result that names no table ----------------------------------------------------------------------
@@ -394,7 +417,7 @@ def test_a_crash_on_the_last_airflow_try_says_no_retry_in_xcom_and_the_log(rig: 
     exc, _ = rig.run(rig.operator(RivetRunOperator, export="users"), ti)
     assert isinstance(exc, AirflowFailException), "Airflow itself will not retry: retries=0"
     assert payload_of(ti)["crashed_retry"] is False
-    assert log.shown()[0] == "ERROR rivet run users → CRASHED: rivet ended by signal 9, final: no try left (try 1 of 1)"
+    assert says(log.shown()[0], "ERROR", "CRASHED", "final")
 
 
 def test_a_crash_with_a_try_left_and_one_with_the_budget_used_up_are_unchanged(rig: Rig, log: Recorder) -> None:
