@@ -613,3 +613,12 @@ def test_a_dataset_from_defaults_completes_a_bigquery_project(tmp_path: Path) ->
     path = tmp_path / "s.yaml"
     path.write_text(text)
     assert set(read_sources_file(path).sources) == {"a", "b"}
+
+
+def test_a_template_config_s_dataset_is_not_inherited_so_its_project_alone_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "rivet").mkdir()
+    (tmp_path / "rivet" / "shop.yaml").write_text(TEMPLATE_CONFIG)
+    assert "dataset: rivet_shop" in TEMPLATE_CONFIG
+    text = HEAD + "template: shop\nsources:\n  shop:\n  b: {}\n"
+    assert "bigquery_dataset" not in template_settings(tmp_path / "rivet" / "shop.yaml")
+    assert "bigquery_dataset" in refusal(tmp_path, text)
