@@ -963,7 +963,9 @@ def test_a_config_that_exists_has_the_bucket_and_dataset_it_names_written_to_onc
     assert {"PASS gcs gs://b/shop/cdc/: probed", "PASS bigquery p.shop: probed"} <= set(out["checks"])
     assert calls == [("gcs", "b", "shop/cdc/", "/k.json"), ("bigquery", "p", "shop", "US", "/k.json")]
     again = preflight(init, monkeypatch, env={"GOOGLE_APPLICATION_CREDENTIALS": "/k.json"})
-    assert len(calls) == 2 and any(c.startswith("SKIP bucket and dataset") for c in again["checks"])
+    mark = init.tmp / "state" / "shop" / ".preflight-staging.json"
+    assert len(calls) == 2 and any(c.startswith("SKIP bucket and dataset") and str(mark) in c for c in again["checks"])
+    assert stat.S_IMODE(mark.stat().st_mode) == 0o664
     init.config.write_text(STAGED.replace("project: p", "project: other"))
     preflight(init, monkeypatch)
     assert calls[-1][:3] == ("bigquery", "other", "shop") and len(calls) == 4
@@ -1001,7 +1003,7 @@ def test_a_config_whose_stream_has_a_checkpoint_is_not_written_to_again(init: In
     checkpoint.parent.mkdir(parents=True)
     checkpoint.write_text("pos")
     out = preflight(init, monkeypatch)
-    assert calls == [] and any(c.startswith("SKIP bucket and dataset") for c in out["checks"])
+    assert calls == [] and any(c.startswith("SKIP bucket and dataset") and "checkpoint" in c for c in out["checks"])
 
 
 def test_a_bucket_of_the_config_that_cannot_be_written_stops_the_run_before_it_starts(
