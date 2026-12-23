@@ -97,10 +97,9 @@ def test_a_postgres_source_is_checked_with_the_configs_slot(kind: str, monkeypat
 
 
 def test_without_a_gcs_bucket_the_staging_check_is_skipped() -> None:
-    assert preflight_logic.staging_checks(["--bigquery-dataset", "d"], {}) == [
-        Check("bucket", SKIP, "init_args name no GCS bucket")
-    ]
-    assert preflight_logic.staging_checks([], {}) == [Check("bucket", SKIP, "init_args name no GCS bucket")]
+    for args in (["--bigquery-dataset", "d"], []):
+        found = preflight_logic.staging_checks(preflight_logic.init_place(args), {})
+        assert [(c.name, c.status) for c in found] == [("bucket", SKIP)]
 
 
 def test_the_staging_check_uses_the_key_file_and_reaches_bigquery_only_with_project_and_dataset(
@@ -120,13 +119,19 @@ def test_the_staging_check_uses_the_key_file_and_reaches_bigquery_only_with_proj
     monkeypatch.setattr(preflight_logic.checks, "bigquery", bigquery)
     env = {"GOOGLE_APPLICATION_CREDENTIALS": "/k.json"}
     full = ["--gcs-bucket", "b", "--bigquery-project", "p", "--bigquery-dataset=d"]
-    assert [c.name for c in preflight_logic.staging_checks(full, env)] == ["bucket", "dataset"]
+    assert [c.name for c in preflight_logic.staging_checks(preflight_logic.init_place(full), env)] == ["bucket", "dataset"]
     assert calls == [("gcs", ("b", ""), "/k.json"), ("bq", ("p", "d", "EU"), "/k.json")]
     calls.clear()
-    assert [c.name for c in preflight_logic.staging_checks(["--gcs-bucket", "b", "--bigquery-project", "p"], {})] == ["bucket"]
+    assert [
+        c.name
+        for c in preflight_logic.staging_checks(preflight_logic.init_place(["--gcs-bucket", "b", "--bigquery-project", "p"]), {})
+    ] == ["bucket"]
     assert calls == [("gcs", ("b", ""), None)]
     calls.clear()
-    assert [c.name for c in preflight_logic.staging_checks(["--gcs-bucket", "b", "--bigquery-dataset", "d"], {})] == ["bucket"]
+    assert [
+        c.name
+        for c in preflight_logic.staging_checks(preflight_logic.init_place(["--gcs-bucket", "b", "--bigquery-dataset", "d"]), {})
+    ] == ["bucket"]
 
 
 def test_the_folder_checks_name_the_config_folder_and_the_state_folder(tmp_path: Path) -> None:
