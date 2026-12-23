@@ -19,7 +19,7 @@ from ..exports import (
     tables_of,
 )
 from ..invocation import warehouse_table
-from ..operators import MODES
+from ..operators.source import MODES
 from ..preflight import ConfigRefusal, read_config
 from .batch import build_batch_dag
 from .cdc import cdc_dag

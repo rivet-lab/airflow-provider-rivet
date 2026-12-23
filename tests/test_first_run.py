@@ -25,7 +25,8 @@ from airflow_provider_rivet.checks import FAIL, PASS, SKIP, WARN, Check
 from airflow_provider_rivet.events import Event
 from airflow_provider_rivet.exports import slot_of
 from airflow_provider_rivet.invocation import session
-from airflow_provider_rivet.operators import RivetPreflightOperator, RivetRunOperator, make_shared_folder, places
+from airflow_provider_rivet.operators import RivetPreflightOperator, RivetRunOperator, places
+from airflow_provider_rivet.operators.config_files import make_shared_folder
 from airflow_provider_rivet.operators.preflight_logic import warehouse_refusal
 from airflow_provider_rivet.stderr import Follower
 from airflow_provider_rivet.tasklog import TaskLog

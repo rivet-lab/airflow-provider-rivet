@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from croniter import croniter
 
 SCHEMA_FILE = Path(__file__).with_name("schemas") / "rivet-sources.schema.json"
 PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
@@ -138,3 +139,28 @@ def placeholders(path: Path, doc: Any, marks: Mapping[tuple[Any, ...], yaml.Mark
                     f"`{{name}}`, the source's name"
                 )
     return out
+
+
+SCHEDULE_PRESETS = frozenset({"@once", "@continuous", "@hourly", "@daily", "@weekly", "@monthly", "@quarterly", "@yearly"})
+
+
+def schedule_problem(
+    path: Path,
+    marks: Mapping[tuple[Any, ...], yaml.Mark],
+    name: str,
+    settings: Mapping[str, Any],
+    defaults: Mapping[str, Any] | None,
+    own: Mapping[str, Any] | None,
+) -> str | None:
+    """What is wrong with a source's `schedule`, with the line it is written on: a string that is neither a preset nor a
+    cron expression, which Airflow refuses only when it builds the DAG. The source's DAG is then a refused one, and
+    the other sources of the file are built."""
+    schedule = settings.get("schedule")
+    if not isinstance(schedule, str) or schedule in SCHEDULE_PRESETS or croniter.is_valid(schedule):
+        return None
+    key = ("sources", name, "schedule") if "schedule" in (own or {}) else ("defaults", "schedule")
+    line, column = position(marks.get(key))
+    return (
+        f"{where(path, line, column)}: schedule {schedule!r} is neither a cron expression nor one of "
+        f"{', '.join(sorted(SCHEDULE_PRESETS))}; write it like '0 6 * * *', or null to run it by hand"
+    )

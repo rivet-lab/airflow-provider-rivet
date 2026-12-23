@@ -19,7 +19,7 @@
   "airflow_provider_rivet/dags/batch.py::<module>.build_batch_dag::statements": 3,
   "airflow_provider_rivet/dags/cdc.py::<module>.build_cdc_dag::args": 9,
   "airflow_provider_rivet/dags/cdc.py::<module>.build_cdc_dag::branches": 0,
-  "airflow_provider_rivet/dags/cdc.py::<module>.build_cdc_dag::complexity": 3,
+  "airflow_provider_rivet/dags/cdc.py::<module>.build_cdc_dag::complexity": 2,
   "airflow_provider_rivet/dags/cdc.py::<module>.build_cdc_dag::returns": 1,
   "airflow_provider_rivet/dags/cdc.py::<module>.build_cdc_dag::statements": 3,
   "airflow_provider_rivet/dags/source_dags.py::<module>.build_source_dags::args": 15,

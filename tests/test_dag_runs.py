@@ -14,6 +14,7 @@ BATCH_CONFIG = """\
 source:
   type: postgres
   url_env: RIVET_PG_URL
+load: {target: clickhouse}
 exports:
   - {name: a, query: SELECT 1, mode: full}
   - {name: b, query: SELECT 1, mode: full}
@@ -24,6 +25,7 @@ CDC_CONFIG = """\
 source:
   type: postgres
   url_env: RIVET_PG_URL
+load: {target: clickhouse}
 exports:
   - {name: orders_cdc, mode: cdc}
 """
@@ -186,7 +188,9 @@ NON_ASCII = ("\u0437\u0430\u043a\u0430\u0437\u044b", "\u043a\u043b\u0438\u0435\u
 
 def test_two_non_ascii_exports_of_one_dag_are_each_planned_and_extracted(dag_rig: DagRig) -> None:
     exports = "".join(f"  - {{name: {json.dumps(n)}, query: SELECT 1, mode: full}}\n" for n in NON_ASCII)
-    dag_rig.config.write_text(f"source:\n  type: postgres\n  url_env: RIVET_PG_URL\nexports:\n{exports}")
+    dag_rig.config.write_text(
+        f"source:\n  type: postgres\n  url_env: RIVET_PG_URL\nload: {{target: clickhouse}}\nexports:\n{exports}"
+    )
     state, tasks = dag_rig.run_dag("build_batch_dag", "non_ascii_exports", exports=list(NON_ASCII), load=False)
     assert state == OK and tasks.pop("watcher") == SKIPPED and set(tasks.values()) == {OK} and len(tasks) == 2
     steps = dag_rig.ran()
@@ -304,7 +308,9 @@ DAY_NAMES = ("daily orders", "orders:v2")
 def test_d29_exports_whose_names_are_no_task_ids_run_and_load_under_their_real_names(dag_rig: DagRig) -> None:
     """D29: `daily orders` and `orders:v2` broke the DAG import; now they get sanitised task ids and rivet sees the names."""
     exports = "".join(f"  - {{name: {json.dumps(n)}, query: SELECT 1, mode: full}}\n" for n in DAY_NAMES)
-    dag_rig.config.write_text(f"source:\n  type: postgres\n  url_env: RIVET_PG_URL\nexports:\n{exports}")
+    dag_rig.config.write_text(
+        f"source:\n  type: postgres\n  url_env: RIVET_PG_URL\nload: {{target: clickhouse}}\nexports:\n{exports}"
+    )
     state, tasks = dag_rig.run_dag("build_batch_dag", "odd_names", exports=list(DAY_NAMES), extract="run")
     assert state == OK and tasks.pop("watcher") == SKIPPED and set(tasks.values()) == {OK} and len(tasks) == 4, tasks
     assert sorted(dag_rig.ran()) == sorted((step, n) for n in DAY_NAMES for step in ("run", "load")), dag_rig.ran()
@@ -314,7 +320,7 @@ def test_d29_a_cyrillic_export_gets_an_ascii_task_id_and_runs_under_its_real_nam
     """D29: a non-ASCII export name was its own task id, which Airflow 3's `dag.test()` cannot run; the id is now ASCII."""
     name = "заказы"
     dag_rig.config.write_text(
-        f"source:\n  type: postgres\n  url_env: RIVET_PG_URL\nexports:\n  - {{name: {name}, query: SELECT 1, mode: full}}\n"
+        f"source:\n  type: postgres\n  url_env: RIVET_PG_URL\nload: {{target: clickhouse}}\nexports:\n  - {{name: {name}, query: SELECT 1, mode: full}}\n"
     )
     state, tasks = dag_rig.run_dag("build_batch_dag", "cyrillic_export", exports=[name], extract="run")
     assert all(t.isascii() for t in tasks), tasks

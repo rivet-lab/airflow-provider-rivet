@@ -240,6 +240,47 @@ def test_a_cron_schedule_with_stars_reads_unquoted_and_quoted(tmp_path: Path) ->
     assert spec.sources["a"].settings["schedule"] == "*/30 * * * *" and spec.sources["b"].settings["schedule"] == "0 4-18/2 * * *"
 
 
+@pytest.mark.parametrize(
+    "schedule",
+    [
+        "@once",
+        "@continuous",
+        "@hourly",
+        "@daily",
+        "@weekly",
+        "@monthly",
+        "@quarterly",
+        "@yearly",
+        "0 6 * * *",
+        "*/5 * * * *",
+        "null",
+    ],
+)
+def test_a_schedule_airflow_reads_is_accepted(tmp_path: Path, schedule: str) -> None:
+    spec = read_sources_file(write(tmp_path, HEAD + f"sources:\n  a:\n    schedule: {schedule!r}\n".replace("'null'", "null")))
+    assert spec.sources["a"].settings["schedule"] == (None if schedule == "null" else schedule)
+
+
+@pytest.mark.parametrize("schedule", ["every day", "", "@dayly", "0 6 * *", "0 0 * * 8"])
+def test_a_schedule_airflow_cannot_read_is_the_source_s_problem_with_its_line_and_the_others_are_read(
+    tmp_path: Path, schedule: str
+) -> None:
+    text = HEAD + f"sources:\n  ok: {{}}\n  late:\n    schedule: {schedule!r}\n"
+    spec = read_sources_file(write(tmp_path, text))
+    assert spec.sources["ok"].problem is None
+    problem = spec.sources["late"].problem
+    assert problem.startswith(f"{tmp_path / 'rivet_sources.yaml'}:7:15:") and repr(schedule) in problem
+
+
+def test_a_schedule_from_the_defaults_is_the_problem_of_each_source_that_takes_it_at_the_line_of_the_defaults(
+    tmp_path: Path,
+) -> None:
+    spec = read_sources_file(
+        write(tmp_path, HEAD + "defaults:\n  schedule: every day\nsources:\n  a: {}\n  b:\n    schedule: '@daily'\n")
+    )
+    assert spec.sources["a"].problem.split(":")[1:3] == ["5", "13"] and spec.sources["b"].problem is None
+
+
 def test_every_error_of_a_file_is_reported_at_once(tmp_path: Path) -> None:
     said = refusal(tmp_path, HEAD + 'defaults:\n  bigquery_dataset: "{dsn}"\nsources:\n  a:\n    datset: x\n    tls: off\n')
     assert said.count("\n") == 2 and "{dsn}" in said and "datset" in said and "`off`" in said

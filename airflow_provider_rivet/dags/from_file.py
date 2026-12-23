@@ -48,15 +48,11 @@ def build_dags_from_file(
     return dags
 
 
-def _source_dag(
-    spec: SourcesFile,
-    source: Source,
-    operator_kwargs: Mapping[str, Any] | None,
-    dag_kwargs: Mapping[str, Any],
-) -> dict[str, DAG]:
-    """The DAG of one source of a sources file."""
+def _refuse_unbuildable(spec: SourcesFile, source: Source, config: Path) -> None:
+    """Raise what makes a source's DAG a refused one: a setting Airflow cannot read, or a config it has no way to write."""
     name, settings = source.name, source.settings
-    config = spec.config_dir / f"{name}.yaml"
+    if source.problem:
+        raise ValueError(source.problem)
     if spec.template_missing and name != spec.template and not config_present(config):
         raise ValueError(
             f"{spec.template_missing}: a source with no config yet takes its bucket, project and TLS mode from it; run "
@@ -67,6 +63,18 @@ def _source_dag(
             f"source `{name}` sets bigquery_project but not bigquery_dataset, and has no config yet: `rivet init` needs both; "
             "set bigquery_dataset"
         )
+
+
+def _source_dag(
+    spec: SourcesFile,
+    source: Source,
+    operator_kwargs: Mapping[str, Any] | None,
+    dag_kwargs: Mapping[str, Any],
+) -> dict[str, DAG]:
+    """The DAG of one source of a sources file."""
+    name, settings = source.name, source.settings
+    config = spec.config_dir / f"{name}.yaml"
+    _refuse_unbuildable(spec, source, config)
     task_kwargs = dict(operator_kwargs or {})
     task_kwargs["stream_stderr"] = settings.get("stream_stderr", task_kwargs.get("stream_stderr", True))
     if settings.get("cloud_credentials") is not None:

@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any, cast
 
 from .._compat import DAG
-from ..operators import RivetDriftOperator, RivetInitOperator, RivetPreflightOperator, check_mode, config_present
+from ..operators import RivetDriftOperator, RivetInitOperator, RivetPreflightOperator, config_present
+from ..operators.source import check_mode
 from ..preflight import read_config
 from ..sources import flag_of
 from .common import WATCHER_ID, Unit, make_dag, names_of, refuse_owned_kwargs, unit_of

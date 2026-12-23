@@ -78,7 +78,7 @@ Settings (in `defaults` and under a source; a source's own win, and `defaults` w
 | `gcs_bucket`, `bigquery_project`, `bigquery_dataset` | `rivet init --gcs-bucket`, `--bigquery-project`, `--bigquery-dataset`. Give each source its own dataset (`"{name}"`, `"rivet_{name}"`) |
 | `init_args` | any other `rivet init` arguments, as written; a flag a setting above sets is refused here |
 | `state_database` | the source's state database on the state server; `connection` uses the database the state Connection names itself | `rivet_state_{name}` |
-| `schedule`, `start_date` (`YYYY-MM-DD`, in the past), `catchup`, `tags` | the DAG's own |
+| `schedule` (a cron expression, an Airflow preset such as `@daily`, or `null`; anything else is refused with the source and line), `start_date` (`YYYY-MM-DD`, in the past), `catchup`, `tags` | the DAG's own |
 | `cloud_credentials` | `[gcp]`, `[aws]`, `[azure]`: the worker's credentials rivet receives |
 | `env_from_variables` | `{ENV_NAME: "<variable key>"}`, `{name}` replaced in the key ([Connections and secrets](connections-and-secrets.md#one-variable-per-source-the-secret-name-at-task-run-time)) |
 | `preflight` | `false` leaves out the `preflight` task that runs first in the DAG ([below](#before-the-first-run)); default `true` |

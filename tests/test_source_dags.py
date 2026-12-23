@@ -23,7 +23,8 @@ from airflow_provider_rivet.connections import (
     with_database,
 )
 from airflow_provider_rivet.dags import build_source_dags
-from airflow_provider_rivet.operators import XCOM_KEY, InitFailed, RivetInitOperator
+from airflow_provider_rivet.operators import XCOM_KEY, RivetInitOperator
+from airflow_provider_rivet.operators.source import InitFailed
 from airflow_provider_rivet.preflight import PreflightRefusal
 
 ODBC = """\
