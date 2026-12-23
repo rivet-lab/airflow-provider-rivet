@@ -252,6 +252,7 @@ def gate_run(
 ) -> list[list[str]]:
     names = [f"pkg.mod.x_f__mutmut_{n}" for n in (1, 2, 3)]
     ran: list[list[str]] = []
+    monkeypatch.delenv("PLAN_MUTANTS", raising=False)
     monkeypatch.setenv("MUTANTS_CACHE", str(tmp_path / "shard.json.gz"))
     monkeypatch.setattr(gate, "changed_globs", lambda base: ["pkg.mod.x_f__mutmut_*"])
     monkeypatch.setattr(gate, "generate_mutants", lambda: None)
@@ -304,18 +305,11 @@ def test_the_second_run_of_a_pull_request_runs_only_what_was_not_killed_or_is_in
     assert "0 of 3 mutants kept from the previous run, 3 run" in out and "the function changed" in out
 
 
-def test_a_broken_cache_or_unmeasurable_tests_run_every_mutant(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
-) -> None:
-    killed = {f"pkg.mod.x_f__mutmut_{n}": "killed" for n in (1, 2, 3)}
-    ran = gate_run(monkeypatch, tmp_path, killed)
+def test_a_broken_cache_runs_every_mutant(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
+    ran = gate_run(monkeypatch, tmp_path, {f"pkg.mod.x_f__mutmut_{n}": "killed" for n in (1, 2, 3)})
     (tmp_path / "shard.json.gz").write_bytes(b"garbage")
     assert gate.gate_pr("main", None) == 0
     assert len(ran[0]) == 3 and "cache file unreadable" in capsys.readouterr().out
-    ran.clear()
-    monkeypatch.setattr(gate, "covering_tests", lambda names: None)
-    assert gate.gate_pr("main", None) == 0
-    assert len(ran[0]) == 3 and "the tests could not be measured" in capsys.readouterr().out
 
 
 def test_the_cache_is_off_without_a_cache_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -341,39 +335,24 @@ def test_a_kill_with_no_test_recorded_is_never_kept() -> None:
     assert reused == [] and NAME in rerun and reasons["no test was recorded for it"] == 1
 
 
-def test_the_tests_are_measured_by_a_run_no_mutant_matches_and_a_failed_measure_is_none(
+def test_the_tests_are_read_from_what_mutmut_measured_and_no_measure_is_none(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
     monkeypatch.setattr(gate, "ROOT", tmp_path)
-    stats = tmp_path / "mutants" / "mutmut-stats.json"
-    asked: list[list[str]] = []
-
-    def fake(argv, **kwargs):
-        asked.append(argv)
-        return subprocess.CompletedProcess(argv, 1, "⠋ Running stats\nfailed to collect stats\n", "")
-
-    monkeypatch.setattr(gate.subprocess, "run", fake)
     assert gate.covering_tests([NAME]) is None
-    assert asked[0][-2:] == ["run", gate.MEASURE_ONLY]
-    out = capsys.readouterr().out
-    assert "no test measure" in out and "failed to collect stats" in out and "Running stats" not in out
-
-    def measured(argv, **kwargs):
-        stats.parent.mkdir(parents=True, exist_ok=True)
-        stats.write_text(
-            '{"tests_by_mangled_function_name": {"pkg.mod.x_f": ["mutants/tests/t.py::test_a"], "pkg.mod.x_other": ["x"]}}'
-        )
-        return subprocess.CompletedProcess(argv, 1, "nothing matches", "")
-
-    monkeypatch.setattr(gate.subprocess, "run", measured)
+    assert "left no test measure" in capsys.readouterr().out
+    stats = tmp_path / "mutants" / "mutmut-stats.json"
+    stats.parent.mkdir()
+    stats.write_text(
+        '{"tests_by_mangled_function_name": {"pkg.mod.x_f": ["mutants/tests/t.py::test_a"], "pkg.mod.x_other": ["x"]}}'
+    )
     assert gate.covering_tests([NAME]) == {"pkg.mod.x_f": {"tests/t.py::test_a"}}
 
 
-def test_when_the_measure_fails_every_mutant_runs_and_a_failed_run_fails_the_gate(
+def test_a_failed_run_fails_the_gate_and_keeps_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
 ) -> None:
     gate_run(monkeypatch, tmp_path, {f"pkg.mod.x_f__mutmut_{n}": "killed" for n in (1, 2, 3)})
-    monkeypatch.setattr(gate, "covering_tests", lambda names: None)
     ran = []
 
     def failing(args, label="", globs=None):
@@ -384,6 +363,59 @@ def test_when_the_measure_fails_every_mutant_runs_and_a_failed_run_fails_the_gat
     assert gate.gate_pr("main", None) == 1
     assert len(ran[0]) == 3 and "mutmut run exited 1" in capsys.readouterr().out
     assert not (tmp_path / "shard.json.gz").exists()
+
+
+def test_a_shard_whose_mutants_are_all_kept_runs_no_mutmut_and_keeps_what_it_had(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    ran = gate_run(monkeypatch, tmp_path, {f"pkg.mod.x_f__mutmut_{n}": "killed" for n in (1, 2, 3)})
+    assert gate.gate_pr("main", None) == 0
+    saved, _ = cache.load(tmp_path / "shard.json.gz")
+    ran.clear()
+    monkeypatch.setattr(gate, "covering_tests", lambda names: pytest.fail("the tests are measured by the run of a mutant"))
+    assert gate.gate_pr("main", None) == 0
+    assert ran == [] and "3 of 3 mutants kept from the previous run, 0 run" in capsys.readouterr().out
+    again, _ = cache.load(tmp_path / "shard.json.gz")
+    assert again == saved
+
+
+def test_a_run_whose_tests_were_not_measured_keeps_the_old_kills_and_not_the_new_ones(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    killed = {f"pkg.mod.x_f__mutmut_{n}": "killed" for n in (1, 2)}
+    ran = gate_run(monkeypatch, tmp_path, killed)
+    names = [f"pkg.mod.x_f__mutmut_{n}" for n in (1, 2, 3)]
+    monkeypatch.setattr(gate, "statuses", lambda: {n: "killed" if n in killed else "not checked" for n in names})
+    monkeypatch.setattr(gate, "of_shard", lambda names, shard, of=10: names[:2])
+    assert gate.gate_pr("main", None) == 0
+    first, _ = cache.load(tmp_path / "shard.json.gz")
+    assert sorted(first["killed"]) == names[:2]
+    monkeypatch.setattr(gate, "of_shard", lambda names, shard, of=10: names)
+    monkeypatch.setattr(gate, "statuses", lambda: dict.fromkeys(names, "killed"))
+    monkeypatch.setattr(gate, "covering_tests", lambda names: None)
+    ran.clear()
+    assert gate.gate_pr("main", None) == 0
+    assert ran == [[names[2]]]
+    second, _ = cache.load(tmp_path / "shard.json.gz")
+    assert sorted(second["killed"]) == names[:2]
+
+
+def test_the_plan_and_the_shard_must_count_the_same_mutants(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    ran = gate_run(monkeypatch, tmp_path, {f"pkg.mod.x_f__mutmut_{n}": "killed" for n in (1, 2, 3)})
+    monkeypatch.setenv("PLAN_MUTANTS", "4")
+    assert gate.gate_pr("main", None) == 1
+    assert ran == [] and "ran different code" in capsys.readouterr().out
+    monkeypatch.setenv("PLAN_MUTANTS", "3")
+    assert gate.gate_pr("main", None) == 0
+
+
+def test_a_carried_kill_keeps_its_record() -> None:
+    stored, now = entry({"pkg.mod.x_f": "f1"}, {"tests/t.py::test_a": "t1"}, {"tests/t.py::test_a": []})
+    kept = cache.remember([], now, {}, {"k": "v"}, stored, [NAME])
+    assert kept["killed"] == stored["killed"] and kept["tests"] == stored["tests"]
+    assert cache.remember([], now, {}, {}, stored, [])["killed"] == {}
 
 
 def test_the_docs_and_the_changelog_only_change_the_tests_that_name_them(tmp_path: Path) -> None:
