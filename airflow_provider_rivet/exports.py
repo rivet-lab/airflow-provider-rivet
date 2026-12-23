@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import _yaml
-from .engine_names import MONGO
+from .engine_names import BIGQUERY, MONGO
 
 COMPACTING_TARGETS = ("bigquery",)  # rivet's `LoadTarget::compacts`: the warehouses `rivet compact` can merge a buffer in
 
@@ -63,7 +63,7 @@ def staging_of(config: Mapping[str, Any]) -> dict[str, str]:
             out = {"bucket": str(_yaml.text_of(dest["bucket"])), "prefix": str(_yaml.text_of(dest.get("prefix")) or "")}
             break
     load = mapping_of(config.get("load"))
-    if _yaml.text_of(load.get("target")) == "bigquery":
+    if _yaml.text_of(load.get("target")) == BIGQUERY:
         out.update({k: str(_yaml.text_of(load[k])) for k in ("project", "dataset") if load.get(k)})
     return out
 

@@ -30,6 +30,10 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 - Internal: `invocation.py` is now the package `invocation/` (`process`, `flow`, `session`, `workspace`, `lockset`, `plans`, `queryfiles`, `ledger`, `environment`, `errorline`, `model`); the task's folders (`Workspace`) and its lock descriptors (`LockSet`) are split out of `_Session`. The public names (`invoke`, `Request`, `Outcome`, `spawn`, `worker_environment` and the rest) are still imported from `airflow_provider_rivet.invocation`. No behaviour changes.
 - Internal: `connections.py` is now the package `connections/` (`fields`, `engines`, `url`, `odbc`, `cloud`, `secrets`, `refs`, `environment`), split by what it reads: URLs, odbc.ini, storage and warehouse variables, key files and secrets. The per-engine tables are in `engines`. Every public name of `airflow_provider_rivet.connections` is still importable from it. No behaviour changes.
 
+### Fixed
+
+- The preflight of a config that already exists (moved from cron, or edited after `init`) writes to the bucket, prefix and dataset the config names until its stream has a checkpoint, as it does before `init` for `init_args`: an unwritable bucket or a missing dataset fails the preflight, not the first load hours in.
+
 ## 0.4.0 (2026-12-20)
 
 ### Upgrade notes

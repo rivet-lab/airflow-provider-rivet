@@ -37,7 +37,6 @@ from .preflight_logic import (
 )
 from .source import InitFailed, SourceTask, source_refusal
 
-
 STAGING_CHECKED = ".preflight-staging.json"
 
 
