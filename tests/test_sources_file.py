@@ -581,3 +581,16 @@ def test_a_file_that_cannot_be_read_or_is_not_utf8_or_has_a_yaml_error_with_no_p
 
 def test_a_short_flag_with_its_value_attached_is_the_short_flag() -> None:
     assert flag_of("-oX") == "-o" and flag_of("-o=X") == "-o" and flag_of("--out=x") == "--out"
+
+
+def test_the_schema_is_read_as_utf8_whatever_the_locale_says(monkeypatch: pytest.MonkeyPatch) -> None:
+    read: list[object] = []
+    real = Path.read_text
+
+    def spy(self: Path, encoding: object = None, *args: object, **kwargs: object) -> str:
+        read.append(encoding)
+        return real(self, "utf-8")
+
+    monkeypatch.setattr(Path, "read_text", spy)
+    schema()
+    assert read == ["utf-8"]

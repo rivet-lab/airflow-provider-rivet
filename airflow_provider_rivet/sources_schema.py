@@ -31,7 +31,7 @@ def where(path: Path, line: int, column: int) -> str:
 
 def schema() -> dict[str, Any]:
     """The JSON Schema of a sources file."""
-    return dict(yaml.safe_load(SCHEMA_FILE.read_text(encoding="utf-8")))  # pragma: no mutate
+    return dict(yaml.safe_load(SCHEMA_FILE.read_text(encoding="utf-8")))
 
 
 def keys_of(schema_doc: Mapping[str, Any], path: Sequence[Any]) -> list[str]:
