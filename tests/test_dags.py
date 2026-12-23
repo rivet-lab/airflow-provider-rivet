@@ -295,6 +295,45 @@ def test_a_config_dag_over_a_config_it_cannot_read_fails_its_own_task_and_ends_n
         build_config_dag("k", config=str(broken), operator_kwargs={"trigger_rule": "all_done"})
 
 
+LOADLESS = "source: {type: postgres, url_env: RIVET_PG_URL}\nexports:\n  - {name: orders, query: SELECT 1, mode: full}\n"
+LOADLESS_CDC = "source: {type: postgres, url_env: RIVET_PG_URL}\nexports:\n  - {name: stream, mode: cdc, tables: [orders]}\n"
+
+
+def test_a_load_over_a_config_with_no_load_block_is_refused_before_the_extraction(tmp_path: Path) -> None:
+    """The load tasks of a `load=True` DAG over a config with no `load:` block fail after the extraction ran."""
+    config = tmp_path / "postgres.yaml"
+    config.write_text(LOADLESS)
+    batch = build_batch_dag("b", config=str(config), exports=["orders"])
+    cdc_config = tmp_path / "cdc.yaml"
+    cdc_config.write_text(LOADLESS_CDC)
+    cdc = build_cdc_dag("c", config=str(cdc_config), export="stream", tables=["orders"])
+    for dag, mode in ((batch, "batch"), (cdc, "cdc")):
+        assert dag.task_ids == ["config"] and {"rivet", mode, "refused"} <= set(dag.tags)
+    assert says(refused_text(batch), "RIVET_AIRFLOW_CONFIG_NO_LOAD", str(config), "`load:`", "load=False")
+    assert says(refused_text(cdc), "RIVET_AIRFLOW_CONFIG_NO_LOAD", str(cdc_config), "`load:`", "load=False")
+
+
+def test_a_load_that_has_its_block_or_is_not_asked_for_or_has_no_config_yet_is_built_as_before(tmp_path: Path) -> None:
+    config = tmp_path / "postgres.yaml"
+    config.write_text(LOADLESS)
+    cdc_config = tmp_path / "cdc.yaml"
+    cdc_config.write_text(LOADLESS_CDC)
+    assert set(build_batch_dag("b", config=str(config), exports=["orders"], load=False).task_ids) == {"apply.orders", "watcher"}
+    assert set(build_cdc_dag("c", config=str(cdc_config), export="stream", tables=["orders"], load=False).task_ids) == {
+        "run",
+        "watcher",
+    }
+    config.write_text(LOADLESS + "load: {target: clickhouse}\n")
+    assert "load.orders" in build_batch_dag("b", config=str(config), exports=["orders"]).task_ids
+    cdc_config.write_text(LOADLESS_CDC + "load: {target: clickhouse}\n")
+    assert "load.orders" in build_cdc_dag("c", config=str(cdc_config), export="stream", tables=["orders"]).task_ids
+    unread = tmp_path / "unread.yaml"
+    unread.write_text("exports:\n  - name: a\n   mode: full\n")
+    for path in (tmp_path / "missing.yaml", unread):
+        assert "load.orders" in build_batch_dag("m", config=str(path), exports=["orders"]).task_ids
+        assert "load.orders" in build_cdc_dag("m", config=str(path), export="stream", tables=["orders"]).task_ids
+
+
 def test_the_provider_entry_point_names_the_distribution_and_the_version_has_one_source_and_the_metadata_is_exact() -> None:
     info = get_provider_info()
     assert info == {

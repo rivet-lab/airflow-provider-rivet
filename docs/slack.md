@@ -39,6 +39,7 @@ dag = build_batch_dag(
     config="/opt/rivet/configs/postgres.yaml",
     state_dir="/opt/rivet/state",
     exports=["users", "orders"],
+    load=False,  # True adds load tasks: the config then needs a `load:` block
     default_args={"retries": 2, "on_failure_callback": slack_failure_callback("slack_rivet", channel="C0123ABCDEF")},
 )
 ```
@@ -168,6 +169,7 @@ dag = build_batch_dag(
     config="/opt/rivet/configs/postgres.yaml",
     state_dir="/opt/rivet/state",
     exports=["users", "orders"],
+    load=False,  # True adds load tasks: the config then needs a `load:` block
     default_args={"retries": 2, "on_failure_callback": slack_failure_callback("slack_rivet", channel="C0123ABCDEF")},
 )
 ```

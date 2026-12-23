@@ -7,8 +7,8 @@ from pathlib import Path
 
 from .._compat import DAG
 from ..codes import Code
-from ..operators import RivetConfigRefused
-from ..preflight import PreflightRefusal
+from ..operators.markers import RivetConfigRefused
+from ..preflight import PreflightRefusal, read_config
 from .common import Unit, make_dag
 
 
@@ -33,3 +33,21 @@ def refused_dag(dag_id: str, mode: str, unit: Unit, exc: Exception) -> DAG:
     with make_dag(dag_id, ("rivet", mode, "refused"), unit.dag_kwargs) as dag:
         RivetConfigRefused(task_id="config", refusal=str(refusal), code=refusal.code, retries=0)  # pragma: no mutate
     return dag
+
+
+def built_with_load(dag_id: str, mode: str, unit: Unit, load: bool, build: Callable[[], DAG]) -> DAG:
+    """The DAG `build` returns; for `load=True` over a config that is readable now and has no `load:` block (its load
+    tasks would fail after the extraction) the refused DAG, coded. A config that cannot be read yet is as it was."""
+    if load:
+        try:
+            has_load = bool(read_config(unit.config).get("load"))
+        except PreflightRefusal:
+            has_load = True
+        if not has_load:
+            refusal = PreflightRefusal(
+                Code.CONFIG_NO_LOAD,
+                f"{unit.config} has no `load:` block, so the load tasks of `load=True` would fail after the extraction: "
+                "add a `load:` block to the config, or pass `load=False`",
+            )
+            return refused_dag(dag_id, mode, unit, refusal)
+    return build()

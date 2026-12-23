@@ -9,7 +9,8 @@ import pytest
 import yaml
 from conftest import says
 
-from airflow_provider_rivet.dags import OWNED_BY_BUILDERS, build_batch_dag, build_cdc_dag, build_config_dag, build_source_dags
+from airflow_provider_rivet.dags import build_batch_dag, build_cdc_dag, build_config_dag, build_source_dags
+from airflow_provider_rivet.dags.common import OWNED_BY_BUILDERS
 from airflow_provider_rivet.operators import RivetTask
 
 STATE = "/state/shop"

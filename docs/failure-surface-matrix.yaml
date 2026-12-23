@@ -51,6 +51,12 @@ RIVET_AIRFLOW_CONFIG_NO_EXPORT:
   slack: 'test: tests/test_failure_surfaces.py::test_a_config_refused_dag_publishes_its_refusal_and_fails_without_retry'
   xcom: 'test: tests/test_failure_surfaces.py::test_a_config_refused_dag_publishes_its_refusal_and_fails_without_retry'
   retry: 'test: tests/test_failure_surfaces.py::test_a_config_refused_dag_publishes_its_refusal_and_fails_without_retry'
+RIVET_AIRFLOW_CONFIG_NO_LOAD:
+  exception: 'test: tests/test_failure_surfaces.py::test_a_config_refused_dag_publishes_its_refusal_and_fails_without_retry'
+  task_log: *id001
+  slack: 'test: tests/test_failure_surfaces.py::test_a_config_refused_dag_publishes_its_refusal_and_fails_without_retry'
+  xcom: 'test: tests/test_failure_surfaces.py::test_a_config_refused_dag_publishes_its_refusal_and_fails_without_retry'
+  retry: 'test: tests/test_failure_surfaces.py::test_a_config_refused_dag_publishes_its_refusal_and_fails_without_retry'
 RIVET_AIRFLOW_CONFIG_RESERVED_EXPORT_NAME:
   exception: 'test: tests/test_failure_surfaces.py::test_a_config_refused_dag_publishes_its_refusal_and_fails_without_retry'
   task_log: *id001

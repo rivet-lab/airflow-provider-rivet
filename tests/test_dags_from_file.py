@@ -193,6 +193,21 @@ def test_a_source_that_cannot_be_built_is_one_refused_task_and_the_others_build(
     assert "run" in dags["rivet_shop_cdc"].task_ids and "run" in dags["rivet_analytics_cdc"].task_ids
 
 
+def test_a_schedule_airflow_cannot_read_is_one_refused_task_naming_the_source_and_the_line_and_the_others_build(
+    tmp_path: Path,
+) -> None:
+    spec = SOURCES_FILE.replace("\nsources:\n", "\nsources:\n  late:\n    schedule: every day\n", 1)
+    dags = parse(dags_folder(tmp_path, spec, shop="a", analytics="pageviews"))
+    refused = dags["rivet_late_cdc"].get_task("config")
+    assert refused.code == "RIVET_AIRFLOW_SOURCES_FILE_REFUSED"
+    assert (
+        "late" in refused.refusal
+        and "every day" in refused.refusal
+        and re.search(r"rivet_sources\.yaml:\d+:\d+", refused.refusal)
+    )
+    assert "run" in dags["rivet_shop_cdc"].task_ids and "run" in dags["rivet_analytics_cdc"].task_ids
+
+
 def test_a_batch_sources_file_builds_batch_dags(tmp_path: Path) -> None:
     dags = parse(dags_folder(tmp_path, "mode: batch\n" + SOURCES_FILE, shop="a"))
     assert sorted(dags) == ["rivet_analytics_batch", "rivet_billing_batch", "rivet_shop_batch"]

@@ -21,7 +21,7 @@ from .engine_names import BIGQUERY
 from .exports import entries_of, lists_tables, load_tables, mode_of, name_of, tables_or_name
 from .preflight import PreflightRefusal, read_config
 from .sources_origin import SETTING_FLAGS, origins_of
-from .sources_schema import KEY_MARK, placeholders, position, schema_errors, where
+from .sources_schema import KEY_MARK, placeholders, position, schedule_problem, schema_errors, where
 
 FROM_CONNECTION = "connection"
 TYPOGRAPHIC_QUOTES = "“”„‟‘’‚‛«»″"
@@ -55,6 +55,7 @@ class Source:
     name: str
     settings: Mapping[str, Any]
     origins: Mapping[str, str] = field(default_factory=dict, compare=False)
+    problem: str | None = field(default=None, compare=False)
 
     def init_args(self) -> list[str]:
         """The `rivet init` arguments its settings make, then its own `init_args`; include and exclude are left to the
@@ -307,7 +308,10 @@ def read_sources_file(path: str | Path) -> SourcesFile:
         settings = _merged([inherited, doc.get("defaults"), doc["sources"][name]], name)
         line, column = position(marks.get(("sources", name)))
         errors += _source_errors(path, name, settings, line, column)
-        sources[name] = Source(name, settings, origins_of(doc["sources"][name], doc.get("defaults"), inherited, template))
+        problem = schedule_problem(path, marks, name, settings, doc["sources"][name])
+        sources[name] = Source(
+            name, settings, origins_of(doc["sources"][name], doc.get("defaults"), inherited, template), problem
+        )
     if errors:
         raise SourcesFileError("\n".join(errors))
     return SourcesFile(

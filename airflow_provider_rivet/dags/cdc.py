@@ -9,6 +9,7 @@ from .._compat import DAG, TaskGroup
 from ..invocation import warehouse_table
 from ..operators import RivetCdcRunOperator
 from .common import Unit, load_compact, make_dag, names_of, task_name, watch_dag
+from .refused import built_with_load
 
 
 def build_cdc_dag(  # noqa: PLR0913
@@ -24,10 +25,14 @@ def build_cdc_dag(  # noqa: PLR0913
     **dag_kwargs: Any,
 ) -> DAG:
     """One `run` task for the stream, then load.T >> compact.T per captured table."""
+    unit = Unit(config, state_dir, operator_kwargs or {}, dag_kwargs)
+    return built_with_load(dag_id, "cdc", unit, load, lambda: _stream_dag(dag_id, export, tables, load, compact, unit))
+
+
+def _stream_dag(dag_id: str, export: str, tables: Sequence[str], load: bool, compact: bool, unit: Unit) -> DAG:
+    """The DAG of one stream over the tables named."""
     tables = names_of("tables", tables)
-    return cdc_dag(
-        dag_id, [(export, tables, tables if compact else [])], load, Unit(config, state_dir, operator_kwargs or {}, dag_kwargs)
-    )
+    return cdc_dag(dag_id, [(export, tables, tables if compact else [])], load, unit)
 
 
 def cdc_dag(dag_id: str, streams: Sequence[tuple[str, Sequence[str], Sequence[str]]], load: bool, unit: Unit) -> DAG:

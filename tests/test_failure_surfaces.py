@@ -12,7 +12,8 @@ from test_slack_alerts import posted_for
 
 from airflow_provider_rivet import operators
 from airflow_provider_rivet.callbacks import format_title
-from airflow_provider_rivet.operators import RivetApplyOperator, RivetBaseOperator, RivetConfigRefused, RivetRunOperator
+from airflow_provider_rivet.operators import RivetApplyOperator, RivetBaseOperator, RivetRunOperator
+from airflow_provider_rivet.operators.markers import RivetConfigRefused
 from airflow_provider_rivet.preflight import PreflightRefusal
 
 

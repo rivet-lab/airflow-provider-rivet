@@ -39,6 +39,20 @@ This section is release 0.4.0; its heading takes the version and the date when i
 - The task ids of a CDC DAG over a schema-qualified table change (`load.dbo.orders` becomes `load.dbo_orders`): clear
   its history or rename the tasks before it runs again. Other behaviour changes are listed under "Changed (behaviour
   change)" below, each with its own upgrade line where one is needed.
+- **`build_batch_dag` and `build_cdc_dag` refuse `load=True` over a config with no `load:` block, before the extraction.**
+  `load=True` is the default. Before, such a DAG extracted to Parquet and then failed its `load.*` tasks (`RIVET_LOAD_BLOCK_MISSING`), a red run
+  with the data already written; now its one `config` task fails with `RIVET_AIRFLOW_CONFIG_NO_LOAD`, naming both ways out: add a `load:` block
+  to the config or pass `load=False`. A config that is missing or cannot be read when the DAG file is parsed is built as before, and
+  so is a DAG with `load=False`. DAGs from `build_source_dags`, `build_dags_from_file` and `build_config_dag` take `load` from the config and
+  are unaffected.
+- **A `schedule` of a sources file that Airflow cannot read makes that source a refused DAG** (one failing `config` task) naming the
+  source, the value and the line it is written on; the other sources of the file are built. An Airflow preset, a cron expression
+  or `null` are read as before. Before, `schedule: every day` passed the reader and Airflow failed on building the DAG
+  (`CroniterBadCronError`), so one source's typo ended every DAG of the file with a traceback that named no source.
+- **The names the package uses inside are no longer in `__all__`**: `OWNED_BY_BUILDERS` (`dags`), `MODES`, `URL_SCHEMES`, `InitFailed`,
+  `RivetConfigRefused`, `airflow_variable`, `check_mode`, `check_writable` and `make_shared_folder` (`operators`). None existed in 0.3.0
+  or was described in its documentation; each is imported from its module (`operators.source`, `operators.markers`, ...) where it
+  is needed. Every name 0.3.0 let you import from `airflow_provider_rivet.dags` or `.operators` still imports.
 
 ### Added
 

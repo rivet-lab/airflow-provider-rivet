@@ -16,7 +16,8 @@ from conftest import CONFIG, FakeTI, Rig, says
 from airflow_provider_rivet import operators
 from airflow_provider_rivet._compat import AirflowFailException, Variable
 from airflow_provider_rivet.dags import build_source_dags
-from airflow_provider_rivet.operators import RivetRunOperator, airflow_variable
+from airflow_provider_rivet.operators import RivetRunOperator
+from airflow_provider_rivet.operators.base import airflow_variable
 from airflow_provider_rivet.preflight import read_config
 
 SECRET_VAR = "RIVET_SOURCE_URL_SECRET"

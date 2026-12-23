@@ -12,6 +12,7 @@ from ..invocation import PLAN_ERRORS, plan_layout
 from ..jsonio import load_json
 from ..operators import RivetApplyOperator, RivetPlanOperator, RivetRunOperator, RivetWaveBarrier
 from .common import ORDER_ONLY, Unit, load_compact, make_dag, names_of, task_name, watch_dag
+from .refused import built_with_load
 
 
 @dataclass(frozen=True)
@@ -90,7 +91,12 @@ def build_batch_dag(  # noqa: PLR0913
 ) -> DAG:
     """plan -> apply / load / compact groups, chained per export: apply.X >> load.X >> compact.X."""
     batch = _validated_batch(plan_file, exports, refresh_plan, extract, load, compact_exports)
-    return _batch_dag(dag_id, batch, Unit(config, state_dir, operator_kwargs or {}, dag_kwargs))
+    return _batch_or_refused(dag_id, batch, Unit(config, state_dir, operator_kwargs or {}, dag_kwargs))
+
+
+def _batch_or_refused(dag_id: str, batch: _Batch, unit: Unit) -> DAG:
+    """The batch DAG of validated settings, or the refusal of a load over a config with no `load:` block."""
+    return built_with_load(dag_id, "batch", unit, batch.load, lambda: _batch_dag(dag_id, batch, unit))
 
 
 def _wave_tasks(
