@@ -78,10 +78,13 @@ versions in the message). Supported: Airflow 2.10+ and 3.x, Python 3.12+ (Airflo
 ## Install
 
 ```bash
-pip install airflow-provider-rivet            # or airflow-provider-rivet[slack]
+AIRFLOW_VERSION=3.3.2 PYTHON_VERSION=3.12
+pip install "apache-airflow==${AIRFLOW_VERSION}" airflow-provider-rivet \
+  --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PYTHON_VERSION}.txt"
+# or airflow-provider-rivet[slack]; in an existing Airflow environment, name only airflow-provider-rivet
 ```
 
-Install it into the Airflow environment with Airflow's own constraints file, so it does not move
+Install it with Airflow's own constraints file, as above, so it does not move
 Airflow's pins. It depends on [`rivet-cli`](https://pypi.org/project/rivet-cli/), which installs the
 rivet binary (wheels for Linux glibc 2.28+ x86_64/aarch64 and macOS), so the official Airflow images
 need nothing else:
@@ -92,8 +95,8 @@ RUN pip install --no-cache-dir airflow-provider-rivet
 ```
 
 The operators run `rivet` from the worker's `PATH`, else the binary `rivet-cli` installed into
-Airflow's environment. To run another build, pass `rivet_bin="/abs/path/rivet"` (for example one
-copied from `ghcr.io/panchenkoai/rivet:v<version>`).
+Airflow's environment (`bin/rivet` of its virtualenv). To run another build, pass `rivet_bin="/abs/path/rivet"` (for example one
+copied from the `ghcr.io/panchenkoai/rivet` image).
 
 **Versions.** Install one provider version in every Airflow service (scheduler, DAG processor, workers): a DAG file
 written for a newer provider fails its parse with an `ImportError` of the name it lacks. The quickstart DAG file and
@@ -119,6 +122,7 @@ A daily PostgreSQL → Parquet DAG on one worker, with SQLite state. Run the com
      rivet init --source-env RIVET_PG_URL --include 'users' 'orders' -o /opt/pipelines/postgres.yaml
    ```
 
+   `RIVET_PG_URL` is needed here only: the DAG builds it from the Connection of step 2.
    Review the file: one export per table, `mode`, `destination`. Without `RIVET_STATE_URL`, init
    leaves `.rivet_state.db` beside the config and the operator refuses to start from another one
    (`RIVET_AIRFLOW_STATE_BESIDE_CONFIG`).
@@ -147,7 +151,9 @@ A daily PostgreSQL → Parquet DAG on one worker, with SQLite state. Run the com
        operator_kwargs={"env_from_connections": {"RIVET_PG_URL": "rivet_postgres"}},
    )
    ```
-4. **Trigger it.** Each task logs one line, e.g.
+4. **Trigger it.** On a fresh install run `airflow db migrate` first, then
+   `airflow dags test rivet_postgres` runs the whole DAG once in the terminal (or `airflow standalone`
+   and trigger it in the UI). Each task logs one line, e.g.
    `rivet apply users → OK: 300 rows, 1 file in 0.3 s (run users_20261020T165708.134_54927)`.
    The Parquet lands in the config's `destination`; a relative `path` such as init's
    `./output/users/` is resolved by rivet against the directory of the config it reads, which under
@@ -168,7 +174,7 @@ The same pages, with the command builder: https://rivet-lab.github.io/airflow-pr
 | [Add your own database](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/your-database.md) | the commands that add your MySQL or PostgreSQL database as a pipeline of the quickstart stack; with the form that writes them on the [docs site](https://rivet-lab.github.io/airflow-provider-rivet/your-database.html) |
 | [Operators](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/operators.md) | each operator, its parameters, the XCom value, reading the task log |
 | [DAG builders](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/dag-builders.md) | `build_batch_dag`, `build_cdc_dag`: tasks, waves, trigger rules, the `watcher` |
-| [DAGs from one file](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/dags-from-file.md) | `build_dags_from_file`: every source from one YAML file, the drift check, moving from `build_cdc_dag` |
+| [DAGs from one file](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/dags-from-file.md) | `build_dags_from_file`: every source from one YAML file (`state_connection`, a PostgreSQL Connection, is required for batch too), the drift check, moving from `build_cdc_dag` |
 | [Retries](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/retries.md) | exit status → success, retry or stop; the crashed budget; a retry of an apply that succeeded |
 | [State](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/state.md) | state by deployment, the local worker setup guide, moving to PostgreSQL |
 | [Recipe: CDC from cron to Airflow](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/cron-to-airflow-cdc.md) | a MySQL CDC stream run by cron moved to a DAG with PostgreSQL state, one stream per source, no new baseline |
