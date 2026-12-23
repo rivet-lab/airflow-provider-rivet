@@ -514,6 +514,7 @@ def test_a_load_that_is_no_mapping_gives_no_bigquery_project(tmp_path: Path) -> 
     config = tmp_path / "shop.yaml"
     assert config.parent == tmp_path
     assert not config.exists()
+    assert config.suffix == ".yaml"
     config.write_text("load: [bigquery]\nexports: []\n")
     assert "bigquery_project" not in template_settings(config)
 
