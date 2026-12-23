@@ -331,3 +331,56 @@ def test_every_function_of_a_module_is_printed_once_under_its_mutmut_name(tmp_pa
     (tmp_path / PKG / "__init__.py").write_text("def g():\n    return 3\n")
     prints = cache.function_prints(tmp_path, PKG, gate.package_functions)
     assert sorted(prints) == [f"{PKG}.mod.x_f", f"{PKG}.mod.xǁKǁm", f"{PKG}.x_g"]
+
+
+def test_a_kill_with_no_test_recorded_is_never_kept() -> None:
+    now = {"functions": {"pkg.mod.x_f": "f1"}, "tests": {}, "source": {NAME: "m1"}}
+    assert cache.remember([NAME], now, {}, {})["killed"] == {}
+    stored, now = entry({"pkg.mod.x_f": "f1"}, {}, {})
+    reused, rerun, reasons = verdict(stored, now)
+    assert reused == [] and NAME in rerun and reasons["no test was recorded for it"] == 1
+
+
+def test_the_tests_are_measured_by_a_run_no_mutant_matches_and_a_failed_measure_is_none(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    monkeypatch.setattr(gate, "ROOT", tmp_path)
+    stats = tmp_path / "mutants" / "mutmut-stats.json"
+    asked: list[list[str]] = []
+
+    def fake(argv, **kwargs):
+        asked.append(argv)
+        return subprocess.CompletedProcess(argv, 1, "⠋ Running stats\nfailed to collect stats\n", "")
+
+    monkeypatch.setattr(gate.subprocess, "run", fake)
+    assert gate.covering_tests([NAME]) is None
+    assert asked[0][-2:] == ["run", gate.MEASURE_ONLY]
+    out = capsys.readouterr().out
+    assert "no test measure" in out and "failed to collect stats" in out and "Running stats" not in out
+
+    def measured(argv, **kwargs):
+        stats.parent.mkdir(parents=True, exist_ok=True)
+        stats.write_text(
+            '{"tests_by_mangled_function_name": {"pkg.mod.x_f": ["mutants/tests/t.py::test_a"], "pkg.mod.x_other": ["x"]}}'
+        )
+        return subprocess.CompletedProcess(argv, 1, "nothing matches", "")
+
+    monkeypatch.setattr(gate.subprocess, "run", measured)
+    assert gate.covering_tests([NAME]) == {"pkg.mod.x_f": {"tests/t.py::test_a"}}
+
+
+def test_when_the_measure_fails_every_mutant_runs_and_a_failed_run_fails_the_gate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    gate_run(monkeypatch, tmp_path, {f"pkg.mod.x_f__mutmut_{n}": "killed" for n in (1, 2, 3)})
+    monkeypatch.setattr(gate, "covering_tests", lambda names: None)
+    ran = []
+
+    def failing(args, label="", globs=None):
+        ran.append(list(args))
+        return subprocess.CompletedProcess([], 1, "failed to collect stats", "")
+
+    monkeypatch.setattr(gate, "run_mutmut", failing)
+    assert gate.gate_pr("main", None) == 1
+    assert len(ran[0]) == 3 and "mutmut run exited 1" in capsys.readouterr().out
+    assert not (tmp_path / "shard.json.gz").exists()

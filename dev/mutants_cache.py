@@ -201,6 +201,8 @@ def why_not(name: str, entry: dict | None, now: dict, cache: dict) -> str | None
     (nodeid: print), `source` (mutant: hash of its mutated function)."""
     if entry is None:
         return "not killed before"
+    if not entry["tests"]:
+        return "no test was recorded for it"
     mangled = name.rpartition("__mutmut_")[0]
     if now["source"].get(name) != entry["source"]:
         return "the mutation differs"
@@ -241,6 +243,8 @@ def remember(killed: list[str], now: dict, covering: dict[str, set[str]], env: d
     for name in killed:
         mangled = name.rpartition("__mutmut_")[0]
         tests = sorted(covering.get(mangled, set()))
+        if not tests:
+            continue
         kept["killed"][name] = {"source": now["source"][name], "tests": tests}
         kept["functions"][mangled] = now["functions"].get(mangled, "?")
         for test in tests:
