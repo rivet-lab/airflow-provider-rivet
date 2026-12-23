@@ -244,6 +244,8 @@ def test_gate_ratchet_judges_the_survivors_of_all_shards(
 def _gate_pr_setup(
     monkeypatch: pytest.MonkeyPatch, globs: list[str], survivor_lines: dict[str, int], returncode: int = 0, stdout: str = ""
 ) -> None:
+    monkeypatch.delenv("PLAN_MUTANTS", raising=False)
+    monkeypatch.delenv("MUTANTS_CACHE", raising=False)
     monkeypatch.setattr(gate, "changed_globs", lambda base: globs)
     monkeypatch.setattr(gate, "generate_mutants", lambda: None)
     monkeypatch.setattr(
