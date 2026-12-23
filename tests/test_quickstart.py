@@ -239,19 +239,35 @@ def test_compose_pins_its_airflow_version(version: str) -> None:
     assert full.startswith(version + ".") and common["image"] == f"rivet-quickstart:{full}"
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="the command builder runs under node")
-def test_every_placeholder_on_the_builder_page_is_filled_by_the_builder() -> None:
+DOCS = Path(__file__).resolve().parents[1] / "docs"
+BUILDER_TOKENS = {"STACK", "GRANTS", "CONN", "STATE", "BUCKET", "WAREHOUSE", "INIT", "DAG_LINE", "UNPAUSE", "CHECK"}
+
+
+def example_tokens() -> dict[str, str]:
+    """What the command builder writes for its EXAMPLE values: the commands the page holds."""
     import json
     import subprocess
 
-    docs = Path(__file__).resolve().parents[1] / "docs"
-    used = set(re.findall(r"\{\{([A-Z_]+)\}\}", (docs / "your-database.md").read_text()))
-    script = "console.log(JSON.stringify(Object.keys(require(process.argv[1]).tokens({}))))"
-    filled = set(
-        json.loads(
-            subprocess.run(
-                ["node", "-e", script, str(docs / "your-database.js")], capture_output=True, text=True, check=True
-            ).stdout
-        )
-    )
-    assert used and used <= filled, sorted(used - filled)
+    script = "const m = require(process.argv[1]); console.log(JSON.stringify(m.tokens(m.EXAMPLE)))"
+    out = subprocess.run(["node", "-e", script, str(DOCS / "your-database.js")], capture_output=True, text=True, check=True)
+    return json.loads(out.stdout)
+
+
+def test_the_builder_page_has_no_placeholder_for_github_to_show() -> None:
+    page = (DOCS / "your-database.md").read_text()
+    assert "{{" not in page and "}}" not in page
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="the command builder runs under node")
+def test_the_builder_page_holds_the_commands_the_builder_writes_for_its_example() -> None:
+    """GitHub shows the page without the form: its commands are the example's, and the site's script finds each block
+    by being equal to a token of the example, so a block that drifts would silently stop following the form."""
+    page = (DOCS / "your-database.md").read_text()
+    tokens = example_tokens()
+    blocks = [b.strip() for b in re.findall(r"^```\w*\n(.*?)^```$", page, re.M | re.S)]
+    by_text = {v.strip(): k for k, v in tokens.items()}
+    unknown = [b for b in blocks if b not in by_text]
+    assert unknown == [], unknown
+    assert BUILDER_TOKENS <= {by_text[b] for b in blocks}, sorted(BUILDER_TOKENS - {by_text[b] for b in blocks})
+    inline = re.findall(r'<code data-af="([A-Z_]+)">(.*?)</code>', page)
+    assert inline and all(tokens[k] == text for k, text in inline), inline

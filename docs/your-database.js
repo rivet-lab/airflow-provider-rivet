@@ -1,8 +1,12 @@
-// Command builder for your-database.md: renders a form into #af-builder and substitutes {{TOKEN}} placeholders in
-// every code block on the page. Runs only on the mdBook site (GitHub strips <script>). Nothing leaves the browser and
-// nothing is stored; no secret is asked for: the generated commands read passwords with `read -rs` at run time.
-// Under node, `require('./your-database.js').tokens(values)` returns the substitutions for a set of form values.
+// Command builder for your-database.md. The page itself holds the commands of one worked example (EXAMPLE below), real
+// and readable on GitHub. On the mdBook site this script renders a form into #af-builder and rewrites every code block
+// that is a token of that example (and every <code data-af="TOKEN">) with the commands for the form's values. Runs only
+// on the site (GitHub strips <script>). Nothing leaves the browser and nothing is stored; no secret is asked for: the
+// generated commands read passwords with `read -rs` at run time.
+// Under node, `require('./your-database.js')` gives `tokens(values)` (the commands for a set of form values) and
+// `EXAMPLE` (the values the page's example was written with); tests/test_quickstart.py holds the page to them.
 (() => {
+  const EXAMPLE = { name: 'billing_batch', mode: 'batch', engine: 'postgres', db: 'billing', tables: 'orders customers' };
   const PORT = { mysql: '3306', postgres: '5432' };
   const CONN_TYPE = { mysql: 'mysql', postgres: 'postgres' };
 
@@ -99,6 +103,7 @@
       `    --include ${tables.join(' ')} --s3-bucket ${g('bucket')} --s3-region ${g('region')} \\`,
       `    --clickhouse-url ${chUrl} --clickhouse-database ${g('ch_db')} --clickhouse-user ${chUser} -o ${P}.yaml'`,
       ...(cdc ? [] : [
+        '# batch reads rows whose cursor moved: updates only with an updated_at cursor, deletes never (use mode cdc for those)',
         '# A batch export reads a query: declare its key, so a load never depends on a key only this state holds (rivet#679)',
         `${exec} sed -i 's/^  pk: auto .*/  pk: [${g('pk')}]/' /opt/airflow/dags/rivet/${P}.yaml`,
       ]),
@@ -108,7 +113,13 @@
       ...(minio ? [] : [`"storage": "${stConn}"`]),
       ...(chStack ? [] : [`"warehouse": "${whConn}"`]),
     ];
-    const dagLine = `    "${P}": {"source": "${g('conn')}"${extra.map((e) => ', ' + e).join('')}},`;
+    const dagLine = [
+      '# quickstart/dags/rivet_quickstart.py (../dags/rivet_quickstart.py from the folder of the commands above)',
+      'PIPELINES = {',
+      '    # the four demo pipelines stay as they are',
+      `    "${P}": {"source": "${g('conn')}"${extra.map((e) => ', ' + e).join('')}},  # your line`,
+      '}',
+    ].join('\n');
 
     const unpause = [
       `${exec} airflow dags list-import-errors        # expect: No data found`,
@@ -120,43 +131,58 @@
       ? tables.map((t) => `$DC exec -T clickhouse clickhouse-client --user loader --password rivet_clickhouse_demo -q "${query(t)}"`).join('\n')
       : tables.map((t) => `curl -sS -u "${chUser}:$CH_PASSWORD" '${chUrl}/' --data-binary "${query(t)}"`).join('\n');
 
+    const role = g('user'), at = g('host');
+    const schemas = [...new Set(tables.map((x) => (x.includes('.') ? x.split('.')[0] : 'public')))];
     const grants = g('engine') === 'mysql'
       ? [
-        `-- On ${g('host')}, as an administrator`,
-        `GRANT SELECT ON \`${g('db')}\`.* TO '${g('user')}'@'%';`,
+        `-- On ${at}, as an administrator`,
+        `CREATE USER IF NOT EXISTS '${role}'@'%' IDENTIFIED BY '<password>';   -- the one you type at the next step`,
+        `GRANT SELECT ON \`${g('db')}\`.* TO '${role}'@'%';`,
         ...(cdc ? [
-          `GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO '${g('user')}'@'%';`,
+          `GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO '${role}'@'%';`,
           '-- and on the server: binlog_format=ROW, binlog_row_image=FULL, binlog_row_metadata=FULL',
         ] : []),
       ].join('\n')
       : [
-        `-- On ${g('host')}, as an administrator, in database ${g('db')}`,
-        `GRANT SELECT ON ${tables.map((t) => (t.includes('.') ? t : `public.${t}`)).join(', ')} TO ${g('user')};`,
+        `-- On ${at}, as an administrator, in database ${g('db')}`,
+        `DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${role}') THEN CREATE ROLE ${role} LOGIN; END IF; END $$;`,
+        '-- psql asks for the password, so it is in no command line:',
+        `\\password ${role}`,
+        `GRANT USAGE ON SCHEMA ${schemas.join(', ')} TO ${role};`,
+        `GRANT SELECT ON ${tables.map((x) => (x.includes('.') ? x : `public.${x}`)).join(', ')} TO ${role};`,
         ...(cdc ? [
-          `ALTER ROLE ${g('user')} WITH REPLICATION;`,
+          `ALTER ROLE ${role} WITH REPLICATION;`,
           '-- and on the server (restart): wal_level = logical',
         ] : []),
       ].join('\n');
 
+    const stack = [
+      'git clone --depth 1 https://github.com/rivet-lab/airflow-provider-rivet.git',
+      `cd airflow-provider-rivet/quickstart/airflow-${g('version')}`,
+      'docker compose up -d --build --wait      # then http://localhost:18080, airflow / airflow',
+      'DC="docker compose"                      # the commands below run `$DC exec …` in this folder, in bash',
+    ].join('\n');
+
     return {
-      FOLDER: `airflow-${g('version')}`, SVC: svc, P, DAG: `rivet_${P}`,
+      STACK: stack, CONFIG_PATH: `dags/rivet/${P}.yaml`, FOLDER: `airflow-${g('version')}`, SVC: svc, P, DAG: `rivet_${P}`,
       GRANTS: grants, CONN: conn, STATE: state, BUCKET: bucket, WAREHOUSE: warehouse, INIT: init,
       DAG_LINE: dagLine, UNPAUSE: unpause, CHECK: check,
     };
   }
 
-  if (typeof module !== 'undefined' && module.exports) {
-    const defaults = (values) => {
-      const g = (n) => {
-        if (values[n] !== undefined && values[n] !== '') return values[n];
-        for (const [, fields] of SPEC) {
-          for (const [f, , d] of fields) if (f === n) return Array.isArray(d) ? d[0] : (typeof d === 'function' ? d(g) : d);
-        }
-        return '';
-      };
-      return g;
+  const defaults = (values) => {
+    const g = (n) => {
+      if (values[n] !== undefined && values[n] !== '') return values[n];
+      for (const [, fields] of SPEC) {
+        for (const [f, , d] of fields) if (f === n) return Array.isArray(d) ? d[0] : (typeof d === 'function' ? d(g) : d);
+      }
+      return '';
     };
-    module.exports = { tokens: (values) => tokens(defaults(values)) };
+    return g;
+  };
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { tokens: (values) => tokens(defaults(values)), EXAMPLE };
     return;
   }
 
@@ -187,8 +213,11 @@
   const form = root.querySelector('form');
   const fields = SPEC.flatMap(([, f]) => f);
   const g = (n) => form.elements[n].value.trim() || form.elements[n].placeholder || '';
-  const blocks = [...document.querySelectorAll('main code')].filter((c) => c.textContent.includes('{{'));
-  const originals = blocks.map((c) => c.textContent);
+  const example = tokens(defaults(EXAMPLE));
+  const keyOfText = new Map(Object.entries(example).map(([k, v]) => [v.trim(), k]));
+  const targets = [...document.querySelectorAll('main code')]
+    .map((c) => [c, c.dataset.af || (c.parentElement.tagName === 'PRE' ? keyOfText.get(c.textContent.trim()) : undefined)])
+    .filter(([, k]) => k);
 
   function render() {
     for (let pass = 0; pass < 2; pass++) {  // a default may read another field's default (Connection id <- Database)
@@ -200,8 +229,8 @@
       label.hidden = !Object.entries(JSON.parse(label.dataset.show)).every(([k, vs]) => vs.includes(g(k)));
     }
     const v = tokens(g);
-    blocks.forEach((c, i) => {
-      c.textContent = originals[i].replace(/\{\{([A-Z_]+)\}\}/g, (m, k) => (k in v ? v[k] : m));
+    targets.forEach(([c, k]) => {
+      c.textContent = v[k];
       if (window.hljs && c.parentElement.tagName === 'PRE') {
         delete c.dataset.highlighted;
         try { (hljs.highlightElement || hljs.highlightBlock).call(hljs, c); } catch (_) { /* plain text is fine */ }
