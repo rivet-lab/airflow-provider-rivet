@@ -65,7 +65,7 @@ def test_a_query_file_stat_that_fails_otherwise_names_its_errno_without_the_perm
     assert isinstance(exc, AirflowFailException)
     assert ti.store[("task", "return_value")]["preflight_refusal"] == "RIVET_AIRFLOW_QUERY_FILE"
     text = rig.events("rivet.refused")[-1]["text"]
-    assert f"[Errno {errno.EIO}]" in text and "search permission" not in text
+    assert f"[Errno {errno.EIO}] {os.strerror(errno.EIO)}; see " in text and "search permission" not in text
 
 
 def test_a_query_file_that_is_a_directory_is_not_a_file_beside_the_config(rig: Rig) -> None:

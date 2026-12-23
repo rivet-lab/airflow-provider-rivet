@@ -58,11 +58,11 @@ def test_each_query_file_refusal_says_what_is_wrong(tmp_path: Path, src: Path) -
     """copy_query_files 40-42/45-47/50-52."""
     source = src / "rivet.yaml"
     head = f"[RIVET_AIRFLOW_QUERY_FILE] export `e` of {source}: query_file"
-    assert says(refusal(tmp_path, [{"name": "e", "query_file": "../x.sql"}]), "../x.sql", str(head))
+    assert says(refusal(tmp_path, [{"name": "e", "query_file": "../x.sql"}]), "../x.sql", str(head), "no `..`")
     assert says(refusal(tmp_path, [{"name": "e", "query_file": "sql/none.sql"}]), "sql/none.sql", str(head))
     (tmp_path / "outside.sql").write_text("x")
     os.symlink(tmp_path / "outside.sql", src / "sql" / "link.sql")
-    assert says(refusal(tmp_path, [{"name": "e", "query_file": "sql/link.sql"}]), "sql/link.sql", str(head))
+    assert says(refusal(tmp_path, [{"name": "e", "query_file": "sql/link.sql"}]), "sql/link.sql", str(head), "outside")
 
 
 def test_a_query_file_path_another_config_directory_claimed_is_refused(tmp_path: Path, src: Path) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -78,6 +79,8 @@ def test_a_task_that_sees_another_state_directory_than_its_upstream_is_refused(r
     exc, ti = rig.run(load, FakeTI("load.orders", store=store))
     assert isinstance(exc, AirflowFailException) and len(rig.calls()) == before
     assert store[("load.orders", "return_value")]["preflight_refusal"] == "RIVET_AIRFLOW_STATE_DIR_DIFFERS"
+    markers = re.search(r"marker (\w+) against (\w+)\)", rig.events("rivet.refused")[-1]["text"])
+    assert markers and {len(m) for m in markers.groups()} == {8}
     same = rig.operator(RivetLoadOperator, task_id="load.orders", export="orders")
     same.upstream_task_ids.add("apply.orders")
     again, _ = rig.run(same, FakeTI("load.orders", store=store))

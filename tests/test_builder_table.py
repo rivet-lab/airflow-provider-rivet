@@ -298,7 +298,7 @@ def test_a_placeholder_in_a_field_that_decides_the_tasks_is_refused_coded(
         "RIVET_AIRFLOW_CONFIG_UNRESOLVED",
         str(tmp_path / "shop.yaml"),
         str(fields),
-        str(pronoun),
+        f"write {pronoun} as a literal",
     )
 
 

@@ -306,6 +306,7 @@ def test_no_drift_when_the_config_captures_what_the_file_says() -> None:
     assert not drift(STREAM, "cdc", [], ["*_old"])
     assert drift(STREAM, "cdc", [], ["clicks"]).extra == ["clicks"]
     assert not drift(STREAM, "cdc", ["pageviews", "visitors", "clicks", "gone"], ["gone"])
+    assert not drift(STREAM, "cdc", ["pageviews", "?isitors", "clicks"], []), "a glob with `?` names no table that is missing"
 
 
 def test_a_table_init_left_out_of_the_stream_is_not_missing() -> None:

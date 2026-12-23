@@ -847,9 +847,13 @@ def test_a_file_whose_first_line_of_substance_is_no_header_names_the_file(tmp_pa
     """unixODBC answers "DSN not found" for every name in such a file, so the provider names the file instead of
     reporting a missing data source: a key first, an indented header first, an unclosed `[x` is a header and is not."""
     path = tmp_path / "odbc.ini"
-    for unreadable in (b"Driver = MySQL\n[shop]\nServer = h\n", b"; c\n\n  [shop]\nServer = h\n", b"stray\n[shop]\n"):
+    for unreadable, first in (
+        (b"Driver = MySQL\n[shop]\nServer = h\n", 1),
+        (b"; c\n\n  [shop]\nServer = h\n", 3),
+        (b"\n# c\nstray\n[shop]\n", 3),
+    ):
         path.write_bytes(unreadable)
-        assert "is not a readable odbc.ini: line" in str(refusal(lambda: odbc_connection(str(path), "shop")))
+        assert f"is not a readable odbc.ini: line {first} is" in str(refusal(lambda: odbc_connection(str(path), "shop")))
     path.write_bytes(b"# c\n; d\n\n  [shop]\nServer = h\n")
     refused = refusal(lambda: odbc_connection(str(path), "shop"))
     assert refused.code == "RIVET_AIRFLOW_CONNECTION_UNSUPPORTED"

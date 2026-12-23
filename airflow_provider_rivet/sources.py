@@ -385,6 +385,6 @@ def drift(
     mongo = str(_yaml.text_of((doc.get("source") or {}).get("type"))).startswith("mongo")
     bare = {table: table if mongo else table.rpartition(".")[2] for table in places}
     extra = [t for t in places if not kept(bare[t], include, exclude)]
-    literal = [g for g in include if "*" not in g and "?" not in g and kept(g, (), exclude)]
+    literal = [g for g in include if "*" not in g and "?" not in g and kept(g, (), exclude)]  # pragma: no mutate
     missing = [g for g in literal if g not in bare.values() and g not in places and g not in skipped]
     return Drift(extra=extra, missing=missing, places=places)

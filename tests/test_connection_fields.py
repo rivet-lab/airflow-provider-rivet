@@ -331,7 +331,13 @@ def test_a_database_name_rivet_would_cut_at_is_refused_naming_the_character(kind
     refused = refusal(connection_url, url_conn(conn_type=kind, schema=database))
     assert refused.code == "RIVET_AIRFLOW_CONNECTION_UNSUPPORTED"
     engine = "SQL Server" if kind == "mssql" else "Oracle"
-    assert says(said(refused), str(database), str(char), str(engine), str(engine))
+    assert says(said(refused), str(database), str(char), str(engine), str(engine), "connection `c`")
+
+
+def test_a_connection_with_no_conn_id_is_named_by_a_question_mark_in_its_refusal() -> None:
+    nameless = url_conn(conn_type="http")
+    del nameless.conn_id
+    assert said(refusal(connection_url, nameless)).startswith("connection `?` has conn_type `http`")
 
 
 def test_a_slash_in_a_sql_server_database_is_kept_because_rivet_takes_everything_after_the_first_slash() -> None:
