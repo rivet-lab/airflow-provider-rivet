@@ -94,10 +94,12 @@ def init_place(init_args: Sequence[str]) -> dict[str, str]:
 def staging_checks(place: Mapping[str, str], env: Mapping[str, str]) -> list[Check]:
     """Write to the bucket and dataset the first run will."""
     if not place.get("bucket"):
-        return [Check("bucket", SKIP, "no GCS bucket is named")]
+        return [
+            Check("bucket", SKIP, "only a GCS bucket is written to here; `rivet check` reaches the destination of another store")
+        ]
     key_file = env.get("GOOGLE_APPLICATION_CREDENTIALS")
     out, location = checks.gcs(place["bucket"], place.get("prefix", ""), key_file=key_file)
-    if place["project"] and place["dataset"]:
+    if place.get("project") and place.get("dataset"):
         out += checks.bigquery(place["project"], place["dataset"], location, key_file=key_file)
     return out
 

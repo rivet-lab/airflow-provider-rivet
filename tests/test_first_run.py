@@ -930,7 +930,10 @@ def staging_calls(monkeypatch: pytest.MonkeyPatch, status: str = PASS) -> list[t
 
 def test_preflight_writes_to_the_bucket_and_dataset_only_before_init(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = staging_calls(monkeypatch)
-    assert "SKIP bucket: no GCS bucket is named" in preflight(init, monkeypatch)["checks"]
+    assert (
+        "SKIP bucket: only a GCS bucket is written to here; `rivet check` reaches the destination of another store"
+        in preflight(init, monkeypatch)["checks"]
+    )
     args = ["--gcs-bucket", "b", "--bigquery-project", "p", "--bigquery-dataset", "d"]
     probed = preflight(init, monkeypatch, init_args=args, env={"GOOGLE_APPLICATION_CREDENTIALS": "/k.json"})["checks"]
     assert {"PASS gcs gs://b/: probed", "PASS bigquery p.d: probed"} <= set(probed)
@@ -938,7 +941,10 @@ def test_preflight_writes_to_the_bucket_and_dataset_only_before_init(init: Init,
     init.run(init_args=args)
     out = preflight(init, monkeypatch, init_args=args)
     assert calls == [("gcs", "b", "", "/k.json"), ("bigquery", "p", "d", "US", "/k.json")]
-    assert "SKIP bucket: no GCS bucket is named" in out["checks"]
+    assert (
+        "SKIP bucket: only a GCS bucket is written to here; `rivet check` reaches the destination of another store"
+        in out["checks"]
+    )
 
 
 STAGED = CDC_CONFIG.format(env="RIVET_SOURCE_URL").replace(
@@ -961,6 +967,30 @@ def test_a_config_that_exists_has_the_bucket_and_dataset_it_names_written_to_onc
     init.config.write_text(STAGED.replace("project: p", "project: other"))
     preflight(init, monkeypatch)
     assert calls[-1][:3] == ("bigquery", "other", "shop") and len(calls) == 4
+
+
+@pytest.mark.parametrize(
+    ("destination", "load", "probed"),
+    [
+        ("{type: gcs, bucket: b, prefix: x/}", "load:\n  target: clickhouse\n  database: shop\n", [("gcs", "b", "x/", None)]),
+        ("{type: gcs, bucket: b}", "", [("gcs", "b", "", None)]),
+        ("{type: s3, bucket: b}", "", []),
+        ("{type: local, path: ./out}", "", []),
+    ],
+)
+def test_a_config_without_a_bigquery_load_or_without_a_gcs_bucket_is_checked_without_error(
+    init: Init, monkeypatch: pytest.MonkeyPatch, destination: str, load: str, probed: list
+) -> None:
+    calls = staging_calls(monkeypatch)
+    init.config.parent.mkdir(parents=True)
+    text = STAGED.replace("load:\n  target: bigquery\n  project: p\n  dataset: shop\n  layout: base_buffer\n", load)
+    init.config.write_text(text.replace("{type: gcs, bucket: b, prefix: shop/cdc/}", destination))
+    out = preflight(init, monkeypatch)
+    assert not isinstance(out, Exception), out
+    assert calls == probed
+    if not probed:
+        found = next(c for c in out["checks"] if c.startswith("SKIP bucket"))
+        assert "GCS" in found and "rivet check" in found
 
 
 def test_a_config_whose_stream_has_a_checkpoint_is_not_written_to_again(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
