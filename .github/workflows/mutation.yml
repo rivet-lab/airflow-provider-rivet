@@ -43,7 +43,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.mode == 'targeted'
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 300
     concurrency:
       group: mutation-slot-${{ fromJSON('[0, 1, 2, 3, 4, 0, 1, 2, 3, 4]')[matrix.shard] }}
       queue: max

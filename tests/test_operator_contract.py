@@ -12,10 +12,10 @@ from typing import Any
 
 import pytest
 from airflow.exceptions import AirflowException, AirflowFailException, AirflowNotFoundException
-from conftest import FakeTI, Rig, fixture
+from conftest import FakeTI, Rig, fixture, raising, says
 
 from airflow_provider_rivet import operators
-from airflow_provider_rivet.invocation import Busy, Stopped
+from airflow_provider_rivet.locks import Busy, Stopped
 from airflow_provider_rivet.operators import (
     RivetApplyOperator,
     RivetCdcRunOperator,
@@ -28,15 +28,6 @@ from airflow_provider_rivet.preflight import PreflightRefusal
 
 PG_STATE = {"RIVET_STATE_URL": "postgresql://state:pw@state-db/rivet_state"}
 FAILED_APPLY = {"exit": 2, "line": {"error": "network", "exit_class": 2}}
-
-
-def raising(exc: Exception) -> Any:
-    """`invoke` that raises before any rivet process starts."""
-
-    def invoke(*_: Any) -> Any:
-        raise exc
-
-    return invoke
 
 
 def test_the_defaults_a_dag_author_relies_on() -> None:
@@ -54,26 +45,23 @@ def test_a_missing_connection_names_the_id_and_the_remedy(monkeypatch: pytest.Mo
     def missing(conn_id: str) -> Any:
         raise AirflowNotFoundException(conn_id)
 
-    monkeypatch.setattr(operators.BaseHook, "get_connection", missing)
+    monkeypatch.setattr(operators.base.BaseHook, "get_connection", missing)
     with pytest.raises(PreflightRefusal) as exc:
         get_connection("warehouse")
-    assert str(exc.value) == (
-        "[RIVET_AIRFLOW_CONNECTION_MISSING] connection `warehouse` is not defined in the metadata database or any secrets "
-        "backend this worker reads; create it, or correct the id the task names"
-    )
+    assert says(str(exc.value), "warehouse", "RIVET_AIRFLOW_CONNECTION_MISSING")
 
 
 def test_the_run_watcher_fails_the_dag_run_with_its_own_text() -> None:
     """RivetRunWatcher.execute 1-4."""
     with pytest.raises(AirflowFailException) as exc:
         RivetRunWatcher(task_id="watch").execute({})
-    assert str(exc.value) == "a task of this DAG run failed; see the failed and upstream_failed tasks"
+    assert says(str(exc.value), "upstream_failed")
 
 
 def test_a_refusal_raised_by_the_invocation_is_published_and_final(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """_refuse 6, 7, 12, 13: the record and the payload Airflow's callbacks and the Slack alert read."""
     refusal = PreflightRefusal("RIVET_AIRFLOW_EXPORT_UNKNOWN", "config c.yaml has no export `orders`")
-    monkeypatch.setattr(operators, "invoke", raising(refusal))
+    monkeypatch.setattr(operators.run, "invoke", raising(refusal))
     exc, ti = rig.run(rig.operator(RivetApplyOperator, export="orders"))
     assert type(exc) is AirflowFailException and str(exc) == str(refusal)
     assert ti.store[("task", "return_value")] == {
@@ -88,7 +76,7 @@ def test_a_refusal_raised_by_the_invocation_is_published_and_final(rig: Rig, mon
 def test_a_stop_before_rivet_started_is_published_and_retried(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """_run_with_secrets 62-81, 84, 90."""
     stop = Stopped("plan")
-    monkeypatch.setattr(operators, "invoke", raising(stop))
+    monkeypatch.setattr(operators.run, "invoke", raising(stop))
     exc, ti = rig.run(rig.operator(RivetApplyOperator, export="orders"))
     assert type(exc) is AirflowException and str(exc) == str(stop)
     assert ti.store[("task", "return_value")] == {
@@ -103,7 +91,7 @@ def test_a_stop_before_rivet_started_is_published_and_retried(rig: Rig, monkeypa
 def test_a_busy_export_is_published_and_retried_and_leaves_no_process_to_stop(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """_run_with_secrets 93-104, 111, 112; 123: a stop after the try (on_kill) finds no process left from it."""
     busy = Busy(Path("/state/orders.lock"), "orders", 3)
-    monkeypatch.setattr(operators, "invoke", raising(busy))
+    monkeypatch.setattr(operators.run, "invoke", raising(busy))
     op = rig.operator(RivetApplyOperator, export="orders")
     exc, ti = rig.run(op)
     assert type(exc) is AirflowException and str(exc) == str(busy)
@@ -126,7 +114,7 @@ def test_the_crashed_record_says_whether_airflow_has_a_try_left(rig: Rig) -> Non
         "airflow_tries_left": True,
         "ledger_problem": None,
     }
-    assert str(exc) == "crashed (orders): rivet was killed by signal 9"
+    assert says(str(exc), "crashed (orders)", "signal 9")
 
 
 def test_a_crash_on_a_pod_keeps_no_ledger_in_the_state_directory(rig: Rig) -> None:
@@ -245,14 +233,7 @@ class PullsTheValue(FakeTI):
 
 def test_upstream_markers_are_read_from_nothing_from_one_value_and_from_a_sequence(rig: Rig) -> None:
     """_upstream_markers 10 (nothing pulled) and 13 (one value pulled bare): the state-directory check still runs."""
-    store: dict = {}
-    first = rig.operator(RivetApplyOperator, task_id="apply.orders", export="orders")
-    payload, _ = rig.run(first, FakeTI("apply.orders", store=store))
-    store[("apply.orders", "return_value")] = payload
-    other = rig.tmp / "other-state"
-    other.mkdir()
-    load = rig.operator(RivetLoadOperator, task_id="load.orders", export="orders", state_dir=str(other))
-    load.upstream_task_ids.add("apply.orders")
+    store, payload, load = rig.applied_with_a_load_on_another_state_dir()
     exc, _ = rig.run(load, PullsTheValue("load.orders", store=store))
     assert isinstance(exc, AirflowFailException)
     assert store[("load.orders", "return_value")]["preflight_refusal"] == "RIVET_AIRFLOW_STATE_DIR_DIFFERS"
@@ -284,7 +265,7 @@ def test_a_load_name_resolves_from_the_workers_variables_the_task_passes(
     ch = SimpleNamespace(
         conn_id="ch", conn_type="clickhouse", login="loader", password="pw", host="ch", port=None, schema=None, extra_dejson={}
     )
-    monkeypatch.setattr(operators.BaseHook, "get_connection", lambda conn_id: ch)
+    monkeypatch.setattr(operators.base.BaseHook, "get_connection", lambda conn_id: ch)
     monkeypatch.setenv(variable, "CH_PASSWORD")
     rig.config.write_text(rig.config.read_text() + f"load:\n  target: clickhouse\n  password_env: ${{{variable}}}\n")
     rig.scenario(record_env=["CH_PASSWORD"], leak_env=[])

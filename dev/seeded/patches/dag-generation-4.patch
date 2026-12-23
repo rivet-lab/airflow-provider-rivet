@@ -1,12 +1,10 @@
-diff --git a/airflow_provider_rivet/dags.py b/airflow_provider_rivet/dags.py
---- a/airflow_provider_rivet/dags.py
-+++ b/airflow_provider_rivet/dags.py
-@@ -295,7 +295,7 @@
+diff --git a/airflow_provider_rivet/dags/cdc.py b/airflow_provider_rivet/dags/cdc.py
+--- a/airflow_provider_rivet/dags/cdc.py
++++ b/airflow_provider_rivet/dags/cdc.py
+@@ -52,5 +52,5 @@ def _cdc_stream(export: str, tables: Sequence[str], load: bool, compacted: Seque
      """One stream's tasks in the DAG or group being built: run, then load.T >> compact.T per captured table."""
      run = RivetCdcRunOperator(task_id="run", export=export, **common)
      if load:
 -        units = {t: (run, {"task_id": task_name(warehouse_table(t)), "export": export, "table": t}) for t in tables}
 +        units = {t: (run, {"task_id": task_name(t), "export": export, "table": t}) for t in tables}
-         _load_compact(units, compacted, common)
- 
- 
+         load_compact(units, compacted, common)

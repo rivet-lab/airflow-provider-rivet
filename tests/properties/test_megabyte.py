@@ -13,7 +13,7 @@ from airflow_provider_rivet._yaml import resolve_and_load
 from airflow_provider_rivet.callbacks import format_error_text
 from airflow_provider_rivet.connections import connection_url
 from airflow_provider_rivet.dags import task_name
-from airflow_provider_rivet.invocation import _error_line
+from airflow_provider_rivet.invocation.errorline import last_error_line
 from airflow_provider_rivet.stderr import lines_of, tail_lines
 
 MEGABYTE = 1 << 20
@@ -62,7 +62,7 @@ def test_the_classifier_and_the_error_text_take_a_megabyte_line(tmp_path: Path) 
     error = tmp_path / "err.txt"
     error.write_text(json.dumps({"exit_class": 2, "error": "e" * MEGABYTE, "code": "RIVET_X"}) + "\n")
     with within(SECONDS):
-        assert _error_line([deep]) is None
+        assert last_error_line([deep]) is None
         assert len(format_error_text({"stderr_path": str(error)}, limit=3500)) <= 3500
 
 

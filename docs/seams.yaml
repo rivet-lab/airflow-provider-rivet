@@ -1,34 +1,34 @@
 # Seams of airflow_provider_rivet, read by tests/test_architecture.py; exception counts are exact.
 rules:
   - id: json-loads
-    owner: airflow_provider_rivet/reading.py::_json_of
+    owner: airflow_provider_rivet/jsonio.py::json_of
     kind: call
     match: json.loads
     scope: [airflow_provider_rivet]
-    allowed: [airflow_provider_rivet/reading.py, airflow_provider_rivet/stderr.py]
+    allowed: [airflow_provider_rivet/jsonio.py, airflow_provider_rivet/stderr.py]
     exceptions:
-      - at: airflow_provider_rivet/dags.py::read_plan_layout
-        count: 1
-        date: 2026-11-02
-        reason: "reads the operator's `rivet plan --format json` file, not stderr"
-        closes: "a plan reader in reading.py beside `_json_of`"
-      - at: airflow_provider_rivet/invocation.py::crashed_retry_allowed
+      - at: airflow_provider_rivet/invocation/ledger.py::crashed_retry_allowed
         count: 1
         date: 2026-11-02
         reason: "reads the crash ledger, a JSON file of tries, not stderr"
-        closes: "the ledger reader moves beside `_json_of` in reading.py"
+        closes: "the ledger reader keeps its OSError refusal apart from `jsonio.read_json`"
   - id: fail-channel
-    owner: airflow_provider_rivet/operators.py::_RivetTask._fail
+    owner: airflow_provider_rivet/operators/base.py::RivetTask._fail
     kind: raise
     names: [AirflowFailException, AirflowException]
     scope: [airflow_provider_rivet]
     exceptions:
-      - at: airflow_provider_rivet/operators.py::RivetConfigRefused.execute
+      - at: airflow_provider_rivet/operators/markers.py::RivetConfigRefused.execute
         count: 1
         date: 2026-11-02
         reason: "publishes its own XCom and raises; no task-log block as `_fail` writes"
         closes: "route through `_fail` (seams-3)"
-      - at: airflow_provider_rivet/operators.py::RivetRunWatcher.execute
+      - at: airflow_provider_rivet/operators/drift_task.py::RivetDriftOperator.execute
+        count: 1
+        date: 2026-12-22
+        reason: "runs after the run's tasks, which wrote their own blocks; it fails the run with the drift and has no rivet result to publish"
+        closes: "none: like the watcher, a verdict task with no invocation"
+      - at: airflow_provider_rivet/operators/markers.py::RivetRunWatcher.execute
         count: 1
         date: 2026-11-02
         reason: "fails the DAG run after its tasks wrote their own blocks; no XCom or log of its own"
@@ -44,12 +44,12 @@ rules:
         date: 2026-11-02
         reason: "the probe's own `exited N` text for a failed `rivet --version`"
         closes: "one describe_exit text for every exit (message-truth-3)"
-      - at: airflow_provider_rivet/operators.py::_SourceTask._rivet
+      - at: airflow_provider_rivet/operators/source.py::SourceTask._rivet
         count: 1
         date: 2026-11-02
         reason: "the init's `exited N` text, which prints `exited -9` for a signal"
         closes: "one describe_exit text for every exit (message-truth-3)"
-      - at: airflow_provider_rivet/operators.py::RivetPreflightOperator._baseline
+      - at: airflow_provider_rivet/operators/preflight_task.py::RivetPreflightOperator._baseline
         count: 1
         date: 2026-11-06
         reason: "the preflight WARN's `exited N` text for a failed `rivet init --discover`"
@@ -61,8 +61,13 @@ rules:
     scope: [airflow_provider_rivet]
     allowed: [airflow_provider_rivet/exports.py]
     exceptions:
-      - at: airflow_provider_rivet/invocation.py::*
-        count: 2
+      - at: airflow_provider_rivet/invocation/plans.py::plan_inputs
+        count: 1
+        date: 2026-11-02
+        reason: "reads an export entry's name or query file beside exports.py"
+        closes: "`exports.name_of` and one query-file reader (seams-6)"
+      - at: airflow_provider_rivet/invocation/queryfiles.py::copy_query_files
+        count: 1
         date: 2026-11-02
         reason: "reads an export entry's name or query file beside exports.py"
         closes: "`exports.name_of` and one query-file reader (seams-6)"
@@ -71,13 +76,13 @@ rules:
         date: 2026-11-02
         reason: "reads an export entry's name in the checkpoint refusal and in the entry-shape check, beside exports.py"
         closes: "`exports.name_of` (seams-6)"
-      - at: airflow_provider_rivet/checks.py::baseline
+      - at: airflow_provider_rivet/checks/discovery.py::baseline
         count: 1
         date: 2026-11-06
         reason: "reads `tables` of `rivet init --discover` JSON, not of an export entry"
         closes: "a rule keyed by the document read, not by the key's name"
-      - at: airflow_provider_rivet/operators.py::RivetInitOperator._drafted
-        count: 3
+      - at: airflow_provider_rivet/operators/init_logic.py::export_line
+        count: 2
         date: 2026-11-19
         reason: "the init's export log line reads an entry's name and tables by subscript; spelled by subscript, not `.get`, so the guard now sees it"
         closes: "`exports.name_of` and the tables reader in the init log line (seams-6)"

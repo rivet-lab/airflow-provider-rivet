@@ -1,13 +1,13 @@
-diff --git a/airflow_provider_rivet/invocation.py b/airflow_provider_rivet/invocation.py
-index f5eb962..4cbe820 100644
---- a/airflow_provider_rivet/invocation.py
-+++ b/airflow_provider_rivet/invocation.py
-@@ -340,7 +340,7 @@ class _Session:
+diff --git a/airflow_provider_rivet/invocation/session.py b/airflow_provider_rivet/invocation/session.py
+index 6953e31..ef0cb2a 100644
+--- a/airflow_provider_rivet/invocation/session.py
++++ b/airflow_provider_rivet/invocation/session.py
+@@ -119,7 +119,7 @@ class Session:
              raise Stopped(name)
          stderr_path = self.logs / f"{self.log_name}.{name}.stderr.log"
          stdout_path = stdout_to or self.logs / f"{self.log_name}.{name}.stdout.log"
 -        self.emit({"event": Event.START, "step": name, "argv": _yaml.redacted_argv(argv), "stderr_path": str(stderr_path)})
 +        self.emit({"event": Event.START, "step": name, "argv": argv, "stderr_path": str(stderr_path)})
          cwd = self.req.cwd or str(Path(self.req.config).resolve().parent)
-         with _open_private(stdout_path) as out, _open_private(stderr_path) as err, self._follow(name, stderr_path):
+         with open_private(stdout_path) as out, open_private(stderr_path) as err, self._follow(name, stderr_path):
              code = spawn(argv, out, err, self.req.env, cwd, self.on_process, self.lock_fds)

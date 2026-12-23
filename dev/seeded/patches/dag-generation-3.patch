@@ -1,18 +1,17 @@
-diff --git a/airflow_provider_rivet/dags.py b/airflow_provider_rivet/dags.py
-index 2db71e2..1d58a22 100644
---- a/airflow_provider_rivet/dags.py
-+++ b/airflow_provider_rivet/dags.py
-@@ -422,13 +422,6 @@ def _dag_of_config(dag_id: str, as_cdc: bool, config: Path, doc: Mapping[str, An
+diff --git a/airflow_provider_rivet/dags/config.py b/airflow_provider_rivet/dags/config.py
+--- a/airflow_provider_rivet/dags/config.py
++++ b/airflow_provider_rivet/dags/config.py
+@@ -81,13 +81,6 @@ def _cdc_streams(config: Path, doc: Mapping[str, Any], exports: Sequence[Any]) -
+     PostgreSQL, one per table elsewhere), or the refusal of a config a CDC DAG would misread."""
+     cdc = [e for e in exports if mode_of(e) == "cdc"]
      uncertain = [f"{name_of(e)}: `{mode_of(e)}`" for e in exports if mode_of(e) != "cdc" and may_be_cdc(mode_of(e))]
-     if as_cdc:
-         # init: one `tables:` stream on MySQL and `public` PostgreSQL, one stream per table elsewhere (`table:`)
--        if uncertain:
--            raise ConfigRefusal(
--                Code.CONFIG_HAS_CDC_EXPORT,
--                f"{config} has exports whose `mode` a `${{...}}` may hold as batch or cdc ({', '.join(uncertain)}): a CDC DAG "
--                "over it would leave out the ones that resolve to batch; write their `mode` literally, or build them from a "
--                "config of their own",
--            )
-         if not cdc:
-             raise ConfigRefusal(
-                 Code.CONFIG_NO_CDC_EXPORT,
+-    if uncertain:
+-        raise ConfigRefusal(
+-            Code.CONFIG_HAS_CDC_EXPORT,
+-            f"{config} has exports whose `mode` a `${{...}}` may hold as batch or cdc ({', '.join(uncertain)}): a CDC DAG "
+-            "over it would leave out the ones that resolve to batch; write their `mode` literally, or build them from a "
+-            "config of their own",
+-        )
+     if not cdc:
+         raise ConfigRefusal(
+             Code.CONFIG_NO_CDC_EXPORT,

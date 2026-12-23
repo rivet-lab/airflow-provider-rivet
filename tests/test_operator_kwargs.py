@@ -62,3 +62,9 @@ def test_the_config_and_state_folder_in_operator_kwargs_are_refused_on_every_bui
     with pytest.raises(ValueError) as exc:
         build(kind, tmp_path, {key: "/other"})
     assert str(exc.value) == OWNED_TEXT[key]
+
+
+@pytest.mark.parametrize("key", ["env_from_connections", "env_from_variables", "config", "state_dir"])
+def test_each_key_the_source_dags_set_is_refused_in_operator_kwargs_by_name(tmp_path: Path, key: str) -> None:
+    with pytest.raises(ValueError, match=f"\\['{key}'\\]"):
+        build("sources", tmp_path, {key: "x"})

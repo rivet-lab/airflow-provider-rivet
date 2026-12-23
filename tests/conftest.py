@@ -24,6 +24,7 @@ os.environ["AIRFLOW__CORE__UNIT_TEST_MODE"] = "True"
 
 import pytest
 
+from airflow_provider_rivet import checks
 from airflow_provider_rivet.capabilities import MIN_RIVET_VERSION
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[1]
@@ -31,6 +32,14 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 #: The front page and every docs page; SUMMARY.md is the docs site's navigation, not a page.
 DOC_FILES = (PACKAGE_ROOT / "README.md", *sorted(p for p in (PACKAGE_ROOT / "docs").glob("*.md") if p.name != "SUMMARY.md"))
 DOCS = "\n".join(p.read_text() for p in DOC_FILES)
+
+
+def says(text: object, *parts: object) -> bool:
+    """Assert that a message holds every name, code, status and value that says what it reports; the prose around them is free."""
+    shown = str(text)
+    missing = [str(p) for p in parts if str(p) not in shown]
+    assert not missing, f"{shown!r} does not hold {missing}"
+    return True
 
 
 def doc_section(heading: str) -> str:
@@ -194,6 +203,20 @@ class Rig:
         """The argv of the last call of one subcommand."""
         return [c["argv"] for c in self.calls() if c["argv"][0] == sub][-1]
 
+    def applied_with_a_load_on_another_state_dir(self) -> tuple[dict, dict, Any]:
+        """The store and the payload of an apply that ran, and a load task downstream of it with a state directory of its own."""
+        from airflow_provider_rivet.operators import RivetApplyOperator, RivetLoadOperator
+
+        store: dict = {}
+        first = self.operator(RivetApplyOperator, task_id="apply.orders", export="orders")
+        payload, _ = self.run(first, FakeTI("apply.orders", store=store))
+        store[("apply.orders", "return_value")] = payload
+        other = self.tmp / "other-state"
+        other.mkdir()
+        load = self.operator(RivetLoadOperator, task_id="load.orders", export="orders", state_dir=str(other))
+        load.upstream_task_ids.add("apply.orders")
+        return store, payload, load
+
     def operator(self, cls: Any, **kwargs: Any) -> Any:
         """An operator wired to the fake binary, recording its structured log lines."""
         kwargs.setdefault("task_id", "task")
@@ -224,6 +247,29 @@ class Rig:
         return [r for r in self.records if r.get("event") == name]
 
 
+PLANTED = "hunter2-planted-by-a-connection"
+
+
+@pytest.fixture
+def planted() -> str:
+    """A value registered with Airflow's secrets masker, as a Connection's password is when a task reads it."""
+    try:
+        from airflow.sdk.log import mask_secret
+    except ImportError:
+        from airflow.utils.log.secrets_masker import mask_secret
+    mask_secret(PLANTED)
+    return PLANTED
+
+
+def raising(exc: Exception) -> Any:
+    """`invoke` that raises before any rivet process starts."""
+
+    def invoke(*_: Any) -> Any:
+        raise exc
+
+    return invoke
+
+
 @pytest.fixture(autouse=True)
 def own_temp_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Each test gets its own `tempfile.gettempdir()`, so a stateless worker's files stay inside the test."""
@@ -232,6 +278,14 @@ def own_temp_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(tempfile, "tempdir", str(path))
     monkeypatch.delenv("RIVET_STATE_URL", raising=False)
     return path
+
+
+@pytest.fixture(autouse=True)
+def pauses(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The seconds a preflight check would sleep between connection tries, recorded instead of slept."""
+    slept: list[float] = []
+    monkeypatch.setattr(checks.base, "sleep", slept.append)
+    return slept
 
 
 @pytest.fixture(autouse=True)

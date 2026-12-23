@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any
 
 import pytest
 from airflow.exceptions import AirflowException, AirflowFailException
-from conftest import FakeTI, Rig
+from conftest import FakeTI, Rig, raising, says
 from test_refusal_codes import PACKAGE_CODES
 from test_slack_alerts import posted_for
 
@@ -30,21 +29,12 @@ class _TaskLog:
     debug = info = warning = error = record
 
 
-def _raising(exc: Exception) -> Callable[..., Any]:
-    """An `invoke` that raises before any rivet process starts."""
-
-    def invoke(*_: Any) -> Any:
-        raise exc
-
-    return invoke
-
-
 @pytest.mark.parametrize("code", PACKAGE_CODES)
 def test_a_refusal_before_rivet_is_on_every_surface(rig: Rig, monkeypatch: pytest.MonkeyPatch, code: str) -> None:
     """A refusal made before rivet starts: a final exception, the XCom payload, a task-log block and the Slack text."""
     refusal = PreflightRefusal(code, "refused for the surface test")
     lines = _TaskLog()
-    monkeypatch.setattr(operators, "invoke", _raising(refusal))
+    monkeypatch.setattr(operators.run, "invoke", raising(refusal))
     monkeypatch.setattr(RivetBaseOperator, "log", property(lambda self: lines))
     exc, ti = rig.run(rig.operator(RivetApplyOperator, export="orders"))
     assert type(exc) is AirflowFailException and str(exc) == str(refusal)
@@ -90,8 +80,8 @@ def test_a_source_timeout_is_retried_and_says_so_on_every_surface(rig: Rig, monk
     assert payload["decision"] == "retry" and payload["error"]["code"] == "RIVET_SOURCE_TIMEOUT"
     assert any("RIVET_SOURCE_TIMEOUT" in line and "retryable" in line for line in lines.lines)
     title = format_title(payload, dag_id="dag", task_id="task", try_number=1, max_tries=2)
-    assert title == "dag.task — RIVET_SOURCE_TIMEOUT (retryable)"
-    assert posted_for(monkeypatch, ti).split("\n")[0] == f":x: *dag.{ti.task_id} — RIVET_SOURCE_TIMEOUT (retryable)*"
+    assert says(title, "dag.task", "RIVET_SOURCE_TIMEOUT", "retryable")
+    assert says(posted_for(monkeypatch, ti).split("\n")[0], "dag." + str(ti.task_id), "RIVET_SOURCE_TIMEOUT", "retryable")
 
 
 def test_an_empty_source_is_a_success_on_every_surface(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:

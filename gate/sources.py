@@ -24,7 +24,7 @@ from typing import Any
 import duckdb
 import yaml
 
-from . import cycle_effect, dagspec, warehouse
+from . import cycle_effect, dagspec, oracle, warehouse
 from .stand import COMPOSE_STATE_ROLE, METASTORE_DB, sh, state_conn_id, state_db
 
 #: A bucket the gate made for one config of a stack and engine: `rivet-afgate-<tag>-<stack>-<engine>-<batch|cdc>`, or
@@ -825,9 +825,7 @@ class SourceLeg:
             con.execute(f"ATTACH '{dsn}' AS src (TYPE {self.engine.duck_type}, READ_ONLY)")
             out = {}
             for table, cols in self.engine.tables.items():
-                cur = con.execute(f"SELECT {', '.join([*cols, *(added or {}).get(table, [])])} FROM src.{table}")
-                names = [d[0] for d in cur.description]
-                out[table] = [dict(zip(names, row, strict=True)) for row in cur.fetchall()]
+                out[table] = oracle.table_rows(con, f"src.{table}", [*cols, *(added or {}).get(table, [])])
             return out
         finally:
             con.close()
@@ -1479,14 +1477,8 @@ def flip(root: Path) -> str:
 
 def run_after_flip(state: str | None, tasks: dict[str, dict[str, Any]], payload: dict[str, Any] | None, events: int) -> list[str]:
     """The stream's first run after the flip succeeded, every task of it too, and its run moved the changes made."""
-    problems = [] if state == "success" else [f"run {state}"]
-    bad = {t: i.get("state") for t, i in tasks.items() if i.get("state") not in ("success", "skipped")}
-    if bad or not tasks:
-        problems.append(f"tasks {bad or 'none'}")
-    error = (payload or {}).get("error") or {}
-    if error:
-        problems.append(f"rivet stopped [{error.get('code')}] exit {(payload or {}).get('exit_status')}")
-    elif payload is not None and unit_rows(payload) != events:
+    problems = oracle.run_problems(state, tasks, payload)
+    if payload is not None and not payload.get("error") and unit_rows(payload) != events:
         problems.append(f"the run moved {unit_rows(payload)} row(s), the source changed {events}")
     return problems
 
