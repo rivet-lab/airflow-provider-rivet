@@ -75,8 +75,22 @@ jobs:
             .venv
           key: mutation-${{ runner.os }}-${{ hashFiles('uv.lock', '.python-version') }}-${{ env.MUTMUT }}
       - run: uv sync --locked
+      - name: The mutants this pull request's earlier runs killed
+        uses: actions/cache/restore@v4
+        with:
+          path: .mutants-cache
+          key: mutants-pr${{ github.event.number }}-s${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: mutants-pr${{ github.event.number }}-s${{ matrix.shard }}-
       - name: Every mutant on a line this pull request changed is killed
+        env:
+          MUTANTS_CACHE: .mutants-cache/shard-${{ matrix.shard }}.json.gz
         run: uv run --with "$MUTMUT" python dev/mutants_gate.py pr "origin/${{ github.base_ref }}" --shard ${{ matrix.shard }}
+      - name: Keep the killed mutants for the next run
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .mutants-cache
+          key: mutants-pr${{ github.event.number }}-s${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   verdict:
     name: Mutation verdict
