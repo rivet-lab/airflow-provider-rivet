@@ -125,8 +125,9 @@ rivet binary; its release tags will use the prefix `airflow-v`.
   stderr lines into the task log as they come; DAGs built from the file set it (`stream_stderr: false` in the file).
 - `preflight` before `init` of a CDC source runs `rivet init --discover` with init's table arguments and WARNs of each
   table rivet would page that the first run reads in one `SELECT` (a one-table source), with the fix: a paged
-  `backfill: auto` recipe (`chunk_by_key`, `parallel`) in place of `initial: snapshot` (rivet-lab/rivet#878). The bucket and dataset checks write only before `init`, to the places
-  `init_args` name.
+  `backfill: auto` recipe (`chunk_by_key`, `parallel`) in place of `initial: snapshot` (rivet-lab/rivet#878). The bucket and dataset checks write to the places `init_args` name
+  before `init`, and to the bucket, prefix and dataset the config names once it exists, until its stream has a checkpoint (`.preflight-staging.json` in the
+  state folder records a passed place).
   The state TLS check counts a host as local as rivet does: `localhost`, any loopback address (`127.0.0.0/8`, `::1`,
   `[::1]`), a socket path, and every host of a comma list.
 - Docs: the bucket and the dataset are not created for you; running on Docker Compose (host and container paths, two

@@ -85,14 +85,18 @@ def no_source_entry(name: str) -> list[Check]:
     return [Check("source", SKIP, f"env_from_connections names no `{name or 'source'}` entry, so the source was not reached")]
 
 
-def staging_checks(init_args: Sequence[str], env: Mapping[str, str]) -> list[Check]:
-    """Before `init`: write to the bucket and dataset `init_args` name, as the first run will."""
+def init_place(init_args: Sequence[str]) -> dict[str, str]:
+    """The bucket, project and dataset `init_args` name."""
     flags = {"--gcs-bucket": "bucket", "--bigquery-project": "project", "--bigquery-dataset": "dataset"}
-    place = {key: value_of(init_args, flag) or "" for flag, key in flags.items()}
-    if not place["bucket"]:
-        return [Check("bucket", SKIP, "init_args name no GCS bucket")]
+    return {key: value_of(init_args, flag) or "" for flag, key in flags.items()}
+
+
+def staging_checks(place: Mapping[str, str], env: Mapping[str, str]) -> list[Check]:
+    """Write to the bucket and dataset the first run will."""
+    if not place.get("bucket"):
+        return [Check("bucket", SKIP, "no GCS bucket is named")]
     key_file = env.get("GOOGLE_APPLICATION_CREDENTIALS")
-    out, location = checks.gcs(place["bucket"], "", key_file=key_file)
+    out, location = checks.gcs(place["bucket"], place.get("prefix", ""), key_file=key_file)
     if place["project"] and place["dataset"]:
         out += checks.bigquery(place["project"], place["dataset"], location, key_file=key_file)
     return out

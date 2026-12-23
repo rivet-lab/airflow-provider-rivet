@@ -930,7 +930,7 @@ def staging_calls(monkeypatch: pytest.MonkeyPatch, status: str = PASS) -> list[t
 
 def test_preflight_writes_to_the_bucket_and_dataset_only_before_init(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = staging_calls(monkeypatch)
-    assert "SKIP bucket: init_args name no GCS bucket" in preflight(init, monkeypatch)["checks"]
+    assert "SKIP bucket: no GCS bucket is named" in preflight(init, monkeypatch)["checks"]
     args = ["--gcs-bucket", "b", "--bigquery-project", "p", "--bigquery-dataset", "d"]
     probed = preflight(init, monkeypatch, init_args=args, env={"GOOGLE_APPLICATION_CREDENTIALS": "/k.json"})["checks"]
     assert {"PASS gcs gs://b/: probed", "PASS bigquery p.d: probed"} <= set(probed)
@@ -938,7 +938,51 @@ def test_preflight_writes_to_the_bucket_and_dataset_only_before_init(init: Init,
     init.run(init_args=args)
     out = preflight(init, monkeypatch, init_args=args)
     assert calls == [("gcs", "b", "", "/k.json"), ("bigquery", "p", "d", "US", "/k.json")]
-    assert "SKIP bucket and dataset: the config exists; the preflight before `init` wrote to them" in out["checks"]
+    assert "SKIP bucket: no GCS bucket is named" in out["checks"]
+
+
+STAGED = CDC_CONFIG.format(env="RIVET_SOURCE_URL").replace(
+    "  - name: shop_cdc\n", "  - name: shop_cdc\n    destination: {type: gcs, bucket: b, prefix: shop/cdc/}\n"
+)
+
+
+def test_a_config_that_exists_has_the_bucket_and_dataset_it_names_written_to_once_before_its_stream_starts(
+    init: Init, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = staging_calls(monkeypatch)
+    init.config.parent.mkdir(parents=True)
+    init.config.write_text(STAGED)
+    (init.tmp / "state" / "shop").mkdir(parents=True)
+    out = preflight(init, monkeypatch, env={"GOOGLE_APPLICATION_CREDENTIALS": "/k.json"})
+    assert {"PASS gcs gs://b/shop/cdc/: probed", "PASS bigquery p.shop: probed"} <= set(out["checks"])
+    assert calls == [("gcs", "b", "shop/cdc/", "/k.json"), ("bigquery", "p", "shop", "US", "/k.json")]
+    again = preflight(init, monkeypatch, env={"GOOGLE_APPLICATION_CREDENTIALS": "/k.json"})
+    assert len(calls) == 2 and any(c.startswith("SKIP bucket and dataset") for c in again["checks"])
+    init.config.write_text(STAGED.replace("project: p", "project: other"))
+    preflight(init, monkeypatch)
+    assert calls[-1][:3] == ("bigquery", "other", "shop") and len(calls) == 4
+
+
+def test_a_config_whose_stream_has_a_checkpoint_is_not_written_to_again(init: Init, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = staging_calls(monkeypatch)
+    init.config.parent.mkdir(parents=True)
+    init.config.write_text(STAGED)
+    checkpoint = init.tmp / "state" / "shop" / "cdc" / "shop_cdc.ckpt"
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.write_text("pos")
+    out = preflight(init, monkeypatch)
+    assert calls == [] and any(c.startswith("SKIP bucket and dataset") for c in out["checks"])
+
+
+def test_a_bucket_of_the_config_that_cannot_be_written_stops_the_run_before_it_starts(
+    init: Init, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staging_calls(monkeypatch, status=FAIL)
+    init.config.parent.mkdir(parents=True)
+    init.config.write_text(STAGED)
+    refused = preflight(init, monkeypatch)
+    assert isinstance(refused, AirflowFailException) and "gcs gs://b/shop/cdc/" in str(refused)
+    assert not (init.tmp / "state" / "shop" / ".preflight-staging.json").exists()
 
 
 def levels_of(line: str, captured: Any, records: list[logging.LogRecord]) -> set[str]:

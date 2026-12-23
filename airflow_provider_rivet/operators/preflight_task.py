@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -12,7 +14,7 @@ from ..checks import FAIL, PASS, SKIP, WARN, Check
 from ..connections import (
     database_ref,
 )
-from ..exports import checkpoints, entries_of, mode_of, name_of
+from ..exports import checkpoints, entries_of, mode_of, name_of, staging_of
 from ..fsutil import path_exists
 from ..invocation import (
     spawn,
@@ -27,12 +29,16 @@ from .preflight_logic import (
     check_verdict,
     drift_check,
     folder_checks,
+    init_place,
     no_source_entry,
     source_checks,
     source_name,
     staging_checks,
 )
 from .source import InitFailed, SourceTask, source_refusal
+
+
+STAGING_CHECKED = ".preflight-staging.json"
 
 
 class RivetPreflightOperator(SourceTask):
@@ -94,10 +100,10 @@ class RivetPreflightOperator(SourceTask):
         unmarked = any(mode_of(e) == "cdc" and name_of(e) not in marks for e in entries_of(doc))
         started = unmarked or any(path_exists(path) for path in marks.values())
         if doc:
-            out.append(Check("bucket and dataset", SKIP, "the config exists; the preflight before `init` wrote to them"))
+            out += self._staging(doc, env, state_dir)
             out.append(self._drift(doc, started))
         else:
-            out += self._staging(env)
+            out += staging_checks(init_place(self.init_args), env)
         if doc and binary:
             out.append(self._rivet_check(binary, env, state_dir))
         return out
@@ -118,9 +124,19 @@ class RivetPreflightOperator(SourceTask):
             return no_source_entry(name)
         return source_checks(self._database(ref), ref["conn_id"], doc, self.init_args)
 
-    def _staging(self, env: Mapping[str, str]) -> list[Check]:
-        """Before `init`: write to the bucket and dataset `init_args` name, as the first run will."""
-        return staging_checks(self.init_args, env)
+    def _staging(self, doc: Mapping[str, Any], env: Mapping[str, str], state_dir: Path) -> list[Check]:
+        """The bucket and dataset the existing config names, written to once per place until its stream has a checkpoint."""
+        if any(path_exists(path) for path in checkpoints(doc, state_dir).values()):
+            return [Check("bucket and dataset", SKIP, "the stream has a checkpoint, so its first run reached them")]
+        place = staging_of(doc)
+        mark = state_dir / STAGING_CHECKED
+        if mark.is_file() and json_of(mark.read_bytes()) == place:
+            return [Check("bucket and dataset", SKIP, f"an earlier preflight wrote to this place; {mark} records it")]
+        out = staging_checks(place, env)
+        if state_dir.is_dir() and all(c.status in (PASS, WARN) for c in out):
+            mark.write_text(json.dumps(place))
+            os.chmod(mark, 0o664)
+        return out
 
     def _baseline(self, binary: str, env: Mapping[str, str], state_dir: Path) -> Check:
         """Before `init`: how the first run reads each baseline of the tables `rivet init --discover` finds."""
