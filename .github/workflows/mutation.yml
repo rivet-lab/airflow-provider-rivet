@@ -30,16 +30,48 @@ jobs:
     if: github.event_name == 'pull_request' && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     outputs:
-      mode: ${{ steps.mode.outputs.mode }}
+      mode: ${{ steps.plan.outputs.mode || steps.quick.outputs.mode }}
+      mutants: ${{ steps.plan.outputs.mutants || '0' }}
+      shards: ${{ steps.plan.outputs.shards || '[]' }}
+      count: ${{ steps.plan.outputs.count || '0' }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - id: mode
+      - id: quick
         run: echo "mode=$(python3 dev/mutants_gate.py mode "origin/${{ github.base_ref }}")" >> "$GITHUB_OUTPUT"
+      - if: steps.quick.outputs.mode == 'targeted'
+        uses: actions/checkout@v7
+        with:
+          repository: rivet-lab/rivet
+          path: rivet
+          sparse-checkout: |
+            tests/fixtures/scheduler
+            src/config
+            src/cli
+      - name: Pin rivet to RIVET_CONTRACT_REF
+        if: steps.quick.outputs.mode == 'targeted'
+        run: git -C rivet fetch --depth 1 origin "$(cat RIVET_CONTRACT_REF)" && git -C rivet checkout --quiet FETCH_HEAD
+      - if: steps.quick.outputs.mode == 'targeted'
+        uses: taiki-e/install-action@v2.87.22
+        with:
+          tool: uv
+      - if: steps.quick.outputs.mode == 'targeted'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/uv
+            .venv
+          key: mutation-${{ runner.os }}-${{ hashFiles('uv.lock', '.python-version') }}-${{ env.MUTMUT }}
+      - if: steps.quick.outputs.mode == 'targeted'
+        run: uv sync --locked
+      - name: The mutants on the lines this pull request changed give the number of shards
+        id: plan
+        if: steps.quick.outputs.mode == 'targeted'
+        run: uv run --with "$MUTMUT" python dev/mutants_gate.py plan "origin/${{ github.base_ref }}" | tee -a "$GITHUB_OUTPUT"
 
   changed:
-    name: Mutants of the touched functions (shard ${{ matrix.shard }})
+    name: Mutants of the touched functions (shard ${{ matrix.shard }} of ${{ needs.plan.outputs.count }})
     needs: plan
     if: needs.plan.outputs.mode == 'targeted'
     runs-on: ubuntu-latest
@@ -50,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        shard: ${{ fromJSON(needs.plan.outputs.shards == '[]' && '[0]' || needs.plan.outputs.shards) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -79,18 +111,19 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .mutants-cache
-          key: mutants-pr${{ github.event.number }}-s${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: mutants-pr${{ github.event.number }}-s${{ matrix.shard }}-
+          key: mutants-pr${{ github.event.number }}-k${{ needs.plan.outputs.count }}-s${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: mutants-pr${{ github.event.number }}-k${{ needs.plan.outputs.count }}-s${{ matrix.shard }}-
       - name: Every mutant on a line this pull request changed is killed
         env:
           MUTANTS_CACHE: .mutants-cache/shard-${{ matrix.shard }}.json.gz
-        run: uv run --with "$MUTMUT" python dev/mutants_gate.py pr "origin/${{ github.base_ref }}" --shard ${{ matrix.shard }}
+          PLAN_MUTANTS: ${{ needs.plan.outputs.mutants }}
+        run: uv run --with "$MUTMUT" python dev/mutants_gate.py pr "origin/${{ github.base_ref }}" --shard ${{ matrix.shard }} --of ${{ needs.plan.outputs.count }}
       - name: Keep the killed mutants for the next run
         if: always()
         uses: actions/cache/save@v4
         with:
           path: .mutants-cache
-          key: mutants-pr${{ github.event.number }}-s${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: mutants-pr${{ github.event.number }}-k${{ needs.plan.outputs.count }}-s${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   verdict:
     name: Mutation verdict
@@ -105,11 +138,14 @@ jobs:
           PLAN: ${{ needs.plan.result }}
           MODE: ${{ needs.plan.outputs.mode }}
           CHANGED: ${{ needs.changed.result }}
+          COUNT: ${{ needs.plan.outputs.count }}
         run: |
           [ "$EVENT" = "pull_request" ] || exit 0
           [ "$PLAN" = "success" ] || { echo "the plan did not run: $PLAN (a draft pull request has no mutation run)"; exit 1; }
           case "$MODE" in
-            targeted) [ "$CHANGED" = "success" ] || { echo "the mutants of the touched functions: $CHANGED"; exit 1; } ;;
+            targeted)
+              [ "${COUNT:-0}" -ge 1 ] || { echo "the plan found mutants but no shard to run them"; exit 1; }
+              [ "$CHANGED" = "success" ] || { echo "the mutants of the touched functions: $CHANGED"; exit 1; } ;;
             none) [ "$CHANGED" = "skipped" ] || { echo "no function was touched, yet the shards ended $CHANGED"; exit 1; } ;;
             *) echo "unknown mode: $MODE"; exit 1 ;;
           esac

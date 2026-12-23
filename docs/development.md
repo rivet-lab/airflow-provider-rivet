@@ -90,8 +90,12 @@ those files (a service, the clock, the environment) can change its verdict witho
 on demand (`workflow_dispatch`) stays the check, and deleting the pull request's caches (`gh cache delete`) forces a
 full run of the next push.
 
-There is no full run on push to main and no nightly run. Every run is split into ten shards (the mutants
-whose number ends in 0 … 9). At most five shards run at a time across all pull requests and full runs, so that they
+There is no full run on push to main and no nightly run. The full run is split into ten shards (the mutants
+whose number ends in 0 … 9). A pull request gets one shard for every fifteen mutants on the lines it changed, at least one and
+at most ten (the `What this pull request runs` job counts them; the mutants whose number leaves the remainder `I` when divided by the number of
+shards `K` go to shard `I`), so a small change is checked in one wave of runners. The count is of the mutants before the cache, so it does not
+change from one push to the next and the cache (kept per pull request, shard count and shard) stays readable; a shard whose mutants
+are all kept from the cache runs no test. `Mutation verdict` is red when the plan, a shard or its start fails. At most five shards run at a time across all pull requests and full runs, so that they
 leave runners to other jobs: each shard waits for one of five concurrency groups (`mutation-slot-0` … `4`), and
 `queue: max` keeps up to 100 waiting shards per group instead of cancelling them.
 Each shard prints `shard N: M of TOTAL mutants`, its progress as `shard N: done/M` and

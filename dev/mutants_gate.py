@@ -6,7 +6,8 @@
     python dev/mutants_gate.py full                  # run every mutant; fail when more survive than `.mutmut-ratchet`
     python dev/mutants_gate.py full OUT --shard D    # one of ten shards (mutant numbers ending in D); survivors to OUT
     python dev/mutants_gate.py ratchet DIR           # the ten shard files under DIR, judged against the ratchet
-    python dev/mutants_gate.py pr [BASE] --shard D   # the PR gate, one shard
+    python dev/mutants_gate.py pr [BASE] --shard I --of K  # the PR gate, one of K shards (mutant numbers N with N % K == I)
+    python dev/mutants_gate.py plan [BASE]           # what a PR runs: `mode=`, `mutants=`, `shards=` lines for GITHUB_OUTPUT
 
 CI runs the shards in parallel: a mutant of a function every test passes through (`Session.step`) runs the whole
 suite when it survives, so one runner would need most of a day for the package.
@@ -139,8 +140,6 @@ def changed_globs(base: str) -> list[str]:
     return [glob for glob, moved in touched_functions(base) if not moved]
 
 
-MEASURE_ONLY = f"{PACKAGE}.measure_only.x_none__mutmut_0"
-SPINNER = tuple("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
 PROGRESS = re.compile(r"(\d+)/(\d+)(?=\s)")
 
 
@@ -322,26 +321,26 @@ def on_changed_lines(globs: list[str], changed: dict[str, set[int]]) -> list[str
     )
 
 
-def of_shard(names: list[str], shard: int | None) -> list[str]:
-    """The mutants whose number ends in the shard's digit."""
-    return names if shard is None else [n for n in names if n.rpartition("__mutmut_")[2].endswith(str(shard))]
+PER_SHARD = 15
+SHARDS = 10
+
+
+def shard_count(mutants: int) -> int:
+    """How many shards a pull request's mutants get: about `PER_SHARD` each, at least one, at most `SHARDS`."""
+    return min(SHARDS, max(1, -(-mutants // PER_SHARD)))
+
+
+def of_shard(names: list[str], shard: int | None, of: int = SHARDS) -> list[str]:
+    """The mutants whose number leaves the remainder `shard` when divided by `of` (the number's last digit for ten)."""
+    return names if shard is None else [n for n in names if int(n.rpartition("__mutmut_")[2]) % of == shard]
 
 
 def covering_tests(names: list[str]) -> dict[str, set[str]] | None:
-    """{mutmut's function name: the tests that run it} for the functions of the mutants, as mutmut measures them: `mutmut run`
-    measures the tests and writes `mutants/mutmut-stats.json` before it looks for the mutants it was asked for, so a name no
-    mutant has measures and runs nothing, and the run of the mutants then reuses the measure (`mutmut print-time-estimates`
-    measures in a tree where no test reaches a mutated function). `None` when it fails."""
-    done = subprocess.run([*MUTMUT, "run", MEASURE_ONLY], cwd=ROOT, env=mutmut_env(), capture_output=True, text=True)
+    """{mutmut's function name: the tests that run it} for the functions of the mutants, as `mutmut run` measured them and
+    wrote them to `mutants/mutmut-stats.json` before it ran its first mutant. `None` when there is no such file."""
     stats = ROOT / "mutants" / "mutmut-stats.json"
     if not stats.is_file():
-        tail = [
-            line for line in (done.stdout + done.stderr).splitlines() if line.strip() and not line.lstrip().startswith(SPINNER)
-        ]
-        print(
-            f"mutation gate: cache: no test measure after mutmut run (exit {done.returncode}):\n" + "\n".join(tail[-25:]),
-            flush=True,
-        )
+        print("mutation gate: cache: mutmut left no test measure, the kills of this run are not kept", flush=True)
         return None
     by_function = json.loads(stats.read_text())["tests_by_mangled_function_name"]
     wanted = {n.rpartition("__mutmut_")[0] for n in names}
@@ -369,19 +368,15 @@ def versions() -> dict[str, str]:
 
 
 def reuse(names: list[str], file: Path | None) -> tuple[list[str], list[str], dict | None]:
-    """(the mutants a previous run of this pull request killed and nothing since has put back in doubt, those to run, what to
-    save); prints how many of each and why the others run again. Without a cache file, or when the tests cannot be measured,
-    every mutant runs."""
+    """(the mutants a previous run of this pull request killed and nothing since has put back in doubt, those to run, what
+    the cache is judged against and saved from); prints how many of each and why the others run again. Without a cache
+    file every mutant runs. No test is run for this: the judgment rests on what the cache recorded."""
     if file is None:
         return [], names, None
     cache, why = kept.load(file)
-    covering = covering_tests(names)
-    if covering is None:
-        print("mutation gate: cache: the tests could not be measured, every mutant runs", flush=True)
-        return [], names, None
     env = kept.environment(ROOT, PACKAGE, versions())
     differ = sorted(k for k in env.keys() | cache["environment"].keys() if env.get(k) != cache["environment"].get(k))
-    now = now_of(names, covering, cache)
+    now = now_of(names, {}, cache)
     reused, rerun, reasons = kept.split(names, cache, now, not differ)
     note = why or (f"the environment changed ({', '.join(differ)})" if differ else "")
     print(
@@ -391,10 +386,20 @@ def reuse(names: list[str], file: Path | None) -> tuple[list[str], list[str], di
     )
     for reason, count in sorted(reasons.items(), key=lambda item: -item[1]):
         print(f"mutation gate: cache:   {count} run again: {reason}", flush=True)
-    return reused, rerun, {"now": now, "covering": covering, "env": env}
+    return reused, rerun, {"names": names, "cache": cache, "env": env}
 
 
-def gate_pr(base: str, shard: int | None) -> int:
+def keep(file: Path, snapshot: dict, reused: list[str], killed: list[str]) -> None:
+    """Save the cache of this run: the kills that stood, and those of this run with the tests `mutmut run` measured."""
+    measured = covering_tests(killed) if killed else {}
+    now = now_of(snapshot["names"], measured or {}, snapshot["cache"])
+    kept.save(
+        file,
+        kept.remember(killed if measured is not None else [], now, measured or {}, snapshot["env"], snapshot["cache"], reused),
+    )
+
+
+def gate_pr(base: str, shard: int | None, of: int = SHARDS) -> int:
     """Run the mutants on the lines the diff changes (not those of a function it only moved); fail on any not killed:
     new or changed code ships with the tests that kill it. A mutant elsewhere in a touched function was there before the
     pull request, and is not run."""
@@ -405,17 +410,21 @@ def gate_pr(base: str, shard: int | None) -> int:
     generate_mutants()
     changed = changed_lines(base)
     every = on_changed_lines(globs, changed)
-    names = of_shard(every, shard)
+    planned = os.environ.get("PLAN_MUTANTS")
+    if planned is not None and int(planned) != len(every):
+        print(f"mutation gate: the plan counted {planned} mutants and this shard {len(every)}: they ran different code")
+        return 1
+    names = of_shard(every, shard, of)
     print(
         f"mutation gate: {len(matching(statuses(), globs))} mutants in {len(globs)} touched functions, {len(every)} on changed lines"
-        f"{'' if shard is None else f', {len(names)} in shard {shard}'}",
+        f"{'' if shard is None else f', {len(names)} in shard {shard} of {of}'}",
         flush=True,
     )
     if not names:
         print("mutation gate: no mutant on a changed line in this shard")
         return 0
     print("mutation gate: functions to mutate:\n  " + "\n  ".join(globs), flush=True)
-    label = "PR" if shard is None else f"shard {shard}"
+    label = "PR" if shard is None else f"shard {shard} of {of}"
     cache_file = Path(path) if (path := os.environ.get("MUTANTS_CACHE")) else None
     reused, to_run, snapshot = reuse(names, cache_file)
     left: dict[str, str] = {}
@@ -429,8 +438,7 @@ def gate_pr(base: str, shard: int | None) -> int:
             return 1
         left, _, _ = tally(to_run, label)
     if snapshot is not None and cache_file is not None:
-        killed = sorted(reused + [n for n in to_run if n not in left])
-        kept.save(cache_file, kept.remember(killed, snapshot["now"], snapshot["covering"], snapshot["env"]))
+        keep(cache_file, snapshot, reused, sorted(n for n in to_run if n not in left))
     where = {name: mutated_line(name) for name in left}
     red = sorted(n for n, at in where.items() if at is None or at[1] in changed.get(at[0], set()))
     if red:
@@ -533,12 +541,27 @@ def gate_ratchet(folder: Path) -> int:
     return judge(left)
 
 
+def plan(base: str) -> tuple[str, int]:
+    """(`targeted` or `none`, the mutants of the touched functions on changed lines): what a pull request runs. A pull request
+    with no function to mutate, or none with a mutant on a changed line, runs no shard."""
+    if mode(base)[0] == "none" or not (globs := changed_globs(base)):
+        return "none", 0
+    generate_mutants()
+    count = len(on_changed_lines(globs, changed_lines(base)))
+    return ("targeted", count) if count else ("none", 0)
+
+
 def main(argv: list[str]) -> int:
-    shard = None
+    shard, of = None, SHARDS
+    if "--of" in argv:
+        i = argv.index("--of")
+        of = int(argv[i + 1])
+        assert 1 <= of <= SHARDS, f"a pull request has 1-{SHARDS} shards"
+        argv = argv[:i] + argv[i + 2 :]
     if "--shard" in argv:
         i = argv.index("--shard")
         shard = int(argv[i + 1])
-        assert 0 <= shard <= 9, "a shard is the last digit of the mutant number, 0-9"
+        assert 0 <= shard < of, f"a shard is the remainder of the mutant number by {of}"
         argv = argv[:i] + argv[i + 2 :]
     mode = argv[0] if argv else ""
     if mode == "mode":
@@ -546,11 +569,16 @@ def main(argv: list[str]) -> int:
         print("\n".join(f"mutation gate: {w}" for w in why), file=sys.stderr)
         print(verdict)
         return 0
+    if mode == "plan":
+        verdict, mutants = plan(argv[1] if len(argv) > 1 else "origin/main")
+        shards = list(range(shard_count(mutants))) if mutants else []
+        print(f"mode={verdict}\nmutants={mutants}\nshards={json.dumps(shards)}\ncount={len(shards)}")
+        return 0
     if mode == "changed":
         print("\n".join(changed_globs(argv[1] if len(argv) > 1 else "origin/main")))
         return 0
     if mode == "pr":
-        return gate_pr(argv[1] if len(argv) > 1 else "origin/main", shard)
+        return gate_pr(argv[1] if len(argv) > 1 else "origin/main", shard, of)
     if mode == "full":
         return gate_full(shard, Path(argv[1]) if len(argv) > 1 else None)
     if mode == "ratchet":
