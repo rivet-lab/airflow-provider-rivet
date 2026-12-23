@@ -15,6 +15,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from .chunks import chunk_text
 from .events import Event
 from .preflight import SETUP_GUIDE
 from .result import BUSY, BUSY_CODES, REFUSED, STOPPED, SUBCOMMAND
@@ -356,6 +357,7 @@ class TaskLog:
             f"{_size(int(record.get('stderr_bytes') or 0))}, last written {_duration(record.get('idle') or 0.0)} ago"
         )
         step = self.steps[-1] if self.steps else {}
+        text += chunk_text(record.get("chunks"), step, self.command == "cdc_run")
         if step.get("hinted") or not record.get("stderr_path"):
             return text
         step["hinted"] = True

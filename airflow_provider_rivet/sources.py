@@ -20,6 +20,7 @@ from . import _yaml
 from .engine_names import BIGQUERY
 from .exports import entries_of, lists_tables, load_tables, mode_of, name_of, tables_or_name
 from .preflight import PreflightRefusal, read_config
+from .sources_origin import SETTING_FLAGS, origins_of
 from .sources_schema import KEY_MARK, placeholders, position, schema_errors, where
 
 FROM_CONNECTION = "connection"
@@ -40,16 +41,7 @@ SHELL_LINE = re.compile(
 )
 HEREDOC = re.compile(r"<<-?\s*['\"]?[A-Za-z_]+['\"]?\s*$")
 ALIAS_START = re.compile(r"(?:^|[\[,]|:\s|-\s)\s*(\*[^\s,\]}#]*)")
-INIT_FLAGS = {
-    "include": "--include",
-    "exclude": "--exclude",
-    "schema": "--schema",
-    "tls": "--tls",
-    "tls_ca": "--tls-ca",
-    "gcs_bucket": "--gcs-bucket",
-    "bigquery_project": "--bigquery-project",
-    "bigquery_dataset": "--bigquery-dataset",
-}
+INIT_FLAGS = {"include": "--include", "exclude": "--exclude", **SETTING_FLAGS}
 
 
 class SourcesFileError(ValueError):
@@ -58,11 +50,11 @@ class SourcesFileError(ValueError):
 
 @dataclass(frozen=True)
 class Source:
-    """One source of the file: its name and its settings, the template's under the defaults under its own, `{name}`
-    replaced."""
+    """One source: its settings (the template's under `defaults` under its own, `{name}` replaced) and where each came from."""
 
     name: str
     settings: Mapping[str, Any]
+    origins: Mapping[str, str] = field(default_factory=dict, compare=False)
 
     def init_args(self) -> list[str]:
         """The `rivet init` arguments its settings make, then its own `init_args`; include and exclude are left to the
@@ -299,8 +291,7 @@ def read_sources_file(path: str | Path) -> SourcesFile:
         line, column = position(marks.get(("template",)))
         errors.append(f"{where(path, line, column)}: template `{template}` is not a source of this file ({', '.join(names)})")
     sources: dict[str, Source] = {}
-    base = path.parent
-    config_dir = base / (doc.get("config_dir") or "rivet")
+    config_dir = path.parent / (doc.get("config_dir") or "rivet")
     template_layer: dict[str, Any] = {}  # pragma: no mutate - a source's layers read None as empty
     template_missing = None
     if template in names:
@@ -316,7 +307,7 @@ def read_sources_file(path: str | Path) -> SourcesFile:
         settings = _merged([inherited, doc.get("defaults"), doc["sources"][name]], name)
         line, column = position(marks.get(("sources", name)))
         errors += _source_errors(path, name, settings, line, column)
-        sources[name] = Source(name, settings)
+        sources[name] = Source(name, settings, origins_of(doc["sources"][name], doc.get("defaults"), inherited, template))
     if errors:
         raise SourcesFileError("\n".join(errors))
     return SourcesFile(
