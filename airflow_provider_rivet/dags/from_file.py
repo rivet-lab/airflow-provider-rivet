@@ -62,6 +62,11 @@ def _source_dag(
             f"{spec.template_missing}: a source with no config yet takes its bucket, project and TLS mode from it; run "
             f"the DAG of `{spec.template}` first, or name them in `defaults`"
         )
+    if settings.get("bigquery_project") and not settings.get("bigquery_dataset") and not config_present(config):
+        raise ValueError(
+            f"source `{name}` sets bigquery_project but not bigquery_dataset, and has no config yet: `rivet init` needs both; "
+            "set bigquery_dataset"
+        )
     task_kwargs = dict(operator_kwargs or {})
     task_kwargs["stream_stderr"] = settings.get("stream_stderr", task_kwargs.get("stream_stderr", True))
     if settings.get("cloud_credentials") is not None:

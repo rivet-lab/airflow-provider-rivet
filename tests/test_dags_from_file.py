@@ -172,6 +172,17 @@ def test_a_source_with_no_config_waits_for_the_template_s_config(tmp_path: Path)
     assert "run" in built["rivet_billing_cdc"].task_ids and "config" in built["rivet_analytics_cdc"].task_ids
 
 
+def test_a_bigquery_project_without_a_dataset_is_refused_only_while_the_config_is_still_to_write(tmp_path: Path) -> None:
+    spec = SOURCES_FILE.replace('  bigquery_dataset: "rivet_{name}"\n', "  bigquery_project: p\n", 1)
+    folder = dags_folder(tmp_path, spec, shop="a")
+    dags = parse(folder)
+    refused = dags["rivet_billing_cdc"].get_task("config")
+    assert "billing" in refused.refusal and "bigquery_dataset" in refused.refusal
+    assert "run" in dags["rivet_shop_cdc"].task_ids and "config" not in dags["rivet_shop_cdc"].task_ids
+    with_dataset = dags_folder(tmp_path / "ok", spec.replace("bigquery_project: p", "bigquery_dataset: d"), shop="a")
+    assert "init" in parse(with_dataset)["rivet_billing_cdc"].task_ids
+
+
 def test_a_source_that_cannot_be_built_is_one_refused_task_and_the_others_build(tmp_path: Path) -> None:
     folder = dags_folder(tmp_path, shop="a", analytics="pageviews")
     (folder / "rivet" / "billing.yaml").mkdir()
