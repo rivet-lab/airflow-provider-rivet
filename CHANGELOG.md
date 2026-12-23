@@ -243,6 +243,7 @@ This section is release 0.4.0; its heading takes the version and the date when i
 
 ### Changed (internal)
 
+- Internal: throw-away check of the mutant cache, not to be merged.
 - Internal: `RivetTask` checks its arguments once in a frozen `TaskSettings`; `arch_guard` keeps the measured size of every function whose ruff size limit is switched off and fails on growth; more tests check names and values instead of whole sentences; no behaviour changes.
 - Internal: the architecture baseline shrinks (no `_private` name is shared between modules, no engine comparison is left outside the engine tables, `sources.py` is under 400 lines, no module imports a higher layer, the tests no longer pin whole sentences in 116 places); no behaviour changes.
 - Internal: `dev/arch_guard.py` and ruff's size limits (`noqa` on eleven old functions) hold the architecture rules in pre-commit and CI; no behaviour changes.
@@ -467,7 +468,6 @@ Against rivet 0.32.2 (the minimum) and the contract of ADR-0039 at rivet 0.32.2.
 
 ### Changed
 
-- Internal: throw-away check of the mutant cache, not to be merged.
 - `RivetInitOperator` (new in this release) takes only its own parameters: `config`, `state_dir`, `rivet_bin`, the
   environment parameters and `mode` / `source_env` / `init_args`; `build_source_dags` gives the run tasks the rest of
   `operator_kwargs` (#90).
