@@ -168,9 +168,7 @@ class RivetInitOperator(SourceTask):
         work = draft.parent
         init_args = [*self.init_args, *self._warehouse_login()]
         if line := settings_line(init_args, self.init_origins):
-            self.log.info(
-                "%s", line
-            )  # pragma: no mutate - info(line) is the same line: a logger formats no message given no args
+            self.log.info("%s", line)  # pragma: no mutate - info(line) is the same line
         self._rivet(binary, init_argv(self.mode, self.init_source_env, draft, init_args), env, work)
         self._rivet(binary, ["check", "--config", str(draft)], env, work)
         doc = read_config(str(draft))

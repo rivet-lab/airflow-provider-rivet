@@ -339,3 +339,7 @@ def test_a_heartbeat_gives_the_checkpoint_the_seconds_the_step_ran(
     monkeypatch.setattr(session, "ChunkWatch", spy)
     payload, _ = rig.run(rig.operator(RivetRunOperator, export="users", progress_every=0.5))
     assert payload["decision"] == "success" and elapsed and all(isinstance(e, float) and e > 0 for e in elapsed)
+
+
+def test_a_watch_notes_its_start_in_utc() -> None:
+    assert ChunkWatch(["c"], {}, "/").since.endswith("+00:00")
