@@ -20,6 +20,7 @@ from airflow_provider_rivet.sources import (
     _pasted,
     _quoted_at,
     drift,
+    flag_of,
     glob_matches,
     kept,
     read_sources_file,
@@ -554,3 +555,28 @@ def test_a_long_shell_line_is_quoted_up_to_sixty_characters() -> None:
 def test_only_the_part_after_the_first_underscore_is_a_hint() -> None:
     assert meant("q_r", ["p_q_r", "r_x"]) == "p_q_r"
     assert meant("r", ["p_q_r", "r_x"]) is None
+
+
+def test_a_file_that_cannot_be_read_or_is_not_utf8_or_has_a_yaml_error_with_no_place_names_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "sources.yaml"
+    path.mkdir()
+    with pytest.raises(SourcesFileError, match=re.escape(str(path))):
+        read_sources_file(path)
+    path.rmdir()
+    path.write_bytes(b"abc\xff")
+    with pytest.raises(SourcesFileError, match=r"UTF-8 at byte 3"):
+        read_sources_file(path)
+    path.write_text("sources: {}\n")
+
+    def broken(*_: object, **__: object) -> None:
+        raise yaml.YAMLError("odd")
+
+    monkeypatch.setattr(yaml, "compose", broken)
+    with pytest.raises(SourcesFileError, match=re.escape(f"{path}: not YAML")):
+        read_sources_file(path)
+
+
+def test_a_short_flag_with_its_value_attached_is_the_short_flag() -> None:
+    assert flag_of("-oX") == "-o" and flag_of("-o=X") == "-o" and flag_of("--out=x") == "--out"
