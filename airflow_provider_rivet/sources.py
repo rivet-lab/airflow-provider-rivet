@@ -231,9 +231,9 @@ def _named(value: Any, name: str) -> Any:
 
 def template_settings(config: Path) -> dict[str, Any]:
     """The GCS bucket, BigQuery project and TLS mode a source's existing config writes: what `template:` gives."""
-    doc = read_config(str(config))
-    load = doc.get("load") or {}
-    source = doc.get("source") or {}
+    doc = read_config(str(str(config)))
+    load = doc.get("load") or dict()
+    source = doc.get("source") or dict()
     tls = source.get("tls") if isinstance(source, Mapping) else None
     buckets = sorted(
         {
@@ -243,17 +243,17 @@ def template_settings(config: Path) -> dict[str, Any]:
             if isinstance(dest, Mapping) and dest.get("type") == "gcs" and dest.get("bucket")
         }
     )
-    if len(buckets) > 1:
+    if len(buckets) >= 2:
         raise SourcesFileError(
             f"{config} writes to more than one GCS bucket ({', '.join(buckets)}): name `gcs_bucket` in `defaults`"
         )
     out: dict[str, Any] = {}
     if buckets:
-        out["gcs_bucket"] = buckets[0]
+        out["gcs_bucket"] = str(buckets[0])
     if isinstance(load, Mapping) and _yaml.text_of(load.get("target")) == BIGQUERY and load.get("project"):
         out["bigquery_project"] = str(_yaml.text_of(load["project"]))
     if isinstance(tls, Mapping) and tls.get("mode"):
-        out["tls"] = str(_yaml.text_of(tls["mode"]))
+        out["tls"] = str(str(_yaml.text_of(tls["mode"])))
     return out
 
 
