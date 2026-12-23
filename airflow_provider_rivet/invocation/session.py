@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import _yaml
+from ..chunks import FILES_SEEN, ChunkWatch
 from ..events import Event
 from ..fsutil import open_private, write_atomic
 from ..locks import Stopped, query_files_lock
@@ -38,6 +39,7 @@ class Session:
         self.degraded: set[str] = set()
         self.read = Reading(self.degraded, pf.config, request.command)
         self.stderr_path: str | None = None
+        self.config_read: str | None = None
         self.locks = LockSet()
         dag, run = (path_name(part) for part in request.label[:2])
         task = hashed_name(request.label[2])
@@ -83,6 +85,11 @@ class Session:
         self.workspace.close(self.emit, self.req.log_keep)
 
     def config_for(self) -> str:
+        """The config path rivet reads (`self.config_read` keeps it for the chunk checkpoint reads of a running step)"""
+        self.config_read = self._config_for()
+        return self.config_read
+
+    def _config_for(self) -> str:
         """The config path rivet reads: the config itself, or a copy in the state directory. rivet resolves
         the config's relative paths (its SQLite state, a `cdc.checkpoint`, a `query_file`, a local destination) against
         the config's directory, so the copy puts all of them in the state directory (docs/state.md).
@@ -142,19 +149,42 @@ class Session:
         def line(raw: str) -> None:
             self.emit({"event": Event.STDERR, "step": name, "line": raw})
 
+        watch = self._watch(name)
+
         def beat(elapsed: float, size: int, idle: float) -> None:
-            self.emit(
-                {
-                    "event": Event.PROGRESS,
-                    "step": name,
-                    "elapsed": elapsed,
-                    "stderr_bytes": size,
-                    "idle": idle,
-                    "stderr_path": str(stderr_path),
-                }
-            )
+            record = {
+                "event": Event.PROGRESS,
+                "step": name,
+                "elapsed": elapsed,
+                "stderr_bytes": size,
+                "idle": idle,
+                "stderr_path": str(stderr_path),
+            }
+            chunks = watch.beat(elapsed) if watch else None
+            if chunks is not None:
+                record["chunks"] = chunks
+            self.emit(record)
 
         return Follower(stderr_path, line if self.req.stream_stderr else None, beat, self.req.progress_every)
+
+    def _watch(self, name: str) -> ChunkWatch | None:
+        """The reader of the export's chunk checkpoint for a `run` or `apply` step of one export, else `None`."""
+        if name not in ("run", "apply") or not self.req.export or self.config_read is None:
+            return None
+        argv = [self.pf.binary, "state", "chunks", "--config", self.config_read, "--export", self.req.export, "--json"]
+        files = [
+            self.pf.binary,
+            "state",
+            "files",
+            "--config",
+            self.config_read,
+            "--export",
+            self.req.export,
+            "--last",
+            str(FILES_SEEN),
+            "--json",
+        ]
+        return ChunkWatch(argv, self.req.env, self.req.cwd or str(Path(self.req.config).resolve().parent), files)
 
     def step_with_result(self, name: str, argv: list[str], result: Path) -> tuple[Step, ErrorObject | None, Any]:
         """Run a step asked to write `result`, classify its exit and read the file (removed by `close`)."""

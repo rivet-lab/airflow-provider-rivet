@@ -112,8 +112,7 @@
 
     const unpause = [
       `${exec} airflow dags list-import-errors        # expect: No data found`,
-      `${exec} airflow dags unpause rivet_${P}        # repeat until the next line shows is_paused False`,
-      `${exec} airflow dags list | grep rivet_${P}`,
+      `${exec} airflow dags list | grep rivet_${P}    # is_paused False: the stack creates DAGs unpaused, the first run starts by itself`,
     ].join('\n');
 
     const query = (t) => `SELECT count() FROM ${g('ch_db')}.${t}${cdc ? ' WHERE NOT __is_deleted' : ''}`;

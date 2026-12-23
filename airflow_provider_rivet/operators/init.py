@@ -23,7 +23,7 @@ from ..preflight import STATE_URL_ENV, PreflightRefusal, read_config, resolve_bi
 from ..result import error_text, redact
 from .base import get_connection
 from .config_files import config_present, make_shared_folder
-from .init_logic import clickhouse_login, export_line, exports_written, init_argv, shared_places
+from .init_logic import clickhouse_login, export_line, exports_written, init_argv, settings_line, shared_places
 from .source import InitFailed, SourceTask, check_writable, source_refusal
 
 
@@ -34,9 +34,18 @@ class RivetInitOperator(SourceTask):
     template_fields: Sequence[str] = ("config", "state_dir", "init_args")
     ui_color = "#f3e8fd"
 
-    def __init__(self, *, mode: str, source_env: str, init_args: Sequence[str] = (), **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *,
+        mode: str,
+        source_env: str,
+        init_args: Sequence[str] = (),
+        init_origins: Mapping[str, str] | None = None,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(mode=mode, source_env=source_env, init_args=init_args, **kwargs)
         self.init_source_env = source_env
+        self.init_origins = dict(init_origins or {})
 
     def _run_with_secrets(self, ti: Any, run_id: str, task_part: str, secrets: Path) -> dict[str, Any]:
         """Write the config, or report the one already there; `execute` gives the private folder for key files."""
@@ -158,6 +167,8 @@ class RivetInitOperator(SourceTask):
         """`rivet init` and `rivet check` into the draft, then the draft's copy at `target` unless one is there already."""
         work = draft.parent
         init_args = [*self.init_args, *self._warehouse_login()]
+        if line := settings_line(init_args, self.init_origins):
+            self.log.info("%s", line)  # pragma: no mutate - info(line) is the same line
         self._rivet(binary, init_argv(self.mode, self.init_source_env, draft, init_args), env, work)
         self._rivet(binary, ["check", "--config", str(draft)], env, work)
         doc = read_config(str(draft))
