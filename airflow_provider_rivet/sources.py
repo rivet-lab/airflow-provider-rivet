@@ -258,12 +258,16 @@ def template_settings(config: Path) -> dict[str, Any]:
 
 
 def _source_errors(path: Path, name: str, settings: Mapping[str, Any], line: int, column: int) -> list[str]:
-    """What a source's merged settings may not hold: an `init_args` flag a setting owns."""
+    """What a source's merged settings may not hold: an `init_args` flag a setting owns, a BigQuery project without a dataset."""
     place = where(path, line, column)
     owned = {INIT_FLAGS[k] for k in INIT_FLAGS if settings.get(k)}
     taken = sorted({flag_of(a) for a in settings.get("init_args") or () if flag_of(a) in owned})
     if taken:
         return [f"{place}: source `{name}`: init_args sets {', '.join(taken)}, which its settings already set; keep one"]
+    if settings.get("bigquery_project") and not settings.get("bigquery_dataset"):
+        return [
+            f"{place}: source `{name}`: bigquery_project is set but bigquery_dataset is not; `rivet init` needs both, set bigquery_dataset"
+        ]
     return []
 
 

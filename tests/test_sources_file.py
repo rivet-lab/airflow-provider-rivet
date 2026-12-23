@@ -106,11 +106,16 @@ def test_each_source_takes_the_template_under_the_defaults_under_its_own(tmp_pat
 def test_a_source_s_own_init_args_flag_wins_over_the_template_s_setting(tmp_path: Path) -> None:
     (tmp_path / "rivet").mkdir()
     (tmp_path / "rivet" / "shop.yaml").write_text(TEMPLATE_CONFIG)
-    text = HEAD + "template: shop\nsources:\n  shop:\n  b:\n    init_args: [--gcs-bucket, other]\n"
+    text = (
+        HEAD + "template: shop\ndefaults:\n  bigquery_dataset: d\nsources:\n  shop:\n  b:\n    init_args: [--gcs-bucket, other]\n"
+    )
     b = read_sources_file(write(tmp_path, text)).sources["b"]
     assert "gcs_bucket" not in b.settings and b.settings["bigquery_project"] == "my-project"
     assert b.init_args().count("--gcs-bucket") == 1 and "other" in b.init_args()
-    text = HEAD + "template: shop\ndefaults:\n  init_args: [--gcs-bucket, other]\nsources:\n  shop:\n  b: {}\n"
+    text = (
+        HEAD
+        + "template: shop\ndefaults:\n  bigquery_dataset: d\n  init_args: [--gcs-bucket, other]\nsources:\n  shop:\n  b: {}\n"
+    )
     assert "gcs_bucket" not in read_sources_file(write(tmp_path, text)).sources["b"].settings
 
 
@@ -594,3 +599,17 @@ def test_the_schema_is_read_as_utf8_whatever_the_locale_says(monkeypatch: pytest
     monkeypatch.setattr(Path, "read_text", spy)
     schema()
     assert read == ["utf-8"]
+
+
+def test_a_bigquery_project_without_a_dataset_is_refused_at_the_source(tmp_path: Path) -> None:
+    text = HEAD + "sources:\n  a:\n    bigquery_project: p\n"
+    message = refusal(tmp_path, text)
+    assert message.startswith("F:6:5: source `a`: bigquery_project")
+    assert "bigquery_dataset" in message
+
+
+def test_a_dataset_from_defaults_completes_a_bigquery_project(tmp_path: Path) -> None:
+    text = HEAD + "defaults:\n  bigquery_dataset: d\nsources:\n  a:\n    bigquery_project: p\n  b: {}\n"
+    path = tmp_path / "s.yaml"
+    path.write_text(text)
+    assert set(read_sources_file(path).sources) == {"a", "b"}
