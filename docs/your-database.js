@@ -1,8 +1,12 @@
-// Command builder for your-database.md: renders a form into #af-builder and substitutes {{TOKEN}} placeholders in
-// every code block on the page. Runs only on the mdBook site (GitHub strips <script>). Nothing leaves the browser and
-// nothing is stored; no secret is asked for: the generated commands read passwords with `read -rs` at run time.
-// Under node, `require('./your-database.js').tokens(values)` returns the substitutions for a set of form values.
+// Command builder for your-database.md. The page itself holds the commands of one worked example (EXAMPLE below), real
+// and readable on GitHub. On the mdBook site this script renders a form into #af-builder and rewrites every code block
+// that is a token of that example (and every <code data-af="TOKEN">) with the commands for the form's values. Runs only
+// on the site (GitHub strips <script>). Nothing leaves the browser and nothing is stored; no secret is asked for: the
+// generated commands read passwords with `read -rs` at run time.
+// Under node, `require('./your-database.js')` gives `tokens(values)` (the commands for a set of form values) and
+// `EXAMPLE` (the values the page's example was written with); tests/test_quickstart.py holds the page to them.
 (() => {
+  const EXAMPLE = { name: 'billing_batch', mode: 'batch', engine: 'postgres', db: 'billing', tables: 'orders customers' };
   const PORT = { mysql: '3306', postgres: '5432' };
   const CONN_TYPE = { mysql: 'mysql', postgres: 'postgres' };
 
@@ -138,25 +142,33 @@
         ] : []),
       ].join('\n');
 
+    const stack = [
+      'git clone --depth 1 https://github.com/rivet-lab/airflow-provider-rivet.git',
+      `cd airflow-provider-rivet/quickstart/airflow-${g('version')}`,
+      'docker compose up -d --build --wait      # then http://localhost:18080, airflow / airflow',
+      'DC="docker compose"                      # the commands below run `$DC exec …` in this folder, in bash',
+    ].join('\n');
+
     return {
-      FOLDER: `airflow-${g('version')}`, SVC: svc, P, DAG: `rivet_${P}`,
+      STACK: stack, CONFIG_PATH: `dags/rivet/${P}.yaml`, FOLDER: `airflow-${g('version')}`, SVC: svc, P, DAG: `rivet_${P}`,
       GRANTS: grants, CONN: conn, STATE: state, BUCKET: bucket, WAREHOUSE: warehouse, INIT: init,
       DAG_LINE: dagLine, UNPAUSE: unpause, CHECK: check,
     };
   }
 
-  if (typeof module !== 'undefined' && module.exports) {
-    const defaults = (values) => {
-      const g = (n) => {
-        if (values[n] !== undefined && values[n] !== '') return values[n];
-        for (const [, fields] of SPEC) {
-          for (const [f, , d] of fields) if (f === n) return Array.isArray(d) ? d[0] : (typeof d === 'function' ? d(g) : d);
-        }
-        return '';
-      };
-      return g;
+  const defaults = (values) => {
+    const g = (n) => {
+      if (values[n] !== undefined && values[n] !== '') return values[n];
+      for (const [, fields] of SPEC) {
+        for (const [f, , d] of fields) if (f === n) return Array.isArray(d) ? d[0] : (typeof d === 'function' ? d(g) : d);
+      }
+      return '';
     };
-    module.exports = { tokens: (values) => tokens(defaults(values)) };
+    return g;
+  };
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { tokens: (values) => tokens(defaults(values)), EXAMPLE };
     return;
   }
 
@@ -187,8 +199,11 @@
   const form = root.querySelector('form');
   const fields = SPEC.flatMap(([, f]) => f);
   const g = (n) => form.elements[n].value.trim() || form.elements[n].placeholder || '';
-  const blocks = [...document.querySelectorAll('main code')].filter((c) => c.textContent.includes('{{'));
-  const originals = blocks.map((c) => c.textContent);
+  const example = tokens(defaults(EXAMPLE));
+  const keyOfText = new Map(Object.entries(example).map(([k, v]) => [v.trim(), k]));
+  const targets = [...document.querySelectorAll('main code')]
+    .map((c) => [c, c.dataset.af || (c.parentElement.tagName === 'PRE' ? keyOfText.get(c.textContent.trim()) : undefined)])
+    .filter(([, k]) => k);
 
   function render() {
     for (let pass = 0; pass < 2; pass++) {  // a default may read another field's default (Connection id <- Database)
@@ -200,8 +215,8 @@
       label.hidden = !Object.entries(JSON.parse(label.dataset.show)).every(([k, vs]) => vs.includes(g(k)));
     }
     const v = tokens(g);
-    blocks.forEach((c, i) => {
-      c.textContent = originals[i].replace(/\{\{([A-Z_]+)\}\}/g, (m, k) => (k in v ? v[k] : m));
+    targets.forEach(([c, k]) => {
+      c.textContent = v[k];
       if (window.hljs && c.parentElement.tagName === 'PRE') {
         delete c.dataset.highlighted;
         try { (hljs.highlightElement || hljs.highlightBlock).call(hljs, c); } catch (_) { /* plain text is fine */ }

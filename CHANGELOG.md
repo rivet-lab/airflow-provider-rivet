@@ -5,6 +5,10 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ## Unreleased
 
+### Changed
+
+- `docs/your-database.md` shows the commands of one worked example (a PostgreSQL `billing` database, a batch pipeline) instead of `{{…}}` placeholders that GitHub cannot fill; the form on the docs site still rewrites them with your values, and a test holds the page to what the form writes for the example.
+
 ## 0.4.0 (2026-12-23)
 
 ### Upgrade notes
