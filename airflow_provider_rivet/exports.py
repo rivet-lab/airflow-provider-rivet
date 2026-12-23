@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import _yaml
-from .engine_names import MONGO
+from .engine_names import BIGQUERY, MONGO
 
 COMPACTING_TARGETS = ("bigquery",)  # rivet's `LoadTarget::compacts`: the warehouses `rivet compact` can merge a buffer in
 
@@ -52,6 +52,20 @@ def slot_of(config: Mapping[str, Any]) -> str | None:
         if slot:
             return str(slot)
     return None
+
+
+def staging_of(config: Mapping[str, Any]) -> dict[str, str]:
+    """The `bucket`, `prefix`, `project` and `dataset` of the config's first export that stages in GCS."""
+    out: dict[str, str] = {}
+    for entry in entries_of(config):
+        dest = mapping_of(entry.get("destination"))
+        if _yaml.text_of(dest.get("type")) == "gcs" and dest.get("bucket"):
+            out = {"bucket": str(_yaml.text_of(dest["bucket"])), "prefix": str(_yaml.text_of(dest.get("prefix")) or "")}
+            break
+    load = mapping_of(config.get("load"))
+    if _yaml.text_of(load.get("target")) == BIGQUERY:
+        out.update({k: str(_yaml.text_of(load[k])) for k in ("project", "dataset") if load.get(k)})
+    return out
 
 
 def mode_of(entry: Mapping[str, Any]) -> str:

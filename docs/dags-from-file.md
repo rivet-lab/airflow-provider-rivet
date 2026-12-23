@@ -209,7 +209,7 @@ SKIP bigquery my-project.rivet_shop: google-cloud-bigquery is not installed -> f
 It reaches each thing as the tasks will: the binary and its version, the config and state folders, the state
 database (and whether rivet will dial it: a remote state server needs an `sslmode`), the source's CDC settings (MySQL: `log_bin`, `binlog_format`, `binlog_row_image`, `binlog_row_metadata`,
 `log_replica_updates` on a replica, the grants, a free `server_id`; PostgreSQL: `wal_level`, `REPLICATION`, a free
-slot), and the bucket and dataset before `init`; once the config exists, its include and exclude against the sources file and `rivet check` of it. A
+slot), and the bucket and dataset (those of `init_args` before `init`, those of the config after, until its stream has a checkpoint); once the config exists, its include and exclude against the sources file and `rivet check` of it. A
 check whose client library is not in the image (psycopg2, MySQLdb or pymysql, google-cloud-storage,
 google-cloud-bigquery) is a SKIP naming the command to run by hand. `preflight: false` leaves the task out.
 
