@@ -26,11 +26,17 @@ Skip this if the stack from the [quickstart](quickstart.md) is up: run the comma
 
 ## 2. Your database: grants
 
-Run on your database, as an administrator. The containers must reach its host: a database on your own machine is
+Run on your database, as an administrator: it creates the role (or user) the pipeline reads with, without a password in
+any command line (PostgreSQL asks for it in `psql`; for MySQL put it in the statement, in the client's own session),
+and grants it what the mode needs. The containers must reach its host: a database on your own machine is
 `host.docker.internal`.
 
 ```sql
 -- On db.internal, as an administrator, in database billing
+DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'rivet') THEN CREATE ROLE rivet LOGIN; END IF; END $$;
+-- psql asks for the password, so it is in no command line:
+\password rivet
+GRANT USAGE ON SCHEMA public TO rivet;
 GRANT SELECT ON public.orders, public.customers TO rivet;
 ```
 
@@ -83,6 +89,7 @@ $DC exec -T airflow-scheduler bash -c '
   cd /opt/airflow/dags/rivet && rivet init --source-env RIVET_SOURCE_URL --tls disable --mode incremental \
     --include orders customers --s3-bucket billing-batch --s3-region us-east-1 \
     --clickhouse-url http://clickhouse:8123 --clickhouse-database billing_batch --clickhouse-user loader -o billing_batch.yaml'
+# batch reads rows whose cursor moved: updates only with an updated_at cursor, deletes never (use mode cdc for those)
 # A batch export reads a query: declare its key, so a load never depends on a key only this state holds (rivet#679)
 $DC exec -T airflow-scheduler sed -i 's/^  pk: auto .*/  pk: [id]/' /opt/airflow/dags/rivet/billing_batch.yaml
 ```
@@ -90,12 +97,21 @@ $DC exec -T airflow-scheduler sed -i 's/^  pk: auto .*/  pk: [id]/' /opt/airflow
 Review the file before the first run: `rivet init` guesses partitions and modes from the tables (see
 [rivet's config reference](https://rivet-lab.github.io/rivet/reference/config.html)).
 
+**Batch and changes.** A batch pipeline (`--mode incremental`) reads the rows whose cursor column moved since the last
+run. With a cursor such as `created_at`, which never changes after the insert, it sees new rows but not updates; it
+needs an `updated_at` that moves on every update. It never sees deletes. For updates without such a column, and for
+deletes, use `--mode cdc` (the CDC pipelines of the quickstart do).
+
 ## 6. The DAG
 
-Add this line to `PIPELINES` in `dags/rivet_quickstart.py`:
+Add your line to the dict `PIPELINES` in `quickstart/dags/rivet_quickstart.py` (`../dags/rivet_quickstart.py` from the folder where the commands run), after the four demo lines:
 
 ```python
-    "billing_batch": {"source": "rivet_billing"},
+# quickstart/dags/rivet_quickstart.py (../dags/rivet_quickstart.py from the folder of the commands above)
+PIPELINES = {
+    # the four demo pipelines stay as they are
+    "billing_batch": {"source": "rivet_billing"},   # your line
+}
 ```
 
 A config with a `mode: cdc` export becomes a CDC DAG (one stream, then a load per table); any other becomes a batch

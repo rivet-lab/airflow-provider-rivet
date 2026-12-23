@@ -103,6 +103,7 @@
       `    --include ${tables.join(' ')} --s3-bucket ${g('bucket')} --s3-region ${g('region')} \\`,
       `    --clickhouse-url ${chUrl} --clickhouse-database ${g('ch_db')} --clickhouse-user ${chUser} -o ${P}.yaml'`,
       ...(cdc ? [] : [
+        '# batch reads rows whose cursor moved: updates only with an updated_at cursor, deletes never (use mode cdc for those)',
         '# A batch export reads a query: declare its key, so a load never depends on a key only this state holds (rivet#679)',
         `${exec} sed -i 's/^  pk: auto .*/  pk: [${g('pk')}]/' /opt/airflow/dags/rivet/${P}.yaml`,
       ]),
@@ -112,7 +113,13 @@
       ...(minio ? [] : [`"storage": "${stConn}"`]),
       ...(chStack ? [] : [`"warehouse": "${whConn}"`]),
     ];
-    const dagLine = `    "${P}": {"source": "${g('conn')}"${extra.map((e) => ', ' + e).join('')}},`;
+    const dagLine = [
+      '# quickstart/dags/rivet_quickstart.py (../dags/rivet_quickstart.py from the folder of the commands above)',
+      'PIPELINES = {',
+      '    # the four demo pipelines stay as they are',
+      `    "${P}": {"source": "${g('conn')}"${extra.map((e) => ', ' + e).join('')}},   # your line`,
+      '}',
+    ].join('\n');
 
     const unpause = [
       `${exec} airflow dags list-import-errors        # expect: No data found`,
@@ -124,20 +131,27 @@
       ? tables.map((t) => `$DC exec -T clickhouse clickhouse-client --user loader --password rivet_clickhouse_demo -q "${query(t)}"`).join('\n')
       : tables.map((t) => `curl -sS -u "${chUser}:$CH_PASSWORD" '${chUrl}/' --data-binary "${query(t)}"`).join('\n');
 
+    const role = g('user'), at = g('host');
+    const schemas = [...new Set(tables.map((x) => (x.includes('.') ? x.split('.')[0] : 'public')))];
     const grants = g('engine') === 'mysql'
       ? [
-        `-- On ${g('host')}, as an administrator`,
-        `GRANT SELECT ON \`${g('db')}\`.* TO '${g('user')}'@'%';`,
+        `-- On ${at}, as an administrator`,
+        `CREATE USER IF NOT EXISTS '${role}'@'%' IDENTIFIED BY '<password>';   -- the one you type at the next step`,
+        `GRANT SELECT ON \`${g('db')}\`.* TO '${role}'@'%';`,
         ...(cdc ? [
-          `GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO '${g('user')}'@'%';`,
+          `GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO '${role}'@'%';`,
           '-- and on the server: binlog_format=ROW, binlog_row_image=FULL, binlog_row_metadata=FULL',
         ] : []),
       ].join('\n')
       : [
-        `-- On ${g('host')}, as an administrator, in database ${g('db')}`,
-        `GRANT SELECT ON ${tables.map((t) => (t.includes('.') ? t : `public.${t}`)).join(', ')} TO ${g('user')};`,
+        `-- On ${at}, as an administrator, in database ${g('db')}`,
+        `DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${role}') THEN CREATE ROLE ${role} LOGIN; END IF; END $$;`,
+        '-- psql asks for the password, so it is in no command line:',
+        `\\password ${role}`,
+        `GRANT USAGE ON SCHEMA ${schemas.join(', ')} TO ${role};`,
+        `GRANT SELECT ON ${tables.map((x) => (x.includes('.') ? x : `public.${x}`)).join(', ')} TO ${role};`,
         ...(cdc ? [
-          `ALTER ROLE ${g('user')} WITH REPLICATION;`,
+          `ALTER ROLE ${role} WITH REPLICATION;`,
           '-- and on the server (restart): wal_level = logical',
         ] : []),
       ].join('\n');
