@@ -239,8 +239,8 @@ def test_a_part_with_no_rows_or_a_negative_count_adds_none() -> None:
 
 
 def test_only_a_run_or_apply_step_of_one_export_with_a_known_config_is_watched() -> None:
-    def make(export: str | None, config: str | None) -> Any:
-        req = SimpleNamespace(export=export, env={"E": "1"}, cwd="/w", config="/c/x.yaml")
+    def make(export: str | None, config: str | None, cwd: str | None = "/w") -> Any:
+        req = SimpleNamespace(export=export, env={"E": "1"}, cwd=cwd, config="/c/x.yaml")
         return SimpleNamespace(req=req, config_read=config, pf=SimpleNamespace(binary="/bin/rivet"))
 
     watch = session.Session._watch
@@ -263,7 +263,7 @@ def test_only_a_run_or_apply_step_of_one_export_with_a_known_config_is_watched()
             "--json",
         ]
         assert (w.env, w.cwd) == ({"E": "1"}, "/w")
-    assert watch(make("orders", "/cfg.yaml"), "run").cwd == "/w"
+    assert watch(make("orders", "/cfg.yaml", cwd=None), "run").cwd == "/c"
 
 
 def test_a_part_with_no_creation_time_is_not_counted_and_the_first_sight_gives_no_estimate(
@@ -304,3 +304,38 @@ def test_a_sources_file_says_which_layer_gave_each_setting(tmp_path: Path) -> No
     assert (
         "defaults" in origins["tls"] and "own entry" in origins["bigquery_dataset"] and "template `shop`" in origins["gcs_bucket"]
     )
+
+
+def test_the_boundaries_of_the_counts_the_estimate_and_the_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _rows(1_050_000) == "1.1M rows"
+    one = {"status": "in_progress", "tasks": [{"status": "completed", "rows_written": 1}, {"status": "pending"}]}
+    assert counts(one)["rows"] == 1
+    answers = Answers(json.dumps(checkpoint(3, 10)), json.dumps(checkpoint(4, 10)), "null", "[]")
+    w = watch(monkeypatch, answers)
+    w.files_argv = ["files"]
+    assert w.beat(60.0).get("eta") is None and w.beat(120.0)["eta"] == 360
+    assert w.beat(180.0) == {"none": True}
+    assert answers.calls[3][0] == ["files"] and answers.calls[0][1]["capture_output"] is True
+
+
+def test_the_settings_line_names_init_args_for_a_flag_nobody_else_gave() -> None:
+    line = settings_line(["--tls=require", "--gcs-bucket", "b"], {})
+    assert line is not None and line.count("from `init_args`") == 2
+
+
+def test_a_heartbeat_gives_the_checkpoint_the_seconds_the_step_ran(
+    rig: Rig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.scenario(run={"sleep": 1.5, "started": str(tmp_path / "started")})
+    elapsed: list[Any] = []
+
+    def spy(argv: list[str], env: Any, cwd: str, files: Any = ()) -> ChunkWatch:
+        w = ChunkWatch(argv, env, cwd, files)
+        w.read = lambda argv=None: checkpoint(1, 2)  # type: ignore[method-assign]
+        real = w.beat
+        w.beat = lambda seconds: elapsed.append(seconds) or real(seconds)  # type: ignore[method-assign]
+        return w
+
+    monkeypatch.setattr(session, "ChunkWatch", spy)
+    payload, _ = rig.run(rig.operator(RivetRunOperator, export="users", progress_every=0.5))
+    assert payload["decision"] == "success" and elapsed and all(isinstance(e, float) and e > 0 for e in elapsed)
