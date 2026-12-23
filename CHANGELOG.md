@@ -5,7 +5,7 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ## Unreleased
 
-This section is release 0.4.0; its heading takes the version and the date when it is tagged.
+## 0.4.0 (2026-12-23)
 
 ### Upgrade notes
 
