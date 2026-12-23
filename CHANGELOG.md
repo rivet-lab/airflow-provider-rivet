@@ -467,6 +467,7 @@ Against rivet 0.32.2 (the minimum) and the contract of ADR-0039 at rivet 0.32.2.
 
 ### Changed
 
+- Internal: throw-away check of the mutant cache, not to be merged.
 - `RivetInitOperator` (new in this release) takes only its own parameters: `config`, `state_dir`, `rivet_bin`, the
   environment parameters and `mode` / `source_env` / `init_args`; `build_source_dags` gives the run tasks the rest of
   `operator_kwargs` (#90).
