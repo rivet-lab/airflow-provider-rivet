@@ -149,7 +149,6 @@ def schedule_problem(
     marks: Mapping[tuple[Any, ...], yaml.Mark],
     name: str,
     settings: Mapping[str, Any],
-    defaults: Mapping[str, Any] | None,
     own: Mapping[str, Any] | None,
 ) -> str | None:
     """What is wrong with a source's `schedule`, with the line it is written on: a string that is neither a preset nor a

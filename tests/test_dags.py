@@ -307,8 +307,8 @@ def test_a_load_over_a_config_with_no_load_block_is_refused_before_the_extractio
     cdc_config = tmp_path / "cdc.yaml"
     cdc_config.write_text(LOADLESS_CDC)
     cdc = build_cdc_dag("c", config=str(cdc_config), export="stream", tables=["orders"])
-    for dag in (batch, cdc):
-        assert dag.task_ids == ["config"] and "refused" in dag.tags
+    for dag, mode in ((batch, "batch"), (cdc, "cdc")):
+        assert dag.task_ids == ["config"] and {"rivet", mode, "refused"} <= set(dag.tags)
     assert says(refused_text(batch), "RIVET_AIRFLOW_CONFIG_NO_LOAD", str(config), "`load:`", "load=False")
     assert says(refused_text(cdc), "RIVET_AIRFLOW_CONFIG_NO_LOAD", str(cdc_config), "`load:`", "load=False")
 

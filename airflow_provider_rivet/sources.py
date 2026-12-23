@@ -308,7 +308,7 @@ def read_sources_file(path: str | Path) -> SourcesFile:
         settings = _merged([inherited, doc.get("defaults"), doc["sources"][name]], name)
         line, column = position(marks.get(("sources", name)))
         errors += _source_errors(path, name, settings, line, column)
-        problem = schedule_problem(path, marks, name, settings, doc.get("defaults"), doc["sources"][name])
+        problem = schedule_problem(path, marks, name, settings, doc["sources"][name])
         sources[name] = Source(
             name, settings, origins_of(doc["sources"][name], doc.get("defaults"), inherited, template), problem
         )
