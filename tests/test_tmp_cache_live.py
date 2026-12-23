@@ -7,3 +7,7 @@ def test_added_only_to_try_the_mutant_cache() -> None:
 
 def test_added_again_to_try_the_mutant_cache() -> None:
     assert 2 + 2 == 4
+
+
+def test_added_a_third_time_to_try_the_mutant_cache() -> None:
+    assert 3 + 3 == 6

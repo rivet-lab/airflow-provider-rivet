@@ -513,6 +513,7 @@ def test_an_unknown_key_with_no_mark_of_its_own_is_placed_at_its_mapping(tmp_pat
 def test_a_load_that_is_no_mapping_gives_no_bigquery_project(tmp_path: Path) -> None:
     config = tmp_path / "shop.yaml"
     assert config.parent == tmp_path
+    assert not config.exists()
     config.write_text("load: [bigquery]\nexports: []\n")
     assert "bigquery_project" not in template_settings(config)
 
