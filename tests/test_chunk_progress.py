@@ -343,3 +343,8 @@ def test_a_heartbeat_gives_the_checkpoint_the_seconds_the_step_ran(
 
 def test_a_watch_notes_its_start_in_utc() -> None:
     assert ChunkWatch(["c"], {}, "/").since.endswith("+00:00")
+
+
+def test_a_value_with_an_equals_sign_is_shown_whole() -> None:
+    line = settings_line(["--gcs-bucket=a=b"], {})
+    assert line is not None and "`a=b`" in line
