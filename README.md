@@ -34,12 +34,32 @@ cd airflow-provider-rivet/quickstart/airflow-3.3        # or airflow-2.10
 docker compose up -d --build --wait                     # UI: http://localhost:18080, airflow / airflow
 ```
 
-The four `rivet_*` DAGs start by themselves. After a minute or two, the first rows:
+The four `rivet_*` DAGs start by themselves: the UI shows no DAG for the first seconds, then four that turn green
+within a minute or two. `airflow-init` and `minio-bucket` show `Exited (0)` in `docker compose ps`: they are one-off
+setup jobs, that is normal. Each pipeline lands the tables `customers` and `orders` (1,000 and 5,000 rows):
+
+| DAG | Table in ClickHouse | Count it |
+|---|---|---|
+| `rivet_mysql_cdc` | `mysql_cdc.orders` | `SELECT count() FROM mysql_cdc.orders WHERE NOT __is_deleted` |
+| `rivet_postgres_cdc` | `postgres_cdc.orders` | `SELECT count() FROM postgres_cdc.orders WHERE NOT __is_deleted` |
+| `rivet_mysql_batch` | `mysql_batch.orders` | `SELECT count() FROM mysql_batch.orders` |
+| `rivet_postgres_batch` | `postgres_batch.orders` | `SELECT count() FROM postgres_batch.orders` |
 
 ```bash
 docker compose exec -T clickhouse clickhouse-client --user loader --password rivet_clickhouse_demo \
   -q "SELECT count() FROM mysql_cdc.orders WHERE NOT __is_deleted"      # 5000
 ```
+
+Batch tables take no `FINAL` (ClickHouse answers `ILLEGAL_FINAL`). Compare with the source, without opening the
+containers' environment:
+
+```bash
+docker compose exec -T mysql mysql -uroot -proot_demo shop -e "SELECT count(*) FROM orders"
+docker compose exec -T source-postgres psql -U postgres -d shop -tc "SELECT count(*) FROM orders"
+```
+
+The UI shows your local time; ClickHouse and the task logs are in UTC. `docker compose down` stops the stack and keeps
+its data; `docker compose down -v` also removes every volume (databases, bucket, warehouse, state, logs).
 
 The guide, with the changes to the sources and the second run: [Quickstart](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/quickstart.md).
 The image installs the provider from the checkout; to install a release from PyPI, set `RIVET_PROVIDER=<version>`.
