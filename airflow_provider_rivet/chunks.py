@@ -22,7 +22,7 @@ def counts(doc: Any) -> dict[str, int] | None:
     if not isinstance(tasks, list) or not tasks or not all(isinstance(t, Mapping) for t in tasks):
         return None
     done = [t for t in tasks if t.get("status") == "completed"]
-    rows = sum(t["rows_written"] for t in done if isinstance(t.get("rows_written"), int) and t["rows_written"] > 0)
+    rows = sum(max(0, t["rows_written"]) for t in done if isinstance(t.get("rows_written"), int))
     failed = sum(1 for t in tasks if t.get("status") == "failed")
     return {"done": len(done), "failed": failed, "total": len(tasks), "rows": rows}
 

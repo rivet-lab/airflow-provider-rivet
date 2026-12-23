@@ -348,3 +348,11 @@ def test_a_watch_notes_its_start_in_utc() -> None:
 def test_a_value_with_an_equals_sign_is_shown_whole() -> None:
     line = settings_line(["--gcs-bucket=a=b"], {})
     assert line is not None and "`a=b`" in line
+
+
+def test_a_done_chunk_with_no_rows_adds_none() -> None:
+    doc = {
+        "status": "in_progress",
+        "tasks": [{"status": "completed", "rows_written": 0}, {"status": "completed", "rows_written": 3}],
+    }
+    assert counts(doc)["rows"] == 3
