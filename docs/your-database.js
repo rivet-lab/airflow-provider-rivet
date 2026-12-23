@@ -117,7 +117,7 @@
       '# quickstart/dags/rivet_quickstart.py (../dags/rivet_quickstart.py from the folder of the commands above)',
       'PIPELINES = {',
       '    # the four demo pipelines stay as they are',
-      `    "${P}": {"source": "${g('conn')}"${extra.map((e) => ', ' + e).join('')}},   # your line`,
+      `    "${P}": {"source": "${g('conn')}"${extra.map((e) => ', ' + e).join('')}},  # your line`,
       '}',
     ].join('\n');
 

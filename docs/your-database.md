@@ -110,7 +110,7 @@ Add your line to the dict `PIPELINES` in `quickstart/dags/rivet_quickstart.py` (
 # quickstart/dags/rivet_quickstart.py (../dags/rivet_quickstart.py from the folder of the commands above)
 PIPELINES = {
     # the four demo pipelines stay as they are
-    "billing_batch": {"source": "rivet_billing"},   # your line
+    "billing_batch": {"source": "rivet_billing"},  # your line
 }
 ```
 
