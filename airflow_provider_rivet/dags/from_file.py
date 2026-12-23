@@ -9,7 +9,7 @@ from typing import Any
 
 from .._compat import DAG
 from ..codes import Code
-from ..operators import config_present
+from ..operators import RivetInitOperator, config_present
 from ..preflight import PreflightRefusal
 from ..sources import Source, SourcesFile, read_sources_file
 from .common import unit_of
@@ -74,7 +74,7 @@ def _source_dag(
         dag_settings["start_date"] = datetime.strptime(settings["start_date"], "%Y-%m-%d")
     if settings.get("tags"):
         dag_settings["tags"] = ["rivet", spec.mode, *settings["tags"]]
-    return build_source_dags(
+    dags = build_source_dags(
         [name],
         mode=spec.mode,
         config_dir=str(spec.config_dir),
@@ -91,3 +91,8 @@ def _source_dag(
         preflight=settings.get("preflight", True) and Preflight(drift=settings.get("drift", "fail")),
         **dag_settings,
     )
+    for dag in dags.values():
+        task = dag.get_task("init") if "init" in dag.task_ids else None
+        if isinstance(task, RivetInitOperator):
+            task.init_origins = dict(source.origins)
+    return dags

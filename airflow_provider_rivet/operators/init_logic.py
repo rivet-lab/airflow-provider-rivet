@@ -10,6 +10,7 @@ from ..connections import kind_of
 from ..engine_names import CLICKHOUSE
 from ..exports import entries_of, mode_of, name_of, tables_of
 from ..preflight import PreflightRefusal, read_config
+from ..sources_origin import SETTING_FLAGS
 from .config_files import places
 
 
@@ -36,6 +37,19 @@ def shared_places(doc: Mapping[str, Any], target: Path) -> str | None:
         if shared:
             return clash_text(target, other, shared)
     return None
+
+
+def settings_line(init_args: Sequence[str], origins: Mapping[str, str]) -> str | None:
+    """The one log line of the bucket, project, dataset, TLS mode and schema `rivet init` is given, each with the layer
+    that gave it (`init_args` for a flag written there); `None` when it is given none. Credentials are no such flag."""
+    parts = []
+    for key, flag in SETTING_FLAGS.items():
+        for index, arg in enumerate(init_args):
+            if arg == flag and index + 1 < len(init_args):
+                parts.append(f"{key} `{init_args[index + 1]}` from {origins.get(key, '`init_args`')}")
+            elif arg.startswith(f"{flag}="):
+                parts.append(f"{key} `{arg.partition('=')[2]}` from {origins.get(key, '`init_args`')}")
+    return "rivet init takes " + "; ".join(parts) if parts else None
 
 
 def has_flag(args: Sequence[str], flag: str) -> bool:
