@@ -252,6 +252,7 @@ def gate_run(
 ) -> list[list[str]]:
     names = [f"pkg.mod.x_f__mutmut_{n}" for n in (1, 2, 3)]
     ran: list[list[str]] = []
+    monkeypatch.delenv("PLAN_MUTANTS", raising=False)
     monkeypatch.setenv("MUTANTS_CACHE", str(tmp_path / "shard.json.gz"))
     monkeypatch.setattr(gate, "changed_globs", lambda base: ["pkg.mod.x_f__mutmut_*"])
     monkeypatch.setattr(gate, "generate_mutants", lambda: None)
