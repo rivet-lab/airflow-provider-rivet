@@ -30,6 +30,10 @@ after the demo changes the second run lands them too. Each table in ClickHouse w
 count and sums of key, amount and text columns, on Airflow 2.10.5 and 3.3.2 with `rivet-cli` 0.34.0 and the
 provider 0.4.0.
 
+The four configs load into ClickHouse over plain `http://clickhouse:8123`, inside the closed compose network, so each
+`load:` block says `allow_plaintext: true`: rivet 0.33 and later refuses plain http to a host that is not loopback without
+it (`RIVET_CONFIG_REMOTE_PLAINTEXT`), and rivet 0.32.2 does not know the key. A ClickHouse on a real network needs `https://`.
+
 ## What runs where
 
 ```text

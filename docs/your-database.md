@@ -89,10 +89,16 @@ $DC exec -T airflow-scheduler bash -c '
   cd /opt/airflow/dags/rivet && rivet init --source-env RIVET_SOURCE_URL --tls disable --mode incremental \
     --include orders customers --s3-bucket billing-batch --s3-region us-east-1 \
     --clickhouse-url http://clickhouse:8123 --clickhouse-database billing_batch --clickhouse-user loader -o billing_batch.yaml'
+# rivet 0.33 and later refuses a plain-http ClickHouse URL that is not loopback; this stack is a closed network (a ClickHouse on a real network needs https://)
+$DC exec -T airflow-scheduler sed -i 's|^  url: http://.*|&\n  allow_plaintext: true|' /opt/airflow/dags/rivet/billing_batch.yaml
 # batch reads rows whose cursor moved: updates only with an updated_at cursor, deletes never (use mode cdc for those)
 # A batch export reads a query: declare its key, so a load never depends on a key only this state holds (rivet#679)
 $DC exec -T airflow-scheduler sed -i 's/^  pk: auto .*/  pk: [id]/' /opt/airflow/dags/rivet/billing_batch.yaml
 ```
+
+The `sed` after `rivet init` adds `allow_plaintext: true` to the `load:` block: `rivet init` does not write it, and rivet 0.33 and
+later refuses plain http to a ClickHouse host that is not loopback (`RIVET_CONFIG_REMOTE_PLAINTEXT`). It is for the closed network of
+this stack; a ClickHouse on a real network needs an `https://` URL (the form's own-ClickHouse example), and then there is no such line.
 
 Review the file before the first run: `rivet init` guesses partitions and modes from the tables (see
 [rivet's config reference](https://rivet-lab.github.io/rivet/reference/config.html)).
