@@ -230,7 +230,8 @@ def _instant(value: Any) -> datetime:
 
 
 class S3Leg:
-    """The S3 destination leg of one stack: MinIO in the stack, init's configs, their DAGs, and
+    """The S3 destination leg of one stack (`cleanup_only`, the `s3-cleanup` leg: no cycles and no missing-bucket run, only
+    the `cleanup_source` cells of gate/cleanup.py): MinIO in the stack, init's configs, their DAGs, and
     their oracles. Nothing leaves the stack: `down -v` removes MinIO and its buckets, and gate-source with the cleanup database."""
 
     name = NAME
@@ -238,7 +239,6 @@ class S3Leg:
     configs = tuple(CONFIGS)
 
     def __init__(self, cleanup_only: bool = False) -> None:
-        #: The `s3-cleanup` leg: no cycles and no missing-bucket run, only the `cleanup_source` cells (gate/cleanup.py).
         self.cleanup_only = cleanup_only
         self.dags = [] if cleanup_only else [CONFIGS[k].dag for k in CYCLED]
         #: The DAGs that run once after the cycles.

@@ -39,8 +39,6 @@ LIVE = "gate_orders"
 #: How long the paused apply stays live: the loads beside it take well under a minute.
 PAUSE_MS = 240_000
 PAUSE_AT = f"pg_after_snapshot_open:{PAUSE_MS}"
-#: How long the held DAG may take to show its run as `running`: rivet 0.33+ fires the pause in `rivet plan` too, so the
-#: ledger row only appears after the first pause (and the run is then live for one more).
 LIVE_APPEARS = PAUSE_MS / 1000 + 180
 EXTRACT_DAG = "gate_s3_cleanup_extract"
 PAUSED_DAG = "gate_s3_cleanup_extract_paused"
@@ -308,7 +306,8 @@ class Phase:
         self.v.grade(f"{G2}/later-load-cleans", cleaned(before, after, prefix(LIVE)))
 
     def live_run(self) -> None:
-        """(3) LIVE's extract is held after it marked itself running: LIVE's load succeeds and deletes nothing, FIRST's
+        """(3) LIVE's extract is held after it marked itself running (rivet 0.33+ pauses in `rivet plan` too, so the ledger
+        row shows only after the first pause and the gate waits LIVE_APPEARS for it, not for the first marker): LIVE's load succeeds and deletes nothing, FIRST's
         load beside it cleans its own prefix; once the run ended, LIVE's next load cleans."""
         cell, run_id = G3, "gate_s3_cleanup_e4"
         self.stand.psql(self.leg.cleanup_service, DATABASE, CHANGES)

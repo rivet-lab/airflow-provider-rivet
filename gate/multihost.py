@@ -41,7 +41,6 @@ HOST_DISK = "/opt/rivet-host"
 RETRY_AFTER = 90
 #: The export whose apply pauses after its first fetch (the window in which the gate kills it).
 PAUSED = "gate_orders"
-#: How long the paused apply may take to show as a process: the 15 s pause of `rivet plan` (0.33+), then the task's start.
 PAUSE_WITHIN = 300
 QUEUE_OF = {"apply.gate_customers": "gate_a", "apply.gate_orders": "gate_b", "run": "gate_cdc"}
 #: Which host consumes each queue in each cycle: every export changes host from one cycle to the next. In `retry` the

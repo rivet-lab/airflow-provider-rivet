@@ -143,6 +143,8 @@ def test_the_cleanup_config_is_inits_own_on_a_database_of_its_own() -> None:
 class World:
     """A bucket, a ledger, ClickHouse and the DAGs, behaving as rivet promises unless a broken promise is named.
 
+    The held run shows as `running` only after `plan_polls` reads of the ledger (rivet plan's pause comes first).
+
     `breaks`: `failed-load-deletes` (a failed load still deletes its runs), `narrow-load-deletes-all` (a load of one
     export wipes the bucket), `live-ignored` (a live run does not stop the cleanup), `never-cleans`, `fail-never` (the
     constraint does not stop the load), `stale-load` (the load leaves ClickHouse as it was), `no-live-row` (the ledger never shows the held run)."""
@@ -161,7 +163,6 @@ class World:
         self.held: tuple[str, dict] | None = None
         self.n = 0
         self.plan_polls = 3
-        #: Reads of the ledger that find the held run not yet `running` (it sits in `rivet plan`'s pause); -1: always.
         self.hidden = 0
 
     # the stand
