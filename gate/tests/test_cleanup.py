@@ -145,7 +145,7 @@ class World:
 
     `breaks`: `failed-load-deletes` (a failed load still deletes its runs), `narrow-load-deletes-all` (a load of one
     export wipes the bucket), `live-ignored` (a live run does not stop the cleanup), `never-cleans`, `fail-never` (the
-    constraint does not stop the load), `stale-load` (the load leaves ClickHouse as it was)."""
+    constraint does not stop the load), `stale-load` (the load leaves ClickHouse as it was), `no-live-row` (the ledger never shows the held run)."""
 
     def __init__(self, tmp_path: Path, breaks: str = "") -> None:
         self.breaks = breaks
@@ -160,6 +160,9 @@ class World:
         self.dag_runs: dict[tuple[str, str], tuple[str, dict]] = {}
         self.held: tuple[str, dict] | None = None
         self.n = 0
+        self.plan_polls = 3
+        #: Reads of the ledger that find the held run not yet `running` (it sits in `rivet plan`'s pause); -1: always.
+        self.hidden = 0
 
     # the stand
     def trigger(self, dag: str, run_id: str) -> None:
@@ -170,7 +173,7 @@ class World:
         elif dag == cleanup.PAUSED_DAG:
             self.extract(FIRST)
             self.held = (LIVE, self.extract(LIVE, status="running"))
-            (self.rivet_dir / "markers" / cleanup.MARKER).write_text("pg_after_snapshot_open")
+            self.hidden = -1 if "no-live-row" in self.breaks else self.plan_polls
             self.dag_runs[dag, run_id] = (
                 "running",
                 {f"apply.{FIRST}": {"state": "success"}, f"apply.{LIVE}": {"state": "running"}},
@@ -221,6 +224,9 @@ class World:
     def psql(self, service: str, db: str, sql: str) -> str:
         if sql.startswith("SELECT run_id"):
             t = sql.split("export_name = '")[1].split("'")[0]
+            if self.hidden:
+                self.hidden = max(self.hidden - 1, 0) if self.hidden > 0 else self.hidden
+                return ""
             return "".join(f"{r['id']}|running|s3://b/{prefix(t)}\n" for r in self.runs[t] if r["status"] == "running")
         assert db == cleanup.DATABASE and sql == cleanup.CHANGES
         for rows in self.source.values():
@@ -265,6 +271,7 @@ def play(tmp_path: Path, monkeypatch, breaks: str = "", graded: list[str] | None
     graded = [] if graded is None else graded
     world = World(tmp_path, breaks)
     monkeypatch.setattr(cleanup.time, "sleep", lambda s: None)
+    monkeypatch.setattr(cleanup, "LIVE_APPEARS", 0.05)
     monkeypatch.setattr(cleanup.warehouse, "_ch", world.ch_tables)
     leg = SimpleNamespace(
         mc=world.mc,
@@ -302,6 +309,7 @@ def test_the_phase_passes_a_world_that_keeps_every_promise(tmp_path: Path, monke
         ("fail-never", {f"{cleanup.G1}/load-failed", f"{cleanup.G1}/every-object-kept"}),
         ("narrow-load-deletes-all", {f"{cleanup.G2}/other-export-kept", f"{cleanup.G3}/nothing-deleted"}),
         ("live-ignored", {f"{cleanup.G3}/nothing-deleted"}),
+        ("no-live-row", {f"{cleanup.G3}/run-is-live", f"{cleanup.G3}/still-live-after-load"}),
         (
             "never-cleans",
             {f"{cleanup.G2}/loaded-export-cleaned", f"{cleanup.G1}/next-load-cleans", f"{cleanup.G3}/next-load-cleans"},
@@ -312,3 +320,10 @@ def test_the_phase_passes_a_world_that_keeps_every_promise(tmp_path: Path, monke
 def test_the_phase_fails_each_broken_promise(tmp_path: Path, monkeypatch, breaks: str, cells: set[str]) -> None:
     failed = play(tmp_path, monkeypatch, breaks)
     assert cells <= set(failed), failed
+
+
+def test_the_cleanup_only_leg_has_the_cleanup_dags_and_none_of_the_cycles() -> None:
+    (only,), (full,) = destinations.legs([destinations.CLEANUP_ONLY]), destinations.legs([destinations.NAME])
+    assert only.cleanup_only and not full.cleanup_only
+    assert only.dags == [] and only.probe_dags == cleanup.dags(list(destinations.TABLES))
+    assert full.dags and full.probe_dags[1:] == only.probe_dags

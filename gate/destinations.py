@@ -237,10 +237,12 @@ class S3Leg:
     service_yaml = SERVICES
     configs = tuple(CONFIGS)
 
-    def __init__(self) -> None:
-        self.dags = [CONFIGS[k].dag for k in CYCLED]
+    def __init__(self, cleanup_only: bool = False) -> None:
+        #: The `s3-cleanup` leg: no cycles and no missing-bucket run, only the `cleanup_source` cells (gate/cleanup.py).
+        self.cleanup_only = cleanup_only
+        self.dags = [] if cleanup_only else [CONFIGS[k].dag for k in CYCLED]
         #: The DAGs that run once after the cycles.
-        self.probe_dags = [CONFIGS["missing"].dag, *cleanup.dags(list(TABLES))]
+        self.probe_dags = [*([] if cleanup_only else [CONFIGS["missing"].dag]), *cleanup.dags(list(TABLES))]
         self.columns = TABLES
         self.cleanup_bucket = CONFIGS[cleanup.KIND].bucket
         self.cleanup_db = CONFIGS[cleanup.KIND].clickhouse_db
@@ -355,7 +357,7 @@ class S3Leg:
             self.tasks[dag_id] = dagspec.task_ids(spec)
             # A compaction with nothing to merge skips (ClickHouse keeps a change log behind a view).
             self.may_skip[dag_id] = ("compact.",)
-        self.dags = [d for k in CYCLED for d in self.kind_dags[k]]
+        self.dags = [] if self.cleanup_only else [d for k in CYCLED for d in self.kind_dags[k]]
         dagspec.write(stand.rivet_dir, NAME, specs)
 
     def specs(self, kind: str, shape: dict[str, Any], config: str) -> list[dict[str, Any]]:
@@ -528,8 +530,11 @@ class S3Leg:
         cleanup.Phase(self, stand, v, wait_runs, list(TABLES)).play()
 
 
+CLEANUP_ONLY = "s3-cleanup"
+
+
 def legs(names: Sequence[str]) -> list[S3Leg]:
-    return [S3Leg() for n in names if n == NAME]
+    return [S3Leg(cleanup_only=n == CLEANUP_ONLY) for n in names if n in (NAME, CLEANUP_ONLY)]
 
 
-DESTINATIONS = (NAME,)
+DESTINATIONS = (NAME, CLEANUP_ONLY)
