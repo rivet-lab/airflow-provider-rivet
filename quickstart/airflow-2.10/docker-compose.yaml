@@ -10,7 +10,7 @@ x-airflow-common: &airflow-common
   build:
     context: ../..
     dockerfile: quickstart/Dockerfile
-    args: { AIRFLOW_VERSION: "2.10.5", PROVIDER: "${RIVET_PROVIDER:-local}" }
+    args: { AIRFLOW_VERSION: "2.10.5", PROVIDER: "${RIVET_PROVIDER:-0.4.0}" }
   image: rivet-quickstart:2.10.5
   environment: &airflow-common-env
     AIRFLOW__CORE__EXECUTOR: LocalExecutor

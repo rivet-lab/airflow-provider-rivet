@@ -62,7 +62,7 @@ The UI shows your local time; ClickHouse and the task logs are in UTC. `docker c
 its data; `docker compose down -v` also removes every volume (databases, bucket, warehouse, state, logs).
 
 The guide, with the changes to the sources and the second run: [Quickstart](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/quickstart.md).
-The image installs the provider from the checkout; to install a release from PyPI, set `RIVET_PROVIDER=<version>`.
+The image installs the provider release from PyPI; to install it from the checkout instead, set `RIVET_PROVIDER=local`.
 
 Then, by what you want next:
 
