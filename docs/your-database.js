@@ -102,6 +102,10 @@
       `  cd /opt/airflow/dags/rivet && rivet init --source-env RIVET_SOURCE_URL --tls ${g('tls')} --mode ${cdc ? 'cdc' : 'incremental'} \\`,
       `    --include ${tables.join(' ')} --s3-bucket ${g('bucket')} --s3-region ${g('region')} \\`,
       `    --clickhouse-url ${chUrl} --clickhouse-database ${g('ch_db')} --clickhouse-user ${chUser} -o ${P}.yaml'`,
+      ...(ch.protocol === 'http:' ? [
+        '# rivet 0.33 and later refuses a plain-http ClickHouse URL that is not loopback; this stack is a closed network (a ClickHouse on a real network needs https://)',
+        `${exec} sed -i 's|^  url: http://.*|&\\n  allow_plaintext: true|' /opt/airflow/dags/rivet/${P}.yaml`,
+      ] : []),
       ...(cdc ? [] : [
         '# batch reads rows whose cursor moved: updates only with an updated_at cursor, deletes never (use mode cdc for those)',
         '# A batch export reads a query: declare its key, so a load never depends on a key only this state holds (rivet#679)',

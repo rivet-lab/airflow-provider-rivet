@@ -200,6 +200,7 @@ def test_every_config_reads_the_source_the_dag_fills_and_batch_declares_its_key(
         doc = config(path.stem)
         assert doc["source"]["url_env"] == "RIVET_SOURCE_URL", path.name
         assert doc["load"]["target"] == "clickhouse" and doc["load"]["database"] == path.stem, path.name
+        assert doc["load"]["url"].startswith("http://") and doc["load"]["allow_plaintext"] is True, path.name
         if path.stem.endswith("_batch"):
             # rivet#679: a `query:` export has no recorded key on a state `init` did not write
             assert doc["load"]["pk"] == ["id"], path.name

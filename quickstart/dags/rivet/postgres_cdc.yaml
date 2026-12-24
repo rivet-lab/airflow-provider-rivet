@@ -98,6 +98,7 @@ exports:
 load:
   target: clickhouse
   url: http://clickhouse:8123
+  allow_plaintext: true  # rivet 0.33+ refuses plain http to a non-loopback host unless told; this compose network is closed, a real ClickHouse needs https
   database: postgres_cdc
   user: loader
   password_env: CLICKHOUSE_PASSWORD
