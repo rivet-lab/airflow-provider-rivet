@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -29,7 +30,7 @@ from typing import Any
 import yaml
 
 from . import cleanup, cycle_effect, dagspec, oracle, warehouse
-from .stand import state_db
+from .stand import rivet_version, state_db
 
 NAME = "s3"
 REGION = "us-east-1"
@@ -124,6 +125,21 @@ def init_argv(cfg: Config, out: str) -> list[str]:
         argv += ["--clickhouse-url", "http://gate-clickhouse:8123", "--clickhouse-database", cfg.clickhouse_db,
                  "--clickhouse-user", "loader"]  # fmt: skip
     return [*argv, "--include", *TABLES, "-o", out]
+
+
+PLAINTEXT_KEY_FROM = (0, 33, 0)
+HTTP_LOAD_URL = re.compile(r"^(?P<indent>[ \t]*)url: http://\S+[ \t]*$", re.M)
+
+
+def knows_plaintext(shown: str) -> bool:
+    """Whether `rivet --version` output names a rivet that has `load.allow_plaintext` (0.33.0 on; 0.32.2 refuses the key)."""
+    return tuple(int(n) for n in rivet_version(shown).split(".")) >= PLAINTEXT_KEY_FROM
+
+
+def with_plaintext(text: str) -> str:
+    """init's config with `allow_plaintext: true` under each plain-http ClickHouse `url:` of its `load:` block: rivet 0.33
+    and later refuses http to the stack's `gate-clickhouse` (not loopback) otherwise, and `rivet init` does not write it."""
+    return HTTP_LOAD_URL.sub(lambda m: f"{m.group(0)}\n{m.group('indent')}allow_plaintext: true", text)
 
 
 def check_shape(kind: str, shape: Mapping[str, Any]) -> list[str]:
@@ -295,6 +311,8 @@ class S3Leg:
         self.cleanup_source_dsn = stand.source_dsn.replace("dbname=rivet ", f"dbname={cleanup.DATABASE} ")
         problems: list[str] = []
         specs: list[dict[str, Any]] = []
+        shown = stand.compose("exec", "-T", "airflow-worker", "rivet", "--version").stdout
+        plain = knows_plaintext(shown)
         for kind, cfg in CONFIGS.items():
             if cfg.database != "rivet":
                 stand.psql(cfg.service, "rivet", f"CREATE DATABASE {cfg.database};")
@@ -320,7 +338,12 @@ class S3Leg:
             if left:
                 raise RuntimeError(f"init left {left} beside {host} although RIVET_STATE_URL named the PostgreSQL state")
             text = (host / Path(out).name).read_text()
-            print(f"INIT s3 {kind} config:\n{text}", flush=True)
+            if plain and cfg.clickhouse_db:
+                text = with_plaintext(text)
+                (host / Path(out).name).write_text(text)
+            print(
+                f"INIT s3 {kind} config{' (allow_plaintext added)' if plain and cfg.clickhouse_db else ''}:\n{text}", flush=True
+            )
             shape = read_config(text, list(TABLES))
             problems += check_shape(kind, shape)
             self.shape[kind] = {**shape, **({"cdc_root": cdc_root(text)} if cfg.mode == "cdc" else {})}

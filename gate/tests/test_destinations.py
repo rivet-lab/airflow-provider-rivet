@@ -19,7 +19,17 @@ from test_stand_hygiene import Loader, compose_view, laid_out, written_specs
 
 from gate import __main__ as gate_main
 from gate import cleanup, cycle_effect, dagspec, destinations, oracle
-from gate.destinations import CONFIGS, MISSING_BUCKET_CODE, S3Leg, check_shape, init_argv, missing_bucket, table_parts
+from gate.destinations import (
+    CONFIGS,
+    MISSING_BUCKET_CODE,
+    S3Leg,
+    check_shape,
+    init_argv,
+    knows_plaintext,
+    missing_bucket,
+    table_parts,
+    with_plaintext,
+)
 from gate.scenario import Verdicts
 from gate.sources import read_config
 
@@ -93,12 +103,14 @@ class Done:
     returncode, stdout, stderr = 0, "", ""
 
 
-def prepared_s3(tmp_path: Path, monkeypatch) -> tuple[S3Leg, object]:
+def prepared_s3(tmp_path: Path, monkeypatch, version: str = "0.32.2") -> tuple[S3Leg, object]:
     """`S3Leg.prepare` against init's real output (the fixtures), the stack's commands stubbed."""
     stand = laid_out(tmp_path, destinations=(S3Leg(),))
     leg = S3Leg()
 
     def compose(*args, extra_env=None, **kw):
+        if args[-1] == "--version":
+            return SimpleNamespace(stdout=f"rivet {version} (0123abcd)\n", returncode=0, stderr="")
         if "airflow-worker" in args:
             out = Path(args[-1])
             kind = out.parent.name.removeprefix("s3_")
@@ -115,6 +127,41 @@ def prepared_s3(tmp_path: Path, monkeypatch) -> tuple[S3Leg, object]:
     monkeypatch.setattr(destinations, "ch_exec", lambda *a: None)
     leg.prepare(stand, "SELECT 1")
     return leg, stand
+
+
+@pytest.mark.parametrize(
+    ("shown", "knows"),
+    [
+        ("rivet 0.32.2 (7fba31c4)", False),
+        ("rivet 0.33.0 (9c5e3c4c)", True),
+        ("rivet 0.34.0 (26fd1314)", True),
+        ("rivet 1.0.0 (a)", True),
+    ],
+)
+def test_the_key_is_added_only_for_a_rivet_that_knows_it(shown: str, knows: bool) -> None:
+    assert knows_plaintext(shown) is knows
+
+
+@pytest.mark.parametrize("kind", ["ch_batch", "ch_cdc", "cleanup"])
+def test_allow_plaintext_goes_under_each_plain_http_load_url_and_nowhere_else(kind: str) -> None:
+    text = (FIXTURES / f"init_s3_{kind}.yaml").read_text()
+    patched = with_plaintext(text)
+    doc, before = yaml.safe_load(patched), yaml.safe_load(text)
+    assert doc["load"]["allow_plaintext"] is True and doc["load"]["url"] == before["load"]["url"]
+    del doc["load"]["allow_plaintext"]
+    assert doc == before
+    assert patched.count("allow_plaintext") == 1
+    assert with_plaintext((FIXTURES / "init_s3_batch.yaml").read_text()) == (FIXTURES / "init_s3_batch.yaml").read_text()
+
+
+@pytest.mark.parametrize(("version", "added"), [("0.32.2", False), ("0.34.0", True)])
+def test_prepare_writes_the_key_into_the_load_half_configs_of_a_rivet_that_takes_it(
+    tmp_path: Path, monkeypatch, version: str, added: bool
+) -> None:
+    _, stand = prepared_s3(tmp_path, monkeypatch, version)
+    for kind, has_load in (("ch_batch", True), ("ch_cdc", True), ("batch", False), ("cdc", False)):
+        config = yaml.safe_load((stand.rivet_dir / "configs" / f"s3_{kind}" / f"s3_{kind}.yaml").read_text())
+        assert ("allow_plaintext" in (config.get("load") or {})) is (added and has_load), kind
 
 
 def test_the_dag_file_builds_exactly_the_specs_the_leg_writes_and_grades(tmp_path: Path, monkeypatch) -> None:
