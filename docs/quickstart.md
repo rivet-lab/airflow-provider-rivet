@@ -19,7 +19,7 @@ The files are in [`quickstart/`](https://github.com/rivet-lab/airflow-provider-r
 |---|---|
 | `airflow-2.10/docker-compose.yaml` | Airflow 2.10.5 (webserver, scheduler; LocalExecutor) and the demo services |
 | `airflow-3.3/docker-compose.yaml` | Airflow 3.3.2 (api-server, scheduler, dag-processor; LocalExecutor) and the same demo services |
-| `Dockerfile` | the official Airflow image plus `rivet-cli` and `airflow-provider-rivet`, under Airflow's constraints. `RIVET_PROVIDER=local` (the default) installs the provider from the checkout, a version number installs that release from PyPI |
+| `Dockerfile` | the official Airflow image plus `rivet-cli` and `airflow-provider-rivet`, under Airflow's constraints. `RIVET_PROVIDER=0.4.0` (the default) installs that release from PyPI, `local` installs the provider from the checkout |
 | `.env.example` | optional: the host ports, `RIVET_PROVIDER`, `FERNET_KEY` |
 | `dags/rivet_quickstart.py` | one DAG per pipeline, built from the pipeline's config |
 | `dags/rivet/<pipeline>.yaml` | the four rivet configs, as `rivet init` writes them |
@@ -60,9 +60,9 @@ docker compose up -d --build --wait
 ```
 
 No `.env` is needed. The first start builds the image (the Airflow base image and a `pip install` of the provider from
-this checkout), then every service reports healthy. A port already in use: copy `../.env.example` to `.env` and change
-it (`AIRFLOW_PORT`, `MINIO_CONSOLE_PORT`, `CLICKHOUSE_PORT`). To install a release of the provider instead of the
-checkout, set `RIVET_PROVIDER=<version>` in `.env` and build again.
+PyPI), then every service reports healthy. A port already in use: copy `../.env.example` to `.env` and change
+it (`AIRFLOW_PORT`, `MINIO_CONSOLE_PORT`, `CLICKHOUSE_PORT`). To install the provider from this checkout instead of
+PyPI, set `RIVET_PROVIDER=local` in `.env` and build again.
 
 The host ports are 18080 (Airflow), 18123 (ClickHouse) and 19001 (MinIO console), on 127.0.0.1 only. If something
 else already holds one, `up` can still succeed and the link then opens that other service. Check that the quickstart
