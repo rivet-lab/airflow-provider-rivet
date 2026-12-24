@@ -4,7 +4,7 @@
 ARG AIRFLOW_VERSION=2.10.5
 FROM apache/airflow:${AIRFLOW_VERSION}
 ARG AIRFLOW_VERSION
-ARG RIVET_VERSION=0.32.2
+ARG RIVET_VERSION=0.34.0
 ARG PROVIDER=0.4.0
 COPY --chown=airflow:root pyproject.toml README.md LICENSE /tmp/provider/
 COPY --chown=airflow:root airflow_provider_rivet /tmp/provider/airflow_provider_rivet

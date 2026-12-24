@@ -27,8 +27,8 @@ The files are in [`quickstart/`](https://github.com/rivet-lab/airflow-provider-r
 
 Both compose files are proven the same way: from an empty stack, the first run of every DAG lands every table, and
 after the demo changes the second run lands them too. Each table in ClickHouse was compared with its source, row
-count and sums of key, amount and text columns, on Airflow 2.10.5 and 3.3.2 with `rivet-cli` 0.32.2 and the
-provider of this checkout.
+count and sums of key, amount and text columns, on Airflow 2.10.5 and 3.3.2 with `rivet-cli` 0.34.0 and the
+provider 0.4.0.
 
 ## What runs where
 
