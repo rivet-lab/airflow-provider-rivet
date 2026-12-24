@@ -74,3 +74,24 @@ def test_no_paused_apply_or_two_of_them_fail_the_cells(monkeypatch, counts: list
     monkeypatch.setattr(multihost, "PAUSE_WITHIN", 0.01 if not counts else 300)
     _, rows = killing(counts, monkeypatch)
     assert {r["cell"].rsplit("/", 1)[1] for r in rows if r["status"] == "FAIL"} == failed
+
+
+def test_a_task_that_never_started_has_no_hosts_instead_of_ending_the_leg() -> None:
+    def tries(dag: str, run_id: str, task: str) -> list[dict]:
+        if task == "apply.never":
+            raise multihost.urllib.error.HTTPError("http://x", 404, "Not Found", {}, None)  # type: ignore[arg-type]
+        return [{"hostname": "w-a.example", "try_number": 1}]
+
+    leg = MultiHost.__new__(MultiHost)
+    leg.stand = SimpleNamespace(tries=tries)
+    assert leg.hostnames("d", "r", ["apply.ok", "apply.never"]) == {"apply.ok": ["w-a.example"], "apply.never": []}
+
+
+def test_a_server_error_is_still_raised() -> None:
+    def tries(dag: str, run_id: str, task: str) -> list[dict]:
+        raise multihost.urllib.error.HTTPError("http://x", 500, "Server Error", {}, None)  # type: ignore[arg-type]
+
+    leg = MultiHost.__new__(MultiHost)
+    leg.stand = SimpleNamespace(tries=tries)
+    with pytest.raises(multihost.urllib.error.HTTPError, match="500"):
+        leg.hostnames("d", "r", ["apply.x"])

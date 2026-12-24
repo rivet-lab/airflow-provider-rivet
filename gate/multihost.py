@@ -18,6 +18,7 @@ is a measurement that prints `MEASURE` lines instead of verdicts.
 from __future__ import annotations
 
 import time
+import urllib.error
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -158,6 +159,7 @@ class MultiHost:
         """Seed the source, make the state databases and the buckets, and let `rivet init` write each config."""
         s = self.stand
         s.psql("gate-source", "rivet", SEED)
+        warehouse.prepare(self.cloud, self.stack, ())
         for db in STATE_DBS:
             s.psql("gate-state", "rivet_state", f"CREATE DATABASE {db};")
         source_url = f"postgresql://rivet:{s.secrets.source}@gate-source:5432/rivet"
@@ -169,6 +171,8 @@ class MultiHost:
                 sh(["gcloud", "storage", "buckets", "create", f"gs://{name}", f"--project={self.cloud.project}",
                     f"--location={self.cloud.location}", "--uniform-bucket-level-access"], timeout=300)  # fmt: skip
                 argv += ["--gcs-bucket", name]
+            if p.load:
+                argv += ["--bigquery-project", self.cloud.project, "--bigquery-dataset", self.cloud.dataset(self.stack)]
             host = s.rivet_dir / "configs" / f"mh_{p.name}"
             host.mkdir(parents=True)
             s.compose(
@@ -236,6 +240,7 @@ class MultiHost:
         left = [n for n in names if sh(["gcloud", "storage", "buckets", "describe", f"gs://{n}"], check=False).returncode == 0]
         if left:
             raise RuntimeError(f"buckets left after the cleanup: {left}")
+        warehouse.cleanup(self.cloud, self.stack, ())
 
     # --- what the oracles read --------------------------------------------------------------------------------------
 
@@ -270,13 +275,22 @@ class MultiHost:
 
     def hostnames(self, dag: str, run_id: str, tasks: Sequence[str]) -> dict[str, list[str]]:
         """Where each try of each task ran, from the REST API."""
-        return {t: [str(x.get("hostname") or "") for x in self.stand.tries(dag, run_id, t)] for t in tasks}
+        return {t: self.tried_on(dag, run_id, t) for t in tasks}
+
+    def tried_on(self, dag: str, run_id: str, task: str) -> list[str]:
+        """The hosts a task's tries ran on; a task that never started has no tries (the API answers 404): none."""
+        try:
+            return [str(x.get("hostname") or "") for x in self.stand.tries(dag, run_id, task)]
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
+            return []
 
     def outcomes(self, dag: str, run_id: str) -> str:
         """Each task's state, host(s) and, when it failed, the code its XCom names: the evidence of a failed run."""
         shown = []
         for task, ti in sorted(self.stand.tasks(dag, run_id).items()):
-            hosts = [str(t.get("hostname") or "").split(".")[0] for t in self.stand.tries(dag, run_id, task)]
+            hosts = [h.split(".")[0] for h in self.tried_on(dag, run_id, task)]
             line = f"{task} {ti['state']} on {hosts}"
             if ti["state"] not in ("success", "skipped", None) and task != "watcher":
                 try:
@@ -461,16 +475,18 @@ class MultiHost:
     # --- measurements beyond the cycles -----------------------------------------------------------------------------
 
     def chain(self) -> None:
-        """An extract on host a and the load after it on host b, both on PostgreSQL state: what the load does."""
+        """An extract on host a and the load after it on host b, both on PostgreSQL state (init's BigQuery `load:` block): what is
+        graded is that the load ran rivet on host b instead of refusing the other host's state_dir (PostgreSQL state reads
+        nothing from it). A task with no try is a red cell, not the end of the leg."""
         run_id = "gate_mh_chain_1"
         self.route({"gate_a": "a", "gate_b": "b"})
         self.stand.trigger("gate_mh_chain", run_id)
         state = wait_runs(self.stand, ["gate_mh_chain"], run_id)["gate_mh_chain"]
         print(f"MEASURE airflow-{self.stack} multihost/chain {state}: {self.outcomes('gate_mh_chain', run_id)}", flush=True)
-        # The config has no `load:` block, so rivet's load itself fails; what is graded is that the task ran rivet on
-        # host b instead of refusing the other host's state_dir (PostgreSQL state reads nothing from it).
         load = "load.gate_customers"
-        seen = self.hostnames("gate_mh_chain", run_id, ["apply.gate_customers", load])
+        seen = self.v.guard("multihost/chain/hosts", self.hostnames, "gate_mh_chain", run_id, ["apply.gate_customers", load])
+        if seen is None:
+            return
         x = self.v.guard("multihost/chain/load-on-other-host", self.stand.xcom, "gate_mh_chain", run_id, load)
         if x is not None:
             hosts = [h.split(".")[0] for h in seen["apply.gate_customers"] + seen[load][:1]]
@@ -478,7 +494,7 @@ class MultiHost:
                 "multihost/chain/load-on-other-host",
                 ([f"refused {x['preflight_refusal']}"] if x.get("preflight_refusal") else [])
                 + ([f"ran on {hosts}"] if hosts != [worker_hostname("a"), worker_hostname("b")] else []),
-                ok=f"apply on a, load on b ran rivet: {(x.get('error') or {}).get('code')}",
+                ok=f"apply on a, load on b ran rivet: {(x.get('error') or {}).get('code') or 'loaded'}",
             )
 
     def budget(self, n: int) -> None:
