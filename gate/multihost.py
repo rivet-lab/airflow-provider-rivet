@@ -17,6 +17,8 @@ is a measurement that prints `MEASURE` lines instead of verdicts.
 
 from __future__ import annotations
 
+import time
+import urllib.error
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,7 +27,7 @@ from typing import Any
 import yaml
 
 from . import cycle_effect, dagspec, oracle, warehouse
-from .scenario import SEED, Verdicts, grade_runs, wait_file, wait_runs
+from .scenario import SEED, Verdicts, grade_runs, wait_runs
 from .sources import read_config
 from .stand import Stand, sh, worker_hostname, worker_service
 
@@ -40,6 +42,7 @@ HOST_DISK = "/opt/rivet-host"
 RETRY_AFTER = 90
 #: The export whose apply pauses after its first fetch (the window in which the gate kills it).
 PAUSED = "gate_orders"
+PAUSE_WITHIN = 300
 QUEUE_OF = {"apply.gate_customers": "gate_a", "apply.gate_orders": "gate_b", "run": "gate_cdc"}
 #: Which host consumes each queue in each cycle: every export changes host from one cycle to the next. In `retry` the
 #: paused apply starts on `a`, is killed there, and its retry is sent to `b`.
@@ -156,6 +159,7 @@ class MultiHost:
         """Seed the source, make the state databases and the buckets, and let `rivet init` write each config."""
         s = self.stand
         s.psql("gate-source", "rivet", SEED)
+        warehouse.prepare(self.cloud, self.stack, ())
         for db in STATE_DBS:
             s.psql("gate-state", "rivet_state", f"CREATE DATABASE {db};")
         source_url = f"postgresql://rivet:{s.secrets.source}@gate-source:5432/rivet"
@@ -167,6 +171,8 @@ class MultiHost:
                 sh(["gcloud", "storage", "buckets", "create", f"gs://{name}", f"--project={self.cloud.project}",
                     f"--location={self.cloud.location}", "--uniform-bucket-level-access"], timeout=300)  # fmt: skip
                 argv += ["--gcs-bucket", name]
+            if p.load:
+                argv += ["--bigquery-project", self.cloud.project, "--bigquery-dataset", self.cloud.dataset(self.stack)]
             host = s.rivet_dir / "configs" / f"mh_{p.name}"
             host.mkdir(parents=True)
             s.compose(
@@ -197,8 +203,9 @@ class MultiHost:
     @staticmethod
     def spec(p: Pipeline, found: Mapping[str, Any]) -> dict[str, Any]:
         """The DAG of one pipeline: the config init wrote, the queue of each task, the retry that waits for the gate to move
-        the killed task's queue to the other host, and (the batch pipeline) the apply that pauses after its first fetch,
-        announced by a marker the gate polls: the window in which the gate kills it and sends its retry to the other host."""
+        the killed task's queue to the other host, and (the batch pipeline) the apply that pauses after its first fetch
+        (rivet 0.33+ pauses in `rivet plan` first): the window in which the gate finds the paused apply, kills it and sends its
+        retry to the other host."""
         if p.state_db is None:  # SQLite in the state_dir
             kwargs: dict[str, Any] = {"env_from_connections": dict(dagspec.SOURCE_ENV), "env": {"RIVET_STATE_URL": ""}}
         else:
@@ -220,7 +227,6 @@ class MultiHost:
         paused = {
             f"apply.{PAUSED}": {
                 "RIVET_TEST_PAUSE_AT": "pg_after_snapshot_open:15000",
-                "RIVET_TEST_PAUSE_MARKER": f"{dagspec.ROOT}/markers/mh_{PAUSED}",
             }
         }
         exports = found["exports"][:1] if p.load else found["exports"]
@@ -234,6 +240,7 @@ class MultiHost:
         left = [n for n in names if sh(["gcloud", "storage", "buckets", "describe", f"gs://{n}"], check=False).returncode == 0]
         if left:
             raise RuntimeError(f"buckets left after the cleanup: {left}")
+        warehouse.cleanup(self.cloud, self.stack, ())
 
     # --- what the oracles read --------------------------------------------------------------------------------------
 
@@ -268,13 +275,22 @@ class MultiHost:
 
     def hostnames(self, dag: str, run_id: str, tasks: Sequence[str]) -> dict[str, list[str]]:
         """Where each try of each task ran, from the REST API."""
-        return {t: [str(x.get("hostname") or "") for x in self.stand.tries(dag, run_id, t)] for t in tasks}
+        return {t: self.tried_on(dag, run_id, t) for t in tasks}
+
+    def tried_on(self, dag: str, run_id: str, task: str) -> list[str]:
+        """The hosts a task's tries ran on; a task that never started has no tries (the API answers 404): none."""
+        try:
+            return [str(x.get("hostname") or "") for x in self.stand.tries(dag, run_id, task)]
+        except urllib.error.HTTPError as exc:
+            if exc.code != 404:
+                raise
+            return []
 
     def outcomes(self, dag: str, run_id: str) -> str:
         """Each task's state, host(s) and, when it failed, the code its XCom names: the evidence of a failed run."""
         shown = []
         for task, ti in sorted(self.stand.tasks(dag, run_id).items()):
-            hosts = [str(t.get("hostname") or "").split(".")[0] for t in self.stand.tries(dag, run_id, task)]
+            hosts = [h.split(".")[0] for h in self.tried_on(dag, run_id, task)]
             line = f"{task} {ti['state']} on {hosts}"
             if ti["state"] not in ("success", "skipped", None) and task != "watcher":
                 try:
@@ -309,16 +325,15 @@ class MultiHost:
         out = self.stand.compose("exec", "-T", worker_service(host), "python", "-c", KILL_PAUSED).stdout
         return int(out.strip() or 0)
 
-    def marker(self) -> Path:
-        return self.stand.rivet_dir / "markers" / f"mh_{PAUSED}"
-
     def paused_then_killed(self, cell: str, on: str, then: str) -> None:
-        """Wait for the paused apply on `on`, kill it, and send its queue to `then`, where its retry runs (the DAG's
-        retry_delay outlasts the queue move)."""
-        opened = wait_file(self.marker(), timeout=300)
-        self.v.grade(f"{cell}/paused-on-{on}", [] if opened else [f"the {PAUSED} apply never reached its pause"])
-        self.marker().unlink(missing_ok=True)
-        killed = self.kill_paused(on) if opened else 0
+        """Wait for the paused `rivet apply` on `on` (found as a process: `rivet plan` pauses too on 0.33+, so a marker would come early), kill it,
+        and send its queue to `then`, where its retry runs (the DAG's retry_delay outlasts the queue move)."""
+        killed, deadline = 0, time.monotonic() + PAUSE_WITHIN
+        while not killed and time.monotonic() < deadline:
+            killed = self.kill_paused(on)
+            if not killed:
+                time.sleep(1)
+        self.v.grade(f"{cell}/paused-on-{on}", [] if killed else [f"the {PAUSED} apply never reached its pause"])
         self.v.grade(f"{cell}/killed-on-{on}", [] if killed == 1 else [f"{killed} paused rivet apply process(es) killed on {on}"])
         self.stand.route("gate_b", then)
 
@@ -335,7 +350,6 @@ class MultiHost:
             if c.changes:
                 self.stand.psql("gate-source", "rivet", cycle_effect.script("postgres"))
             self.route(routes)
-            self.marker().unlink(missing_ok=True)
             # In `retry` only the graded pipelines run: another extract on host a would race the queue move.
             dags = {p.dag: p for p in PIPELINES if name in p.cycles}
             for dag in dags:
@@ -461,16 +475,18 @@ class MultiHost:
     # --- measurements beyond the cycles -----------------------------------------------------------------------------
 
     def chain(self) -> None:
-        """An extract on host a and the load after it on host b, both on PostgreSQL state: what the load does."""
+        """An extract on host a and the load after it on host b, both on PostgreSQL state (init's BigQuery `load:` block): what is
+        graded is that the load ran rivet on host b instead of refusing the other host's state_dir (PostgreSQL state reads
+        nothing from it). A task with no try is a red cell, not the end of the leg."""
         run_id = "gate_mh_chain_1"
         self.route({"gate_a": "a", "gate_b": "b"})
         self.stand.trigger("gate_mh_chain", run_id)
         state = wait_runs(self.stand, ["gate_mh_chain"], run_id)["gate_mh_chain"]
         print(f"MEASURE airflow-{self.stack} multihost/chain {state}: {self.outcomes('gate_mh_chain', run_id)}", flush=True)
-        # The config has no `load:` block, so rivet's load itself fails; what is graded is that the task ran rivet on
-        # host b instead of refusing the other host's state_dir (PostgreSQL state reads nothing from it).
         load = "load.gate_customers"
-        seen = self.hostnames("gate_mh_chain", run_id, ["apply.gate_customers", load])
+        seen = self.v.guard("multihost/chain/hosts", self.hostnames, "gate_mh_chain", run_id, ["apply.gate_customers", load])
+        if seen is None:
+            return
         x = self.v.guard("multihost/chain/load-on-other-host", self.stand.xcom, "gate_mh_chain", run_id, load)
         if x is not None:
             hosts = [h.split(".")[0] for h in seen["apply.gate_customers"] + seen[load][:1]]
@@ -478,14 +494,13 @@ class MultiHost:
                 "multihost/chain/load-on-other-host",
                 ([f"refused {x['preflight_refusal']}"] if x.get("preflight_refusal") else [])
                 + ([f"ran on {hosts}"] if hosts != [worker_hostname("a"), worker_hostname("b")] else []),
-                ok=f"apply on a, load on b ran rivet: {(x.get('error') or {}).get('code')}",
+                ok=f"apply on a, load on b ran rivet: {(x.get('error') or {}).get('code') or 'loaded'}",
             )
 
     def budget(self, n: int) -> None:
         """crashed_retries=1 across two hosts: the paused apply is killed on a, its retry routed to b and killed there."""
         run_id, cell = f"gate_mh_{n}_budget", "multihost/budget"
         self.route({"gate_a": "a", "gate_b": "a"})
-        self.marker().unlink(missing_ok=True)
         self.stand.trigger("gate_mh_batch", run_id)
         self.paused_then_killed(cell, "a", "b")
         self.paused_then_killed(cell, "b", "b")
