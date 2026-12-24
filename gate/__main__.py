@@ -58,7 +58,8 @@ def main(argv: list[str] | None = None) -> int:
         "--destinations",
         default="",
         help=f"comma-separated destination legs ({','.join(destinations.DESTINATIONS)}): MinIO in the stack, the configs "
-        "`rivet init --s3-bucket` writes, extract-only and loaded into the stack's ClickHouse",
+        "`rivet init --s3-bucket` writes, extract-only and loaded into the stack's ClickHouse; s3-cleanup runs only its "
+        "`cleanup_source` cells, with no cycles",
     )
     ap.add_argument(
         "--state",
@@ -163,6 +164,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(
             f"unknown destination(s) {sorted(set(dests) - set(destinations.DESTINATIONS))}; known: {list(destinations.DESTINATIONS)}"
         )
+    if destinations.NAME in dests and destinations.CLEANUP_ONLY in dests:
+        ap.error(f"--destinations {destinations.NAME} already runs the cleanup cells: not beside {destinations.CLEANUP_ONLY}")
     if args.workers > 1 and (warehouses or engines or args.destinations or args.sabotage):
         ap.error("--workers 2 is a leg of its own: no --warehouses, --sources, --destinations or --sabotage beside it")
     tag = args.tag or time.strftime("%m%d%H%M") + secrets.token_hex(2)
