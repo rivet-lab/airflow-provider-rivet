@@ -37,8 +37,8 @@ def _versions(text: str) -> set[str]:
 
 
 def test_the_live_gate_job_names_exactly_the_airflow_versions_its_default_runs() -> None:
-    gate = _workflow("gate.yml")["jobs"]["gate"]
-    assert _versions(gate["name"]) == set(_airflow_default().split(","))
+    legs = _workflow("gate.yml")["jobs"]["gate"]["strategy"]["matrix"]["include"]
+    assert len(legs) == 2 and [_versions(leg["name"]) for leg in legs] == [set(_airflow_default().split(","))] * 2
 
 
 def test_the_ci_gate_oracles_matrix_runs_the_versions_the_gate_default_runs() -> None:
