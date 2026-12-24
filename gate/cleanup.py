@@ -39,7 +39,7 @@ LIVE = "gate_orders"
 #: How long the paused apply stays live: the loads beside it take well under a minute.
 PAUSE_MS = 240_000
 PAUSE_AT = f"pg_after_snapshot_open:{PAUSE_MS}"
-MARKER = "s3_cleanup"
+LIVE_APPEARS = PAUSE_MS / 1000 + 180
 EXTRACT_DAG = "gate_s3_cleanup_extract"
 PAUSED_DAG = "gate_s3_cleanup_extract_paused"
 #: The constraint that makes a ClickHouse insert fail: no row has a negative id.
@@ -62,7 +62,7 @@ def specs(
     """The cleanup DAGs beside init's config: extract, extract with one apply held live, and one load per export.
     Nothing retries, so a failed load is the run's verdict."""
     common = {"config": config, "state_dir": state_dir, "operator_kwargs": operator_kwargs, "tags": tags}
-    held = {"RIVET_TEST_PAUSE_AT": PAUSE_AT, "RIVET_TEST_PAUSE_MARKER": f"/opt/rivet/markers/{MARKER}"}
+    held = {"RIVET_TEST_PAUSE_AT": PAUSE_AT}
     return [
         dagspec.batch(EXTRACT_DAG, exports=exports, load=False, retries=0, **common),
         dagspec.batch(PAUSED_DAG, exports=exports, load=False, retries=0, task_env={f"apply.{LIVE}": held}, **common),
@@ -194,6 +194,13 @@ class Phase:
         sql = f"SELECT run_id, status, coalesce(prefix, '') FROM run_status WHERE export_name = '{export}' AND status = 'running'"
         return run_rows(self.stand.psql("gate-state", self.leg.cleanup_state_db, sql))
 
+    def ledger_live(self) -> bool:
+        """Whether the ledger shows LIVE's run as `running` (a read that fails is not yet)."""
+        try:
+            return bool(self.running(LIVE))
+        except Exception:
+            return False
+
     def equals_source(self, table: str) -> list[str]:
         source = self.leg.source_rows(self.leg.cleanup_source_dsn)[table]
         got = self.leg.read_clickhouse(self.stand, self.db, table)
@@ -299,14 +306,13 @@ class Phase:
         self.v.grade(f"{G2}/later-load-cleans", cleaned(before, after, prefix(LIVE)))
 
     def live_run(self) -> None:
-        """(3) LIVE's extract is held after it marked itself running: LIVE's load succeeds and deletes nothing, FIRST's
+        """(3) LIVE's extract is held after it marked itself running (rivet 0.33+ pauses in `rivet plan` too, so the ledger
+        row shows only after the first pause and the gate waits LIVE_APPEARS for it, not for the first marker): LIVE's load succeeds and deletes nothing, FIRST's
         load beside it cleans its own prefix; once the run ended, LIVE's next load cleans."""
         cell, run_id = G3, "gate_s3_cleanup_e4"
-        marker = self.stand.rivet_dir / "markers" / MARKER
-        marker.unlink(missing_ok=True)
         self.stand.psql(self.leg.cleanup_service, DATABASE, CHANGES)
         self.stand.trigger(PAUSED_DAG, run_id)
-        paused = self.wait_for("paused apply", marker.exists)
+        appeared = self.wait_for(f"a `running` run of {LIVE}", self.ledger_live, LIVE_APPEARS)
         first_done = self.wait_for(
             f"apply.{FIRST}",
             lambda: (self.stand.tasks(PAUSED_DAG, run_id).get(f"apply.{FIRST}") or {}).get("state") == "success",
@@ -314,9 +320,9 @@ class Phase:
         rows = self.v.guard(f"{cell}/run-is-live", self.running, LIVE) or []
         self.v.grade(
             f"{cell}/run-is-live",
-            ([] if paused else [f"the {LIVE} apply never reached {PAUSE_AT.split(':')[0]}"])
+            ([] if appeared else [f"no `running` run of {LIVE} in run_status within {LIVE_APPEARS:.0f} s of the DAG's start"])
             + ([] if first_done else [f"apply.{FIRST} did not succeed beside the paused run"])
-            + live(rows, LIVE),
+            + (live(rows, LIVE) if appeared else []),
             ok=str(rows),
         )
         before = self.listing("g3-live")

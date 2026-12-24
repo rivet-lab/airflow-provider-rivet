@@ -442,7 +442,8 @@ def play(
     files: set[str] = set()
     high_water: dict[str, Any] = {}
     history: dict[str, list[list[str]]] = {state: [] for state in STATES}
-    for n, c in enumerate(cycle_effect.CYCLES, start=1):
+    only_cleanup = bool(dest_legs) and all(d.cleanup_only for d in dest_legs) and not (leg or src_legs or mig_legs or readme_legs)
+    for n, c in enumerate([] if only_cleanup else cycle_effect.CYCLES, start=1):
         changes = cycle_effect.script("postgres") if c.changes else None
         files, high_water = run_cycle(
             stand, v, n, c.name, changes, cycle_effect.ops(c.name), files, high_water, history, sabotage, leg, src_legs, dest_legs
@@ -469,5 +470,6 @@ def play(
         if src.extras and src.engine.duplicate_db:
             src.unqualified_phase(stand, v, wait_runs)
     for dest in dest_legs:
-        dest.missing_bucket_probe(stand, v, wait_runs)
+        if not dest.cleanup_only:
+            dest.missing_bucket_probe(stand, v, wait_runs)
         dest.cleanup_probe(stand, v, wait_runs)
