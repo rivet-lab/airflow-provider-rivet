@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from gate import multihost
 from gate.multihost import SQLITE_MULTI_HOST, TABLES, MultiHost, cdc_prefix
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -48,3 +49,28 @@ def test_the_cdc_tables_are_looked_up_under_the_prefix_init_wrote() -> None:
     leg.files = lambda p, under: asked.append(under) or set()
     leg._new_snapshots(None, 1)
     assert asked == [f"rivet/cdc/{t}/snapshot" for t in TABLES]
+
+
+def killing(counts: list[int], monkeypatch) -> tuple[list[tuple[str, str]], list[dict]]:
+    """`paused_then_killed` on a host whose paused-apply kill finds `counts` processes poll by poll."""
+    monkeypatch.setattr(multihost.time, "sleep", lambda s: None)
+    routes: list[tuple[str, str]] = []
+    leg = MultiHost.__new__(MultiHost)
+    leg.stand = SimpleNamespace(route=lambda queue, host: routes.append((queue, host)))
+    leg.v = multihost.Verdicts("3.3.2")
+    polls = iter(counts)
+    leg.kill_paused = lambda host: next(polls, 0)
+    leg.paused_then_killed("multihost/retry", "a", "b")
+    return routes, leg.v.rows
+
+
+def test_the_apply_is_waited_for_as_a_process_not_as_the_first_pause(monkeypatch) -> None:
+    routes, rows = killing([0, 0, 1], monkeypatch)
+    assert [r["status"] for r in rows] == ["PASS", "PASS"] and routes == [("gate_b", "b")]
+
+
+@pytest.mark.parametrize(("counts", "failed"), [([], {"paused-on-a", "killed-on-a"}), ([2], {"killed-on-a"})])
+def test_no_paused_apply_or_two_of_them_fail_the_cells(monkeypatch, counts: list[int], failed: set[str]) -> None:
+    monkeypatch.setattr(multihost, "PAUSE_WITHIN", 0.01 if not counts else 300)
+    _, rows = killing(counts, monkeypatch)
+    assert {r["cell"].rsplit("/", 1)[1] for r in rows if r["status"] == "FAIL"} == failed

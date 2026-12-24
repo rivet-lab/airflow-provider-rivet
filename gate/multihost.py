@@ -17,6 +17,7 @@ is a measurement that prints `MEASURE` lines instead of verdicts.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,7 +26,7 @@ from typing import Any
 import yaml
 
 from . import cycle_effect, dagspec, oracle, warehouse
-from .scenario import SEED, Verdicts, grade_runs, wait_file, wait_runs
+from .scenario import SEED, Verdicts, grade_runs, wait_runs
 from .sources import read_config
 from .stand import Stand, sh, worker_hostname, worker_service
 
@@ -40,6 +41,8 @@ HOST_DISK = "/opt/rivet-host"
 RETRY_AFTER = 90
 #: The export whose apply pauses after its first fetch (the window in which the gate kills it).
 PAUSED = "gate_orders"
+#: How long the paused apply may take to show as a process: the 15 s pause of `rivet plan` (0.33+), then the task's start.
+PAUSE_WITHIN = 300
 QUEUE_OF = {"apply.gate_customers": "gate_a", "apply.gate_orders": "gate_b", "run": "gate_cdc"}
 #: Which host consumes each queue in each cycle: every export changes host from one cycle to the next. In `retry` the
 #: paused apply starts on `a`, is killed there, and its retry is sent to `b`.
@@ -197,8 +200,9 @@ class MultiHost:
     @staticmethod
     def spec(p: Pipeline, found: Mapping[str, Any]) -> dict[str, Any]:
         """The DAG of one pipeline: the config init wrote, the queue of each task, the retry that waits for the gate to move
-        the killed task's queue to the other host, and (the batch pipeline) the apply that pauses after its first fetch,
-        announced by a marker the gate polls: the window in which the gate kills it and sends its retry to the other host."""
+        the killed task's queue to the other host, and (the batch pipeline) the apply that pauses after its first fetch
+        (rivet 0.33+ pauses in `rivet plan` first): the window in which the gate finds the paused apply, kills it and sends its
+        retry to the other host."""
         if p.state_db is None:  # SQLite in the state_dir
             kwargs: dict[str, Any] = {"env_from_connections": dict(dagspec.SOURCE_ENV), "env": {"RIVET_STATE_URL": ""}}
         else:
@@ -220,7 +224,6 @@ class MultiHost:
         paused = {
             f"apply.{PAUSED}": {
                 "RIVET_TEST_PAUSE_AT": "pg_after_snapshot_open:15000",
-                "RIVET_TEST_PAUSE_MARKER": f"{dagspec.ROOT}/markers/mh_{PAUSED}",
             }
         }
         exports = found["exports"][:1] if p.load else found["exports"]
@@ -309,16 +312,15 @@ class MultiHost:
         out = self.stand.compose("exec", "-T", worker_service(host), "python", "-c", KILL_PAUSED).stdout
         return int(out.strip() or 0)
 
-    def marker(self) -> Path:
-        return self.stand.rivet_dir / "markers" / f"mh_{PAUSED}"
-
     def paused_then_killed(self, cell: str, on: str, then: str) -> None:
-        """Wait for the paused apply on `on`, kill it, and send its queue to `then`, where its retry runs (the DAG's
-        retry_delay outlasts the queue move)."""
-        opened = wait_file(self.marker(), timeout=300)
-        self.v.grade(f"{cell}/paused-on-{on}", [] if opened else [f"the {PAUSED} apply never reached its pause"])
-        self.marker().unlink(missing_ok=True)
-        killed = self.kill_paused(on) if opened else 0
+        """Wait for the paused `rivet apply` on `on` (found as a process: `rivet plan` pauses too on 0.33+, so a marker would come early), kill it,
+        and send its queue to `then`, where its retry runs (the DAG's retry_delay outlasts the queue move)."""
+        killed, deadline = 0, time.monotonic() + PAUSE_WITHIN
+        while not killed and time.monotonic() < deadline:
+            killed = self.kill_paused(on)
+            if not killed:
+                time.sleep(1)
+        self.v.grade(f"{cell}/paused-on-{on}", [] if killed else [f"the {PAUSED} apply never reached its pause"])
         self.v.grade(f"{cell}/killed-on-{on}", [] if killed == 1 else [f"{killed} paused rivet apply process(es) killed on {on}"])
         self.stand.route("gate_b", then)
 
@@ -335,7 +337,6 @@ class MultiHost:
             if c.changes:
                 self.stand.psql("gate-source", "rivet", cycle_effect.script("postgres"))
             self.route(routes)
-            self.marker().unlink(missing_ok=True)
             # In `retry` only the graded pipelines run: another extract on host a would race the queue move.
             dags = {p.dag: p for p in PIPELINES if name in p.cycles}
             for dag in dags:
@@ -485,7 +486,6 @@ class MultiHost:
         """crashed_retries=1 across two hosts: the paused apply is killed on a, its retry routed to b and killed there."""
         run_id, cell = f"gate_mh_{n}_budget", "multihost/budget"
         self.route({"gate_a": "a", "gate_b": "a"})
-        self.marker().unlink(missing_ok=True)
         self.stand.trigger("gate_mh_batch", run_id)
         self.paused_then_killed(cell, "a", "b")
         self.paused_then_killed(cell, "b", "b")
