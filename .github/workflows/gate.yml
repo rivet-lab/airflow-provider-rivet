@@ -20,9 +20,15 @@ permissions:
 
 jobs:
   gate:
-    name: Airflow 2.10.5 and 3.3.2 on rivet ${{ inputs.rivet || 'latest' }}
+    name: ${{ matrix.name }} on rivet ${{ inputs.rivet || 'latest' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: "Airflow 2.10.5 and 3.3.2", args: "", verdicts: gate-verdicts}
+          - {name: "Cleanup cells (S3, ClickHouse) on Airflow 2.10.5 and 3.3.2", args: "--destinations s3-cleanup", verdicts: gate-verdicts-cleanup}
     steps:
       - uses: actions/checkout@v7
       - uses: taiki-e/install-action@v2.87.22
@@ -47,10 +53,10 @@ jobs:
           tar -xzf "rivet-dl/$asset" -C rivet-dl
           find rivet-dl -type f -name rivet -exec cp {} ./rivet-bin \;
           chmod +x rivet-bin
-      - run: uv run --only-group gate python -m gate --rivet-bin ./rivet-bin --verdicts verdicts.jsonl
+      - run: uv run --only-group gate python -m gate --rivet-bin ./rivet-bin ${{ matrix.args }} --verdicts verdicts.jsonl
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gate-verdicts
+          name: ${{ matrix.verdicts }}
           path: verdicts.jsonl
           if-no-files-found: ignore

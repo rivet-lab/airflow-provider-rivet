@@ -221,7 +221,7 @@ compose project and the image carry the run tag (`--tag`, default `%m%d%H%M` + 4
 
 Options: `--rivet-bin` (required), `--airflow` (comma-separated versions, default both), `--work` (working
 directory, default a fresh temporary one), `--verdicts <file>` (one JSON line per graded cell), `--keep`,
-`--sabotage drop-delta-file` or `warehouse-value`, `--tag` (the run tag), `--destinations s3` (below), `--workers 2`
+`--sabotage drop-delta-file` or `warehouse-value`, `--tag` (the run tag), `--destinations s3` or `s3-cleanup` (only the `cleanup/...` cells, below; the Live gate workflow runs it beside the default run), `--workers 2`
 (the multi-host leg below), `--state compose-postgres`, `--migrate-from <rivet 0.32.1>` and `--client-override <dir>`
 (the client stack, below).
 
@@ -504,5 +504,5 @@ gcloud iam service-accounts add-iam-policy-binding afgate-secrets-reader@rivet-d
 ```
 
 rivet's own release gate does not run this gate: rivet has no hook for it. The `Live gate` workflow here runs it
-against a released binary, on demand and inside the release: an `airflow-v*` tag publishes to PyPI only after it passes; a release older than the minimum the package runs (`MIN_RIVET_VERSION`, read by
+against a released binary (the default run and, in a job beside it, `--destinations s3-cleanup`), on demand and inside the release: an `airflow-v*` tag publishes to PyPI only after it passes; a release older than the minimum the package runs (`MIN_RIVET_VERSION`, read by
 `dev/min_rivet.py`) is refused before the binary is downloaded.
