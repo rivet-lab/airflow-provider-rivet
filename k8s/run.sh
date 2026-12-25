@@ -68,7 +68,7 @@ run_dag() {
 
 step "wait for the DAGs to parse"
 for _ in $(seq 1 40); do
-  n=$($SCHED airflow dags list -o json 2>/dev/null | grep -c rivet_k8s || true)
+  n=$($SCHED airflow dags list 2>/dev/null | grep -c rivet_k8s || true)
   [ "$n" -ge 2 ] && break
   sleep 10
 done
@@ -99,7 +99,7 @@ endstep
 
 step "cdc on a pod is refused"
 run_dag rivet_k8s_pg_cdc failed
-found=$(for p in $($K get pods -o name | grep rivet-k8s-pg-cdc || true); do $K logs "$p" 2>&1 | grep RIVET_AIRFLOW_CDC_ON_POD | head -2; done)
+found=$(for p in $($K get pods -o name | grep rivet-k8s-pg-cdc || true); do $K logs "$p" 2>&1 | grep -m1 RIVET_AIRFLOW_CDC_ON_POD || true; done)
 echo "$found"
 [ -n "$found" ]
 endstep
