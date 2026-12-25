@@ -180,6 +180,7 @@ def test_a_name_that_needs_escaping_is_percent_escaped_whole_and_an_empty_or_mis
     assert asset_uri({}, "t") == "rivet://None/t"
     assert asset_uri({"target": "clickhouse"}, "t", "") == "rivet://clickhouse/t"
     assert asset_uri({"target": "clickhouse"}, "t", "x://h//") == "x://h/t"
+    assert asset_uri({"target": "clickhouse"}, "t", "x://hX/") == "x://hX/t"
 
 
 def test_two_exports_of_one_table_get_a_task_each_named_after_both_and_a_compaction_is_waited_for(tmp_path: Path) -> None:
