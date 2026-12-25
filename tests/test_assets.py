@@ -214,7 +214,7 @@ class Ti:
     def __init__(self, payloads: dict[str, Any]) -> None:
         self.payloads, self.asked = payloads, []
 
-    def xcom_pull(self, task_ids: Any = None, key: str = "return_value") -> Any:
+    def xcom_pull(self, task_ids: Any = None, key: str = "unset") -> Any:
         self.asked.append((task_ids, key))
         return [self.payloads[t] for t in task_ids if t in self.payloads]
 
