@@ -19,6 +19,7 @@
 
 # Reference
 
+- [Comparison with dlt and ingestr](comparison.md)
 - [Capabilities](capabilities.md)
 - [Overlap and known limits](limits.md)
 - [Development](development.md)

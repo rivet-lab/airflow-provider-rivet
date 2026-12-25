@@ -15,12 +15,52 @@
   <a href="https://github.com/rivet-lab/airflow-provider-rivet/blob/main/LICENSE"><img src="https://img.shields.io/github/license/rivet-lab/airflow-provider-rivet" alt="license"></a>
 </p>
 
-Apache Airflow operators and DAG builders that run the [rivet](https://github.com/rivet-lab/rivet)
+Read straight from your production database, with no replica, and land typed Parquet. rivet is built for the main
+backend databases (PostgreSQL, MySQL, SQL Server, Oracle, MongoDB), not for a long list of sources:
+
+- **Gentle on a source that has no replica.** Each export has a tuning profile (`fast`, `balanced`, `safe`) that sets
+  batch size, pauses and timeouts on the source session, and `rivet check` reports a verdict before the first run.
+- **Types arrive as native as the format allows.** In our tests `uuid`, `json`, `interval`, `time(6)`, `bit`, `set` and
+  large decimals kept their type in Parquet, and a declared type that does not match the column is refused, not written
+  as `NULL` ([measurements](docs/comparison.md#types)).
+- **Small footprint.** One binary; state in SQLite or PostgreSQL, and a bucket or a directory for the files. No telemetry: rivet's code has no
+  usage reporting or update check, and connects only to the source, destinations, warehouses, secret manager and
+  notification webhook you configure (as of rivet 0.34.0).
+
+This repository is the Apache Airflow part: operators and DAG builders that run the [rivet](https://github.com/rivet-lab/rivet)
 binary on the worker as a subprocess and turn its result into Airflow's: retry or stop, which
 unit failed, and what to do about it. The contract it implements is
 [ADR-0039](https://github.com/rivet-lab/rivet/blob/main/docs/adr/0039-scheduler-contract.md).
 
 rivet itself (sources, destinations, warehouses, CDC, configs): **<https://github.com/rivet-lab/rivet>**.
+How it compares with dlt and ingestr, including where it is slower or heavier: [Comparison](docs/comparison.md).
+
+## Try it in a minute, no Docker
+
+This runs rivet alone, without Airflow, on a table of yours and reads the result with DuckDB, which here only reads
+the Parquet files rivet wrote (there is no DuckDB destination). It needs Python 3.8+ and a PostgreSQL or MySQL
+database you can read; `orders` is a placeholder for one of your tables.
+
+```bash
+pip install rivet-cli duckdb
+export DATABASE_URL='postgresql://user:password@db-host:5432/app'   # or mysql://user:password@db-host:3306/app
+rivet init --source-env DATABASE_URL --table orders -o rivet.yaml
+rivet run -c rivet.yaml --validate
+python -c "import duckdb; duckdb.sql(\"select * from read_parquet('output/orders/*.parquet') limit 5\").show()"
+```
+
+`rivet init` reads the table's columns from the live database and writes `rivet.yaml`; `rivet run` writes Parquet to
+`./output/orders/` and reads every file back to check its row count. On a 500-row table both commands finish in well
+under a second. rivet only reads from the source.
+
+**If `rivet run` refuses a `numeric` column.** A PostgreSQL `numeric` declared without precision, such as
+`amount numeric`, makes `rivet init` write `amount: decimal(38,18)` under `columns:`, and `rivet run` then stops with
+`RIVET_SOURCE_OVERRIDE_WIRE_MISMATCH` ([rivet#1840](https://github.com/rivet-lab/rivet/issues/1840), open). Delete
+that entry from `rivet.yaml` (the `amount: decimal(38,18)` line and its `# REVIEW` comment, and the `columns:` key above
+them if nothing else is under it) and run again:
+the column arrives as a string with every digit kept.
+
+The same `rivet.yaml` is what the Airflow operators below run, so the next step is to put it in a DAG.
 
 ## Start here
 
@@ -116,7 +156,7 @@ RUN pip install --no-cache-dir airflow-provider-rivet
 
 The operators run `rivet` from the worker's `PATH`, else the binary `rivet-cli` installed into
 Airflow's environment (`bin/rivet` of its virtualenv). To run another build, pass `rivet_bin="/abs/path/rivet"` (for example one
-copied from the `ghcr.io/panchenkoai/rivet` image).
+copied from the `ghcr.io/rivet-lab/rivet` image).
 
 **Versions.** Install one provider version in every Airflow service (scheduler, DAG processor, workers): a DAG file
 written for a newer provider fails its parse with an `ImportError` of the name it lacks. The quickstart DAG file and
@@ -190,6 +230,7 @@ The same pages, with the command builder: https://rivet-lab.github.io/airflow-pr
 
 | Topic | |
 |---|---|
+| [Comparison with dlt and ingestr](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/comparison.md) | measured speed, harm to the source and types, and where rivet is not ahead |
 | [Quickstart](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/quickstart.md) | Docker Compose with Airflow 2.10 or 3.3, demo MySQL and PostgreSQL, MinIO and ClickHouse: CDC and batch pipelines in minutes, then your own database ([command builder](https://rivet-lab.github.io/airflow-provider-rivet/your-database.html)) |
 | [Add your own database](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/your-database.md) | the commands that add your MySQL or PostgreSQL database as a pipeline of the quickstart stack; with the form that writes them on the [docs site](https://rivet-lab.github.io/airflow-provider-rivet/your-database.html) |
 | [Operators](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/operators.md) | each operator, its parameters, the XCom value, reading the task log |
