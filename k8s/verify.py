@@ -12,7 +12,10 @@ import pyarrow.parquet as pq
 def main(endpoint: str, bucket: str, prefix: str) -> None:
     """Print the number of Parquet files and rows under bucket/prefix."""
     s3 = boto3.client(
-        "s3", endpoint_url=endpoint, aws_access_key_id="rivet", aws_secret_access_key="rivet_minio_demo",
+        "s3",
+        endpoint_url=endpoint,
+        aws_access_key_id="rivet",
+        aws_secret_access_key="rivet_minio_demo",
         region_name="us-east-1",
     )
     files = rows = 0

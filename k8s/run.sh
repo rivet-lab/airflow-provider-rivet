@@ -30,7 +30,7 @@ kind load docker-image rivet-k8s:test --name rivet-k8s
 endstep
 
 step "data services"
-kubectl create namespace $NS --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -f k8s/namespace.yaml
 $K create configmap data-postgres-init --from-file=00-state.sql=k8s/init-state.sql \
   --from-file=10-shop.sql=quickstart/demo/postgres.sql --dry-run=client -o yaml | $K apply -f -
 kubectl apply -f k8s/infra.yaml
