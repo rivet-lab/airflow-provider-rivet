@@ -39,6 +39,7 @@ UNIT_WORD = {"load": "table", "compact": "table"}
 JOBS_SHOWN = 3  # warehouse job ids named on a unit line; the rest are counted
 DML = (("rows_inserted", "inserted"), ("rows_updated", "updated"), ("rows_deleted", "deleted"))
 STOP_WORD = {"refusal": "REFUSED", "crashed": "CRASHED"}
+DRIFT_ACTION = "set `on_schema_drift: warn` in the export to accept the changed columns; a retry stops the same way until then"
 
 
 def _plural(count: int, word: str) -> str:
@@ -126,6 +127,11 @@ def _target(record: dict[str, Any]) -> str | None:
 def _why(text: Any) -> str:
     """`: <rivet's reason>` after a failure line, nothing when rivet gave none."""
     return f": {text}" if isinstance(text, str) and text else ""
+
+
+def _action(error: dict[str, Any]) -> str | None:
+    """What rivet printed as the action, or for a schema-drift stop the way to accept the change."""
+    return error.get("action") or (DRIFT_ACTION if error.get("class") == "schema_drift" else None)
 
 
 def _locks(acquired: list[dict[str, Any]]) -> str:
@@ -288,8 +294,8 @@ class TaskLog:
             parts[0] += f" {class_}"
         retried = payload.get("decision") == "retry"
         parts.append(f"retryable, {retry_text}" if retried else "final")
-        if error.get("action"):
-            parts.append(f"action: {error['action']}")
+        if action := _action(error):
+            parts.append(f"action: {action}")
         failed = [u for u in units if u.get("status") == "failed"]
         runs = [u["run_id"] for u in failed if isinstance(u.get("run_id"), str)]
         run = f" (run {runs[0]})" if len(runs) == 1 else ""

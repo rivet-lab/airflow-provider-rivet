@@ -12,6 +12,8 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ### Changed
 
+- A task that rivet stopped with exit 4 (`schema_drift`, `on_schema_drift: fail`) now says in its headline how to accept the change. New page `docs/schema-changes.md`: what a CDC stream does when a column is added in the source, per engine, with what was run and what was read.
+- Python 3.11 is supported (`requires-python >=3.11`; it was 3.12+), together with 3.12, 3.13 and 3.14. CI runs the tests on Airflow 2.10.5 and 3.3.2 under Python 3.11, and on 3.12-3.14 as before. Airflow 2.10 runs on 3.11 and 3.12 only, and Airflow 3.3.2 supports 3.10+; 3.10 stays out of range on purpose. The two test guards that read source tokens or f-string offsets now handle the 3.11 tokenizer, where an f-string is one string token.
 - `docs/your-database.md` shows the commands of one worked example (a PostgreSQL `billing` database, a batch pipeline) instead of `{{…}}` placeholders that GitHub cannot fill; the form on the docs site still rewrites them with your values, and a test holds the page to what the form writes for the example.
 
 ## 0.4.0 (2026-12-23)
