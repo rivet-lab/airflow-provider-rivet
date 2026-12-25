@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Live Kubernetes check: kind + the official Airflow chart (KubernetesExecutor), provider and rivet baked in the image.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+NS=airflow
+CHART_VERSION="${AIRFLOW_CHART_VERSION:-1.18.0}"
+K="kubectl -n $NS"
+SCHED="$K exec deploy/airflow-scheduler -c scheduler --"
+PF=""
+
+step() { echo "::group::$*"; }
+endstep() { echo "::endgroup::"; }
+
+dump() {
+  $K get pods -o wide || true
+  for p in $($K get pods -o name | grep -E 'rivet|scheduler|dag-processor|api-server' || true); do
+    echo "--- $p"; $K logs "$p" --all-containers --tail=80 || true
+  done
+  $SCHED sh -c 'find /opt/airflow/logs -name "*.log" | head -50' || true
+}
+finish() { rc=$?; [ -z "$PF" ] || kill "$PF" 2>/dev/null || true; [ $rc -eq 0 ] || dump; exit $rc; }
+trap finish EXIT
+
+step "cluster and images"
+kind get clusters | grep -qx rivet-k8s || kind create cluster --name rivet-k8s --config k8s/kind.yaml
+docker build -f quickstart/Dockerfile --build-arg AIRFLOW_VERSION=3.3.2 --build-arg PROVIDER=local \
+  ${RIVET_VERSION:+--build-arg RIVET_VERSION=$RIVET_VERSION} -t rivet-k8s-base:test .
+docker build -f k8s/Dockerfile -t rivet-k8s:test .
+kind load docker-image rivet-k8s:test --name rivet-k8s
+endstep
+
+step "data services"
+kubectl create namespace $NS --dry-run=client -o yaml | kubectl apply -f -
+$K create configmap data-postgres-init --from-file=00-state.sql=k8s/init-state.sql \
+  --from-file=10-shop.sql=quickstart/demo/postgres.sql --dry-run=client -o yaml | $K apply -f -
+kubectl apply -f k8s/infra.yaml
+$K rollout status deploy/data-postgres --timeout=180s
+$K rollout status deploy/minio --timeout=180s
+$K run mc --rm -i --restart=Never --image=minio/mc --command -- sh -c \
+  'mc alias set m http://minio:9000 rivet rivet_minio_demo && mc mb -p m/k8s-batch m/k8s-cdc'
+endstep
+
+step "airflow chart $CHART_VERSION"
+helm repo add apache-airflow https://airflow.apache.org
+helm repo update
+helm upgrade --install airflow apache-airflow/airflow --version "$CHART_VERSION" -n $NS -f k8s/values.yaml \
+  --timeout 10m --wait
+endstep
+
+dag_state() {
+  $SCHED airflow dags list-runs "$1" -o json 2>/dev/null | python3 -c '
+import json, sys
+runs = json.loads(sys.stdin.read() or "[]")
+print(runs[0]["state"] if runs else "none")'
+}
+
+run_dag() {
+  local dag=$1 want=$2 state=none
+  $SCHED airflow dags unpause "$dag" >/dev/null
+  $SCHED airflow dags trigger "$dag" >/dev/null
+  for _ in $(seq 1 90); do
+    sleep 10
+    state=$(dag_state "$dag")
+    if [ "$state" = success ] || [ "$state" = failed ]; then break; fi
+  done
+  echo "$dag -> $state (want $want)"
+  [ "$state" = "$want" ]
+}
+
+step "wait for the DAGs to parse"
+for _ in $(seq 1 40); do
+  n=$($SCHED airflow dags list -o json 2>/dev/null | grep -c rivet_k8s || true)
+  [ "$n" -ge 2 ] && break
+  sleep 10
+done
+$SCHED airflow dags list-import-errors || true
+endstep
+
+$K port-forward svc/minio 19000:9000 >/dev/null 2>&1 &
+PF=$!
+sleep 3
+count() { python3 k8s/verify.py http://127.0.0.1:19000 "$@"; }
+
+step "batch run 1"
+run_dag rivet_k8s_pg_batch success
+count k8s-batch exports/customers/ | tee /tmp/c1
+count k8s-batch exports/orders/ | tee /tmp/o1
+grep -q ' 1000$' /tmp/c1 && grep -q ' 5000$' /tmp/o1
+endstep
+
+step "batch run 2 after changes (incremental, state in Postgres across pods)"
+$K exec deploy/data-postgres -- psql -U postgres -d shop -c \
+  "UPDATE orders SET status='paid' WHERE id <= 50; INSERT INTO customers (name, tier) VALUES ('late 1','pro'),('late 2','free');"
+run_dag rivet_k8s_pg_batch success
+count k8s-batch exports/customers/ | tee /tmp/c2
+count k8s-batch exports/orders/ | tee /tmp/o2
+grep -q ' 1002$' /tmp/c2 && grep -q ' 5050$' /tmp/o2
+$K get pods
+endstep
+
+step "cdc on a pod is refused"
+run_dag rivet_k8s_pg_cdc failed
+found=$($SCHED sh -c 'grep -rl RIVET_AIRFLOW_CDC_ON_POD /opt/airflow/logs | head -3')
+echo "$found"
+[ -n "$found" ]
+endstep
+echo "k8s live check: all green"

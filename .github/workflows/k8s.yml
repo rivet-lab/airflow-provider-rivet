@@ -1,0 +1,29 @@
+name: Kubernetes live check
+
+on:
+  workflow_dispatch:
+    inputs:
+      rivet:
+        description: "rivet-cli version in the image (default: the Dockerfile's)"
+        required: false
+  pull_request:
+    paths: ["k8s/**", ".github/workflows/k8s.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  k8s:
+    name: kind + Airflow chart (KubernetesExecutor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: helm/kind-action@v1
+        with:
+          install_only: true
+      - uses: azure/setup-helm@v4
+      - run: pip install pyarrow boto3
+      - run: k8s/run.sh
+        env:
+          RIVET_VERSION: ${{ inputs.rivet }}

@@ -1,0 +1,34 @@
+executor: KubernetesExecutor
+airflowVersion: "3.3.2"
+images:
+  airflow: { repository: rivet-k8s, tag: test, pullPolicy: Never }
+postgresql: { enabled: false }
+data:
+  metadataConnection:
+    user: airflow
+    pass: airflow_demo
+    protocol: postgresql
+    host: data-postgres
+    port: 5432
+    db: airflow
+    sslmode: disable
+redis: { enabled: false }
+triggerer: { enabled: false }
+statsd: { enabled: false }
+dags:
+  persistence: { enabled: false }
+  gitSync: { enabled: false }
+logs:
+  persistence: { enabled: true, size: 1Gi }
+env:
+  - { name: AIRFLOW__CORE__LOAD_EXAMPLES, value: "False" }
+  - { name: AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION, value: "False" }
+  - { name: AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL, value: "15" }
+  - name: AIRFLOW_CONN_RIVET_SOURCE
+    value: '{"conn_type": "postgres", "host": "data-postgres", "port": 5432, "schema": "shop", "login": "rivet", "password": "rivet_demo"}'
+  - name: AIRFLOW_CONN_RIVET_STATE_PG_BATCH
+    value: '{"conn_type": "postgres", "host": "data-postgres", "port": 5432, "schema": "rivet_state_k8s_batch", "login": "rivet_state", "password": "rivet_state_demo", "extra": {"rivet_params": "sslmode=disable"}}'
+  - name: AIRFLOW_CONN_RIVET_STATE_PG_CDC
+    value: '{"conn_type": "postgres", "host": "data-postgres", "port": 5432, "schema": "rivet_state_k8s_cdc", "login": "rivet_state", "password": "rivet_state_demo", "extra": {"rivet_params": "sslmode=disable"}}'
+  - name: AIRFLOW_CONN_RIVET_S3
+    value: '{"conn_type": "aws", "login": "rivet", "password": "rivet_minio_demo", "extra": {"region_name": "us-east-1", "endpoint_url": "http://minio:9000"}}'

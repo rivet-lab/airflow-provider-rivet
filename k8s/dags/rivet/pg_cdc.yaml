@@ -1,0 +1,11 @@
+source:
+  type: postgres
+  url_env: RIVET_SOURCE_URL
+  tls: { mode: disable }
+
+exports:
+  - name: customers_cdc
+    table: customers
+    mode: cdc
+    format: parquet
+    destination: { type: s3, bucket: k8s-cdc, prefix: exports/customers/, region: us-east-1 }
