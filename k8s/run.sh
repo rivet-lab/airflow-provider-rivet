@@ -142,7 +142,12 @@ echo "$found"
 endstep
 
 pvc_sh() {
-  $K run pvc-sh-$RANDOM --rm -i --restart=Never --image=busybox --overrides='{"spec":{"volumes":[{"name":"s","persistentVolumeClaim":{"claimName":"rivet-state"}}],"containers":[{"name":"c","image":"busybox","stdin":true,"command":["sh","-c","'"$1"'"],"volumeMounts":[{"name":"s","mountPath":"/rivet-state"}]}]}}'
+  local spec
+  spec=$(python3 -c 'import json, sys
+print(json.dumps({"spec": {"volumes": [{"name": "s", "persistentVolumeClaim": {"claimName": "rivet-state"}}],
+  "containers": [{"name": "c", "image": "busybox", "command": ["sh", "-c", sys.argv[1]],
+  "volumeMounts": [{"name": "s", "mountPath": "/rivet-state"}]}]}}))' "$1")
+  $K run "pvc-sh-$RANDOM" --rm -i --restart=Never --image=busybox --overrides="$spec"
 }
 psql_src() { $K exec deploy/data-postgres -- psql -U postgres -d shop -qAt -c "$1"; }
 cdc_rows() { count k8s-cdc pvc/cdc/ | awk '{print $3}'; }
