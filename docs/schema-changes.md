@@ -2,7 +2,7 @@
 
 What a CDC stream does when someone runs `ALTER TABLE ... ADD COLUMN` on a captured table. The provider adds nothing of its own here: the behaviour is rivet's, and the task ends as `rivet run` ends.
 
-**Run** below means: tried against rivet 0.34.0 with a local Parquet destination and `until_current: true`. **Read** means taken from rivet's documentation (`docs/reference/cdc.md`, `cdc-failure-modes.md`) and not run by us.
+**Run** below means: tried against rivet 0.34.0 with a local Parquet destination and `until_current: true` (PostgreSQL and MySQL in a container, SQL Server on a MacBook). **Read** means taken from rivet's documentation (`docs/reference/cdc.md`, `cdc-failure-modes.md`) and not run by us.
 
 ## PostgreSQL and MySQL (run)
 
@@ -23,11 +23,16 @@ MySQL with `source.columns_from: grants` (run): any statement that names a captu
 
 `rivet load` adds the column to the base table and to `<table>__changes` (`ADD COLUMN IF NOT EXISTS`) on BigQuery, ClickHouse and Snowflake; rows loaded earlier read NULL. For ClickHouse the loading user needs `ALTER ADD COLUMN`. The provider's live gate runs this on MySQL into BigQuery (`hot-ddl-open`, `hot-ddl-after`).
 
+## SQL Server (run, on the MacBook, rivet 0.34.0)
+
+- After `ALTER TABLE ... ADD note` the next run stops with `RIVET_SOURCE_CDC_PREREQUISITE` and writes nothing. `on_schema_drift` (`warn` or `fail`) makes no difference, a retry stops the same way, the checkpoint does not move.
+- The cure is the documented one: enable CDC again with a second capture instance (`dbo_orders_v2`) over all columns and point `cdc.capture_instance` at it. With the old checkpoint that run stops with `RIVET_SOURCE_CDC_LOG_GAP` (exit 5): the new instance starts above the checkpoint and holds none of the earlier rows, which stay only in the old instance. After the re-baseline rivet's message prints, the files held the source's rows once each (the rows written before and after the ALTER), the table equalled the source, and the next run was clean.
+- With `columns_from: grants` the old instance gives the same stop, and the message names the new column and prints the command that creates the new instance.
+
 ## Other engines (read, not run)
 
 | Engine | What rivet's documentation says |
 |---|---|
-| SQL Server | A capture instance keeps the columns it was created with, so a new column never reaches the change table. A run that sees the table outgrow the instance stops with `RIVET_SOURCE_CDC_PREREQUISITE`. Enable CDC again with the full column list (a new instance), point `cdc.capture_instance` at it, and re-baseline the table |
 | Oracle | A change written before the ALTER and mined after it is refused with `RIVET_SOURCE_CDC_UNDECODABLE`; nothing is delivered and the checkpoint stays |
 | MongoDB | No schema; not described |
 
