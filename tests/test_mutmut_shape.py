@@ -37,8 +37,9 @@ def _marked(lines: list[str], node: ast.FunctionDef, col: int) -> list[str]:
     """The lines with the first one-line string of the body wrapped in XX inside its quotes, or unchanged."""
     body = node.body[1:] if isinstance(node.body[0], ast.Expr) and isinstance(node.body[0].value, ast.Constant) else node.body
     for stmt in body:
+        inside_fstring = {id(part) for sub in ast.walk(stmt) if sys.version_info < (3, 12) and isinstance(sub, ast.JoinedStr) for part in ast.walk(sub)}
         for sub in ast.walk(stmt):
-            if isinstance(sub, ast.Constant) and isinstance(sub.value, str) and sub.lineno == sub.end_lineno:
+            if id(sub) not in inside_fstring and isinstance(sub, ast.Constant) and isinstance(sub.value, str) and sub.lineno == sub.end_lineno:
                 row = sub.lineno - node.lineno
                 start, end = sub.col_offset - col, sub.end_col_offset - col
                 literal = lines[row][start:end]

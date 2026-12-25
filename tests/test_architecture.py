@@ -124,6 +124,9 @@ def _ast_sites(rule: dict[str, Any], path: str, tree: ast.AST, lines: list[str])
             found.append(Site(path, scope, line, lines[line - 1].strip()))
     return found
 
+FSTRING_START = getattr(tokenize, "FSTRING_START", -1)
+FSTRING_END = getattr(tokenize, "FSTRING_END", -1)
+
 
 def _literal_groups(source: str) -> list[list[tuple[bool, str, int]]]:
     """Runs of adjacent string literals, each as (is an f-string, text, line); an f-string is one item."""
@@ -133,9 +136,9 @@ def _literal_groups(source: str) -> list[list[tuple[bool, str, int]]]:
     depth = 0
     for token in tokenize.generate_tokens(io.StringIO(source).readline):
         if depth:
-            if token.type == tokenize.FSTRING_START:
+            if token.type == FSTRING_START:
                 depth += 1
-            elif token.type == tokenize.FSTRING_END:
+            elif token.type == FSTRING_END:
                 depth -= 1
                 if depth == 0 and start is not None:
                     current.append((True, "", start.start[0]))
@@ -145,7 +148,7 @@ def _literal_groups(source: str) -> list[list[tuple[bool, str, int]]]:
         if token.type == tokenize.STRING:
             prefix = token.string[: min(i for i, c in enumerate(token.string) if c in "'\"")].lower()
             current.append(("f" in prefix, token.string, token.start[0]))
-        elif token.type == tokenize.FSTRING_START:
+        elif token.type == FSTRING_START:
             start, depth = token, 1
         elif current:
             groups.append(current)
