@@ -13,8 +13,8 @@ from typing import Any
 from . import _yaml
 from .capabilities import GCP_SECRET_MIN_RIVET_VERSION, MIN_RIVET_VERSION, Capabilities, ProbeFailed, probe
 from .codes import Code
-from .engine_names import POSTGRES, SQLITE
-from .exports import entries_of, may_be_cdc, mode_of, name_of
+from .engine_names import CDC_POSITION_IN_SOURCE, POSTGRES, SQLITE
+from .exports import entries_of, mapping_of, may_be_cdc, mode_of, name_of
 from .fsutil import path_exists
 from .refusal import SETUP_GUIDE, PreflightRefusal
 
@@ -284,19 +284,20 @@ def _refuse_unknown_export(config_path: str, modes: Mapping[str, str], export: s
         raise PreflightRefusal(Code.EXPORT_UNKNOWN, f"config {config_path} has no export `{export}`")
 
 
-def _refuse_pod(kind: str, is_cdc: bool) -> None:
-    """Refuse a pod whose state would be lost with it: SQLite state, or a CDC stream's checkpoint file."""
+def _refuse_pod(kind: str, is_cdc: bool, config: Mapping[str, Any]) -> None:
+    """Refuse a pod whose state would be lost with it: SQLite state, or a CDC stream whose position is a file."""
     if kind != POSTGRES:
         raise PreflightRefusal(
             Code.STATE_SQLITE_ON_POD,
             "this worker is an ephemeral pod and RIVET_STATE_URL is not a postgres URL; SQLite state would be "
             "lost with the pod and every later task would start from an empty state",
         )
-    if is_cdc:
+    if is_cdc and mapping_of(config.get("source")).get("type") not in CDC_POSITION_IN_SOURCE:
         raise PreflightRefusal(
             Code.CDC_ON_POD,
-            "CDC is refused on an ephemeral pod: the stream's checkpoint is a file and would live on the pod's "
-            "disk; this holds until rivet stores the checkpoint in the state database",
+            "CDC is refused on an ephemeral pod: this source's stream position is a checkpoint file and would live on "
+            'the pod\'s disk; mount a persistent volume at one path in every pod, declare deployment="local" and give '
+            f"state_dir on it (see {SETUP_GUIDE}), or use PostgreSQL CDC, whose position is the source's replication slot",
         )
 
 
@@ -361,7 +362,7 @@ def run_preflight(  # noqa: PLR0913
     _refuse_unknown_export(config_path, modes, export)
     is_cdc = cdc or any(may_be_cdc(mode) for name, mode in modes.items() if export in (None, name))
     if where == "pod":
-        _refuse_pod(kind, is_cdc)
+        _refuse_pod(kind, is_cdc, result.config)
     elif kind == SQLITE or is_cdc or state_dir:
         _prepare_local_state(
             result,

@@ -142,7 +142,7 @@ endstep
 fi
 
 if want cdc-pod; then
-step "cdc on a pod is refused"
+step "CDC from a source whose position is a file (a mysql config) is refused on a pod"
 run_dag rivet_k8s_pg_cdc failed
 found=$(for p in $($K get pods -o name | grep rivet-k8s-pg-cdc || true); do $K logs "$p" 2>&1 | grep -m1 RIVET_AIRFLOW_CDC_ON_POD || true; done)
 echo "$found"
@@ -191,7 +191,7 @@ endstep
 fi
 
 if want cdc-kill; then
-step "Postgres CDC into ClickHouse, a pod killed in the middle of the drain and of the load"
+step "Postgres CDC on a pod (no state_dir) into ClickHouse, a pod killed in the middle of the drain and of the load"
 ch "CREATE DATABASE IF NOT EXISTS k8s_cdc"
 psql_src "CREATE TABLE evt AS SELECT g AS id, 0 AS v, 'n' || g AS name FROM generate_series(1, 600000) g; ALTER TABLE evt ADD PRIMARY KEY (id); GRANT SELECT ON evt TO rivet;"
 same_as_source() {

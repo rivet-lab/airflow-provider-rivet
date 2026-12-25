@@ -1,5 +1,5 @@
 source:
-  type: postgres
+  type: mysql
   url_env: RIVET_SOURCE_URL
   tls: { mode: disable }
 

@@ -38,12 +38,26 @@ def test_a_pod_refuses_sqlite_state(rig: Rig) -> None:
     assert not (rig.state_dir / ".rivet_airflow_marker").exists()
 
 
-def test_a_pod_refuses_cdc_even_with_postgres_state(rig: Rig) -> None:
+def as_mysql(rig: Rig) -> None:
+    """Make the rig's config a MySQL source, whose stream position is a checkpoint file."""
+    rig.config.write_text(rig.config.read_text().replace("type: postgres", "type: mysql", 1))
+
+
+def test_a_pod_refuses_a_cdc_source_whose_position_is_a_file_even_with_postgres_state(rig: Rig) -> None:
+    as_mysql(rig)
     op = rig.operator(RivetCdcRunOperator, export="orders_cdc", deployment="pod", env=PG_STATE)
     assert refused(rig, op) == "RIVET_AIRFLOW_CDC_ON_POD"
-    assert "checkpoint" in rig.events("rivet.refused")[0]["text"]
+    text = rig.events("rivet.refused")[0]["text"]
+    assert "checkpoint" in text and "persistent volume" in text and 'deployment="local"' in text
     plain = rig.operator(RivetRunOperator, export="orders_cdc", deployment="pod", env=PG_STATE)
     assert refused(rig, plain) == "RIVET_AIRFLOW_CDC_ON_POD", "a CDC export is refused whichever operator runs it"
+
+
+def test_a_pod_runs_postgres_cdc_and_writes_nothing_to_the_state_directory(rig: Rig) -> None:
+    op = rig.operator(RivetCdcRunOperator, export="orders_cdc", deployment="pod", env=PG_STATE)
+    payload, _ = rig.run(op)
+    assert payload["decision"] == "success" and payload["state_marker"] is None
+    assert list(rig.state_dir.iterdir()) == []
 
 
 def test_a_pod_with_postgres_state_runs_a_batch_export_and_writes_nothing_to_the_state_directory(rig: Rig) -> None:
