@@ -140,4 +140,28 @@ found=$(for p in $($K get pods -o name | grep rivet-k8s-pg-cdc || true); do $K l
 echo "$found"
 [ -n "$found" ]
 endstep
+
+pvc_sh() {
+  $K run pvc-sh-$RANDOM --rm -i --restart=Never --image=busybox --overrides='{"spec":{"volumes":[{"name":"s","persistentVolumeClaim":{"claimName":"rivet-state"}}],"containers":[{"name":"c","image":"busybox","stdin":true,"command":["sh","-c","'"$1"'"],"volumeMounts":[{"name":"s","mountPath":"/rivet-state"}]}]}}'
+}
+psql_src() { $K exec deploy/data-postgres -- psql -U postgres -d shop -qAt -c "$1"; }
+cdc_rows() { count k8s-cdc pvc/cdc/ | awk '{print $3}'; }
+
+step "CDC on a persistent volume (deployment=local): the checkpoint survives the pods"
+run_dag rivet_k8s_pg_cdc_pvc success
+base=$(cdc_rows); echo "cdc rows after run 1: $base"
+psql_src "UPDATE customers SET tier='team' WHERE id <= 20; INSERT INTO customers (name, tier) SELECT 'cdc ' || n, 'pro' FROM generate_series(1, 10) n; DELETE FROM customers WHERE id BETWEEN 900 AND 904;"
+run_dag rivet_k8s_pg_cdc_pvc success
+after=$(cdc_rows); echo "cdc rows after run 2: $after (delta $((after - base)), expected 35)"
+pvc_sh 'find /rivet-state -type f | head -30; du -sh /rivet-state'
+[ $((after - base)) -eq 35 ]
+endstep
+
+step "experiment: the checkpoint file is lost between two runs (Postgres CDC)"
+pvc_sh 'find /rivet-state -type f \( -name "*.json" -o -name "*ckpt*" -o -name "*checkpoint*" \) -print -delete'
+psql_src "UPDATE customers SET tier='free' WHERE id BETWEEN 100 AND 149;"
+before=$(cdc_rows)
+run_dag rivet_k8s_pg_cdc_pvc success
+lost=$(cdc_rows); echo "EXPERIMENT checkpoint lost: delta $((lost - before)) for 50 changed rows"
+endstep
 echo "k8s live check: all green"
