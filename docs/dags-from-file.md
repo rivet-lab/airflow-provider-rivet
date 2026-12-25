@@ -199,7 +199,7 @@ PASS rivet binary: rivet 0.33.0 (5ee08c0a) at /home/airflow/.local/bin/rivet
 PASS config folder: /opt/airflow/dags/rivet is writable
 PASS state folder: /opt/airflow/rivet-state is writable; /opt/airflow/rivet-state/shop is created there
 FAIL state database tls: Connection `rivet_state` points at pg-state, a remote host, and names no sslmode; rivet refuses it (RIVET_STATE_URL_TLS_REQUIRED) -> fix: set the Connection's extra sslmode: `require` (or `verify-ca`, `verify-full`) with TLS on the state server, or `disable` for plaintext on a private network
-PASS state database: `rivet_state_shop` on pg-state:5432 (Connection `rivet_state`) does not exist yet; `init` creates it (the role may CREATEDB)
+PASS state database: `rivet_state_shop` on pg-state:5432 (Connection `rivet_state`) does not exist yet; the first task creates it (the role may CREATEDB)
 FAIL mysql binlog_row_metadata: is MINIMAL -> fix: SET PERSIST binlog_row_metadata = 'FULL';
 PASS mysql grants: REPLICATION SLAVE, REPLICATION CLIENT, SELECT
 FAIL gcs gs://my-bucket/rivet/shop/: the bucket does not exist -> fix: gcloud storage buckets create gs://my-bucket --location=<the dataset's>

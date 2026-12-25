@@ -15,6 +15,8 @@ A `state_dir` that is not given where the state needs one is refused with `RIVET
 every task they create, so "the same path for every task" holds by construction, it is visible
 in the rendered fields, and reading it needs no metadata-database access on the worker.
 
+PostgreSQL state in one step (a compose service, one Connection, the databases created for you): [State on PostgreSQL](state-postgres.md).
+
 PostgreSQL state is `RIVET_STATE_URL=postgresql://...` in the task's environment:
 `env_from_connections={"RIVET_STATE_URL": "rivet_state"}`, or set it on the worker and name it in
 `env_passthrough=["RIVET_STATE_URL"]` (a worker variable is not inherited unless it is named).

@@ -20,9 +20,9 @@ def state(  # noqa: PLR0911
     connect: Callable[[Any], Any] | None = None,
     init_creates: bool = True,
 ) -> list[Check]:
-    """The state database the tasks will use, by name and server, and whether it exists or can be created. A DAG whose
-    config exists has no `init` task (`init_creates` False), so nothing creates a missing database: a FAIL with the
-    command."""
+    """The state database the tasks will use, by name and server, and whether it exists or can be created. `init_creates` is
+    whether a task will create a missing database (`init`, or the first task in a new state directory); when none will,
+    a missing database is a FAIL with the command."""
     target = database or server.schema or server.login
     where = f"`{target}` on {server.host}:{server.port or 5432} (Connection `{conn_id}`)"
     name = "state database"
@@ -62,7 +62,7 @@ def state(  # noqa: PLR0911
     if exists:
         return [Check(name, PASS, f"{where} exists; every task of this source reads and writes its state there")]
     if database and can_create and init_creates:
-        return [Check(name, PASS, f"{where} does not exist yet; `init` creates it (the role may CREATEDB)")]
+        return [Check(name, PASS, f"{where} does not exist yet; the first task creates it (the role may CREATEDB)")]
     if database and can_create:
         return [
             Check(

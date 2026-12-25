@@ -1,0 +1,23 @@
+name: State on PostgreSQL (live)
+
+# The compose service of quickstart/rivet-state, an Airflow that includes it, a hand-written DAG run four times:
+# the state database is created by the first task, holds the cursor, and survives a restart of the containers.
+on:
+  pull_request:
+    paths:
+      - "quickstart/rivet-state/**"
+      - "dev/state_postgres/**"
+      - "airflow_provider_rivet/operators/**"
+      - ".github/workflows/state-postgres.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  state-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: dev/state_postgres/check.sh

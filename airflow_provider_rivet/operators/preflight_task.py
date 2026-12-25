@@ -21,7 +21,7 @@ from ..invocation import (
 )
 from ..jsonio import json_of
 from ..locks import Stopped
-from ..preflight import STATE_URL_ENV, read_config
+from ..preflight import MARKER_NAME, STATE_URL_ENV, read_config
 from ..refusal import PreflightRefusal
 from .config_files import config_present, make_shared_folder
 from .preflight_logic import (
@@ -90,7 +90,12 @@ class RivetPreflightOperator(SourceTask):
         if STATE_URL_ENV in refs:
             state = refs[STATE_URL_ENV]
             out.append(checks.state_tls(self._server(state), state["conn_id"]))
-            out += checks.state(self._server(state), state.get("database"), state["conn_id"], init_creates=not doc)
+            out += checks.state(
+                self._server(state),
+                state.get("database"),
+                state["conn_id"],
+                init_creates=not doc or not (state_dir / MARKER_NAME).exists(),
+            )
         if self.mode == "cdc":
             out += self._source(doc, refs)
             if not doc and binary:
