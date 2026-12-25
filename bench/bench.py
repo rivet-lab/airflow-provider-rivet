@@ -422,7 +422,7 @@ def main():
             print("types:", flush=True)
             report += ["## Types", "", compare(venvs, types(pg, venvs, work, url), work), ""]
         out = work / "results.md"
-        out.write_text("\n".join(report))
+        out.write_text("\n".join(report).rstrip() + "\n")
         print("\n".join(report))
         print(f"\nwritten to {out}")
     finally:
