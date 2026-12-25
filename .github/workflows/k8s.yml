@@ -30,4 +30,4 @@ jobs:
       - run: k8s/run.sh
         env:
           RIVET_VERSION: ${{ inputs.rivet }}
-          SCENARIOS: ${{ inputs.scenarios || 'mysql-lost,cdc-kill' }}
+          SCENARIOS: ${{ inputs.scenarios || '' }}

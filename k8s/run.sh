@@ -167,6 +167,10 @@ for _ in $(seq 1 90); do
 done
 echo "EXPERIMENT second run in a new pod, no checkpoint file: $state"
 for p in $($K get pods -o name | grep rivet-k8s-mysql-cdc-run || true); do echo "--- $p"; $K logs "$p" 2>&1 | grep -iE "checkpoint|baseline|anchor|first run|re-anchor|snapshot|gap" | cut -c1-300 | head -8; done
+refused=0
+for p in $($K get pods -o name | grep rivet-k8s-mysql-cdc-run || true); do refused=$((refused + $($K logs "$p" 2>&1 | grep -c RIVET_SOURCE_CDC_CHECKPOINT_INVALID || true))); done
+echo "EXPERIMENT the run after the lost file refused with RIVET_SOURCE_CDC_CHECKPOINT_INVALID in $refused log lines"
+[ "$state" = failed ] && [ "$refused" -ge 1 ]
 if mysame; then echo "EXPERIMENT result: the warehouse equals the source"; else echo "EXPERIMENT result: the warehouse DIFFERS from the source"; fi
 endstep
 fi

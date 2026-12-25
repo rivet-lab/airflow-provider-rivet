@@ -19,7 +19,8 @@ from .fsutil import path_exists
 from .refusal import SETUP_GUIDE, PreflightRefusal
 
 POD_CHECKPOINT_WARNING = (
-    "this source keeps its CDC position in a checkpoint file, and on an ephemeral pod the file dies with the pod: "
+    "this source keeps its CDC position in a checkpoint file, and on an ephemeral pod the file dies with the pod; "
+    "the next run then fails with RIVET_SOURCE_CDC_CHECKPOINT_INVALID (no change is skipped silently) until the file is restored: "
     f"mount a persistent volume at one path in every pod and declare the deployment local and put state_dir on it; see {SETUP_GUIDE}"
 )
 
