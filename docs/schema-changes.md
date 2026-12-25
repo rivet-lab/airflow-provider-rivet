@@ -54,7 +54,7 @@ A column that is renamed, or dropped and replaced by another, is refused on Post
 ## In an Airflow DAG (run, on the MacBook, provider 0.4.0, rivet 0.34.0, Airflow 3.3.2, PostgreSQL to ClickHouse)
 
 - Default config: after `ADD COLUMN` the `run` and `load` tasks stay green, the new column is in ClickHouse (NULL for the rows written before it) and the table equals the source.
-- `on_schema_drift: fail` in the config: `run` ends red as `FAILED schema_drift, final`, `load` is `upstream_failed`, and there is only one attempt. 0.4.0 prints rivet's message (`set 'on_schema_drift: warn' to accept`); the next release adds the same advice to the headline.
+- `on_schema_drift: fail` in the config: `run` ends red as `FAILED schema_drift, final`, `load` is `upstream_failed`, and there is only one attempt. 0.4.0 prints rivet's message (`set 'on_schema_drift: warn' to accept`); 0.5.0 adds the same advice to the headline.
 
 ## What to set
 
