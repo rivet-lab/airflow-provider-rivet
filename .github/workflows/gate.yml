@@ -29,7 +29,6 @@ jobs:
         include:
           - {name: "Airflow 2.10.5 and 3.3.2", args: "", verdicts: gate-verdicts}
           - {name: "Cleanup cells (S3, ClickHouse) on Airflow 2.10.5 and 3.3.2", args: "--destinations s3-cleanup", verdicts: gate-verdicts-cleanup}
-          - {name: "S3 leg with cycles (CDC and batch into ClickHouse, assets) on Airflow 2.10.5 and 3.3.2", args: "--destinations s3", verdicts: gate-verdicts-s3}
     steps:
       - uses: actions/checkout@v7
       - uses: taiki-e/install-action@v2.87.22

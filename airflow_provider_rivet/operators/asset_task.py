@@ -51,5 +51,5 @@ class RivetAssetOperator(BaseOperator):
             raise AirflowSkipException(f"`{self.table}` has no new data: nothing was loaded or compacted into it")
         extra = {"export": self.export, "table": self.table, "rows": rows}
         context["outlet_events"][self.outlets[0]].extra = extra
-        self.log.info("asset %s updated: %s", getattr(self.outlets[0], "uri", self.outlets[0]), extra)
+        self.log.info("asset updated: %s", extra)
         return extra

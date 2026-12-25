@@ -243,7 +243,7 @@ def test_the_asset_task_reads_its_upstream_payloads_sorted_by_the_default_key_an
     assert ti.asked == [(["compact.orders", "load.orders"], "return_value")]
     assert result == {"export": "e", "table": "orders", "rows": 4}
     assert events[task.outlets[0]].extra == result
-    assert log.return_value.info.call_args.args[1:] == (URI, result)
+    assert log.return_value.info.call_args.args[1:] == (result,)
 
 
 def test_the_asset_task_skips_naming_the_table_and_sets_no_extra_when_nothing_landed() -> None:
