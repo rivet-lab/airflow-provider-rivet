@@ -67,7 +67,7 @@ MongoDB arrives from rivet as one JSON column, not as separate typed columns.
 - `balanced` keeps longer transactions than `fast` on PostgreSQL (above).
 - Parallel workers open many connections.
 - MongoDB documents arrive as one JSON column.
-- Python 3.12 or newer for this provider; dlt and ingestr run on older Pythons.
+- This provider needs Python 3.11 to 3.14 (Airflow 2.10 only on 3.11 and 3.12). The `rivet-cli` package alone installs on Python 3.8 and newer.
 - Maturity: this provider and rivet are alpha. dlt and ingestr have far more users and years of production use.
 - CDC exists in all three: ingestr has it since July 2026 (under the FSL licence) and dlt has a free PostgreSQL CDC.
   We did not run theirs.
