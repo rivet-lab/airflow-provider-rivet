@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest import mock
 
 import pytest
 from conftest import DagRig
 from rivet_shapes import load_row, load_summary
 from test_dag_runs import CDC_CONFIG, FAILED, OK, REFUSED, SKIPPED
 
+from airflow_provider_rivet._compat import AirflowSkipException, Asset
 from airflow_provider_rivet.dags import add_assets, asset_uri, build_config_dag
 from airflow_provider_rivet.operators import RivetAssetOperator
 from airflow_provider_rivet.operators.asset_task import landed_rows, units_of
@@ -163,3 +167,86 @@ def test_the_units_of_one_payload_a_list_of_them_or_none_are_read() -> None:
     assert len(units_of(one)) == 1
     assert len(units_of([one, two, None])) == 2
     assert units_of(None) == [] and units_of({"command": "load"}) == []
+
+
+def test_a_name_that_needs_escaping_is_percent_escaped_whole_and_an_empty_or_missing_part_is_left_out() -> None:
+    assert asset_uri({"target": "clickhouse", "database": "a/b"}, "t u") == "rivet://clickhouse/a%2Fb/t%20u"
+    assert asset_uri({"target": "bigquery", "project": "p", "dataset": ""}, "t") == "rivet://bigquery/p/t"
+    assert asset_uri({"target": "bigquery", "project": None, "dataset": "d"}, "t") == "rivet://bigquery/d/t"
+    assert asset_uri({"target": "bigquery", "dataset": "d"}, "t") == "rivet://bigquery/d/t"
+    assert asset_uri({"target": "postgres", "database": "x"}, "t") == "rivet://postgres/t"
+    assert asset_uri({"target": "my target"}, "t") == "rivet://my%20target/t"
+    assert asset_uri({}, "t") == "rivet://None/t"
+    assert asset_uri({"target": "clickhouse"}, "t", "") == "rivet://clickhouse/t"
+    assert asset_uri({"target": "clickhouse"}, "t", "x://h//") == "x://h/t"
+
+
+def test_two_exports_of_one_table_get_a_task_each_named_after_both_and_a_compaction_is_waited_for(tmp_path: Path) -> None:
+    config = tmp_path / "s.yaml"
+    config.write_text(
+        "source: {type: postgres, url_env: X}\nload: {target: bigquery, project: p, dataset: d, layout: base_buffer}\n"
+        "exports:\n  - {name: a, table: t, mode: incremental}\n  - {name: b, table: t, mode: incremental}\n"
+        "  - {name: c, table: u, mode: full}\n"
+    )
+    dag = build_config_dag("s", config=str(config))
+    assert add_assets(dag) == ["rivet://bigquery/p/d/t", "rivet://bigquery/p/d/t", "rivet://bigquery/p/d/u"]
+    assert dag.get_task("assets.a.t").upstream_task_ids == {"load.a", "compact.a"}
+    assert dag.get_task("assets.b.t").upstream_task_ids == {"load.b", "compact.b"}
+    assert dag.get_task("assets.u").upstream_task_ids == {"load.c"}
+    assert dag.get_task("assets.u").export == "c" and dag.get_task("assets.u").table == "u"
+
+
+def test_an_export_the_config_does_not_have_has_no_table_and_no_asset_task(tmp_path: Path) -> None:
+    from airflow_provider_rivet.dags import build_batch_dag
+
+    config = tmp_path / "m.yaml"
+    config.write_text(
+        "source: {type: postgres, url_env: X}\nload: {target: clickhouse}\nexports:\n  - {name: a, query: SELECT 1}\n"
+    )
+    dag = build_batch_dag("m", config=str(config), exports=["ghost"])
+    assert add_assets(dag) == [] and not [t for t in dag.task_ids if t.startswith("assets.")]
+
+
+class Ti:
+    """The task instance an asset task reads: the XCom payloads of its upstream tasks by id."""
+
+    def __init__(self, payloads: dict[str, Any]) -> None:
+        self.payloads, self.asked = payloads, []
+
+    def xcom_pull(self, task_ids: Any = None, key: str = "return_value") -> Any:
+        self.asked.append((task_ids, key))
+        return [self.payloads[t] for t in task_ids if t in self.payloads]
+
+
+class Events(dict):
+    """`context["outlet_events"]`: an event per asset, whose `extra` the task sets."""
+
+    def __missing__(self, key: Any) -> Any:
+        self[key] = SimpleNamespace(extra=None)
+        return self[key]
+
+
+def asset_task(**kwargs: Any) -> RivetAssetOperator:
+    """The task for table `orders` after a load and a compaction."""
+    task = RivetAssetOperator(task_id="assets.orders", export="e", table="orders", outlets=[Asset(URI)], **kwargs)
+    task.upstream_task_ids.update({"load.orders", "compact.orders"})
+    return task
+
+
+def test_the_asset_task_reads_its_upstream_payloads_sorted_by_the_default_key_and_sets_the_events_extra() -> None:
+    payload = {"units": [{"table": "orders", "status": "loaded", "rows": 4}]}
+    ti, events = Ti({"load.orders": payload}), Events()
+    task = asset_task()
+    with mock.patch.object(RivetAssetOperator, "log", new_callable=mock.PropertyMock) as log:
+        result = task.execute({"ti": ti, "outlet_events": events})
+    assert ti.asked == [(["compact.orders", "load.orders"], "return_value")]
+    assert result == {"export": "e", "table": "orders", "rows": 4}
+    assert events[task.outlets[0]].extra == result
+    assert log.return_value.info.call_args.args[1:] == (URI, result)
+
+
+def test_the_asset_task_skips_naming_the_table_and_sets_no_extra_when_nothing_landed() -> None:
+    ti, events = Ti({"load.orders": {"units": [{"table": "orders", "status": "skipped", "rows": 0}]}}), Events()
+    with pytest.raises(AirflowSkipException, match="orders.*no new data"):
+        asset_task().execute({"ti": ti, "outlet_events": events})
+    assert not events

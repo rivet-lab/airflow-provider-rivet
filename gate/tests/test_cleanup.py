@@ -366,7 +366,7 @@ def test_the_cleanup_only_leg_has_the_cleanup_dags_and_none_of_the_cycles() -> N
     (only,), (full,) = destinations.legs([destinations.CLEANUP_ONLY]), destinations.legs([destinations.NAME])
     assert only.cleanup_only and not full.cleanup_only
     assert only.dags == [] and only.probe_dags == cleanup.dags(list(destinations.TABLES))
-    assert full.dags and full.probe_dags[1:] == only.probe_dags
+    assert full.dags and full.probe_dags[2:] == only.probe_dags
 
 
 def test_the_asset_cells_are_graded_on_the_task_state_and_the_consumers_runs() -> None:

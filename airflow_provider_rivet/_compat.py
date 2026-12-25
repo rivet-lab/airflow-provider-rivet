@@ -28,7 +28,7 @@ except ImportError:
 try:
     from airflow.sdk import Asset
 except ImportError:
-    from airflow.datasets import Dataset as Asset
+    from airflow.datasets import Dataset as Asset  # pyright: ignore[reportMissingImports]
 
 # Executors that run every task of a deployment on the scheduler's own host.
 SINGLE_HOST_EXECUTORS = frozenset({"LocalExecutor", "SequentialExecutor", "DebugExecutor"})

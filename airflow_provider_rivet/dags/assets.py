@@ -8,7 +8,7 @@ from urllib.parse import quote
 
 from .._compat import DAG, Asset, TaskGroup
 from .._yaml import text_of
-from ..exports import entry_named, tables_or_name
+from ..exports import entry_named, mapping_of, tables_or_name
 from ..invocation import warehouse_table
 from ..operators import RivetAssetOperator, RivetCompactOperator, RivetLoadOperator
 from ..preflight import read_config
@@ -47,7 +47,7 @@ def add_assets(dag: DAG, *, prefix: str | None = None) -> list[str]:
     if not loads:
         return []
     doc = read_config(loads[0].config)
-    load_block = doc.get("load") if isinstance(doc.get("load"), Mapping) else {}
+    load_block = mapping_of(doc.get("load"))
     compacts = {(t.export, t.table): t for t in dag.tasks if isinstance(t, RivetCompactOperator)}
     wanted = [(load, table) for load in loads for table in _tables(doc, load)]
     shared = {table for _, table in wanted if sum(t == table for _, t in wanted) > 1}

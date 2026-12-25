@@ -35,7 +35,7 @@ class RivetAssetOperator(BaseOperator):
     the asset as it was: the task is skipped, and an Airflow skip raises no asset event."""
 
     ui_color = "#e6f4ea"
-    template_fields: Sequence[str] = ()
+    template_fields = ()
 
     def __init__(self, *, export: str | None, table: str, **kwargs: Any) -> None:
         super().__init__(**kwargs)

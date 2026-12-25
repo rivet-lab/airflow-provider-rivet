@@ -51,7 +51,6 @@ INSERT INTO gate_orders (customer_id, amount, status) SELECT 1 + g % 1000, 4.25 
 UPDATE gate_orders SET status = 'paid', updated_at = clock_timestamp() WHERE id IN (SELECT id FROM gate_orders ORDER BY id DESC LIMIT 9);
 UPDATE gate_customers SET tier = 'team', updated_at = clock_timestamp() WHERE id IN (SELECT id FROM gate_customers ORDER BY id DESC LIMIT 3);
 """
-#: The asset cells: a batch DAG of FIRST with `add_assets`, and a DAG Airflow starts when FIRST's asset is updated.
 ASSET_DAG = "gate_s3_assets_batch"
 CONSUMER_DAG = "gate_s3_assets_consumer"
 G4 = "assets"
@@ -142,9 +141,7 @@ def cleaned(before: set[str], after: set[str], where: str) -> list[str]:
     return _staged(before, where) + found
 
 
-#: How long the consumer is watched for a run it must not start: well past the scheduler's loop.
 QUIET = 60
-#: How long a run that must raise the event is given to start the consumer.
 STARTS = 150
 
 
@@ -388,8 +385,6 @@ class Phase:
         self.v.grade(f"{cell}/next-load-succeeds", outcome(state, tasks, ["load"]), ok=str(state))
         self.v.check(f"{cell}/next-load-delivers", self.equals_source, LIVE)
         self.v.grade(f"{cell}/next-load-cleans", cleaned(before, after, prefix(LIVE)))
-
-    # --- the asset ---
 
     def consumer_runs(self) -> int:
         """How many runs Airflow has started of the DAG that waits for FIRST's asset."""

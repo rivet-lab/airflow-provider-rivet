@@ -111,8 +111,9 @@ def cdc(
     retry_delay: int | None = None,
     task_env: Mapping[str, Mapping[str, str]] | None = None,
     task_queue: Mapping[str, str] | None = None,
+    assets: bool = False,
 ) -> dict[str, Any]:
-    """`build_cdc_dag`: the stream's `run`, then a load (and a compaction) per captured table."""
+    """`build_cdc_dag`: the stream's `run`, then a load (and a compaction) per captured table; with `assets`, `add_assets`."""
     build = {
         "config": config,
         "state_dir": state_dir,
@@ -123,7 +124,7 @@ def cdc(
         "operator_kwargs": dict(operator_kwargs),
         "tags": list(tags),
     }
-    return _spec("cdc", dag_id, build, retries, retry_delay, task_env, task_queue)
+    return _spec("cdc", dag_id, build, retries, retry_delay, task_env, task_queue, assets)
 
 
 def load_only(

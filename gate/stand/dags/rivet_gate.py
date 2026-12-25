@@ -42,9 +42,12 @@ def build(spec: dict) -> DAG:
         return dag
     if spec["kind"] == "consumer":
         with DAG(
-            dag_id=spec["dag_id"], schedule=[Asset(args["uri"])], start_date=datetime(2026, 1, 1), catchup=False,
+            dag_id=spec["dag_id"],
+            schedule=[Asset(args["uri"])],
+            start_date=datetime(2026, 1, 1),
+            catchup=False,
             tags=args["tags"],
-        ) as dag:  # fmt: skip
+        ) as dag:
             RivetWaveBarrier(task_id="consumer")
         return dag
     dag = BUILDERS[spec["kind"]](spec["dag_id"], **args, **extra)

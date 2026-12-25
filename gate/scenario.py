@@ -472,4 +472,6 @@ def play(
     for dest in dest_legs:
         if not dest.cleanup_only:
             dest.missing_bucket_probe(stand, v, wait_runs)
+        if not dest.cleanup_only:
+            dest.assets_probe(stand, v)
         dest.cleanup_probe(stand, v, wait_runs)
