@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The state lives in PostgreSQL and survives a restart: run from the repository root; needs Docker with Compose 2.20+.
-set -euxo pipefail
+set -euo pipefail
 export RIVET_STATE_PASSWORD="${RIVET_STATE_PASSWORD:-$(openssl rand -hex 16)}"
 DC="docker compose -f dev/state_postgres/compose.yaml"
 trap '$DC down -v >/dev/null 2>&1 || true' EXIT
@@ -12,7 +12,7 @@ run() { airflow bash -c 'airflow dags test check 2>&1 | tail -n 25'; }
 
 $DC up -d --build --wait
 $DC exec -T -u 0 airflow bash -c 'mkdir -p /opt/airflow/rivet-state/check && chown -R 50000:0 /opt/airflow/rivet-state'
-airflow bash -c 'airflow db migrate; echo migrate-rc=$?' || { $DC ps -a; $DC logs airflow --tail 30; docker inspect --format '{{.State.OOMKilled}} {{.State.ExitCode}}' state_postgres-airflow-1 || true; exit 1; }
+airflow airflow db migrate >/dev/null
 
 [ "$(sql rivet "SELECT count(*) FROM pg_database WHERE datname = 'rivet_state_check'")" = 0 ] || fail "the database existed before the first run"
 run
