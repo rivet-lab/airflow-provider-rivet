@@ -1095,3 +1095,39 @@ def test_a_folder_another_task_made_meanwhile_is_no_error(tmp_path: Path, monkey
 def test_a_clickhouse_connection_with_no_login_attribute_is_passed_over() -> None:
     conns = {"bare": SimpleNamespace(conn_id="bare", conn_type="clickhouse", host="h", port=None)}
     assert init_logic.clickhouse_login(["--clickhouse-url", "http://h"], ["bare"], conns.__getitem__) == ([], None)
+
+
+def _creating(op: Any, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Make the operator's state-database creation record its calls instead of reaching a server."""
+    made: list[str] = []
+    monkeypatch.setattr(op, "_create_state_database", lambda: made.append("created"))
+    return made
+
+
+def test_a_state_directory_with_no_marker_gets_its_state_database_created(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = tmp_path / "state"
+    state.mkdir()
+    op = _run_task(tmp_path, state_dir=str(state))
+    made = _creating(op, monkeypatch)
+    op._create_state_database_of_a_new_directory()
+    assert made == ["created"]
+
+
+def test_a_state_directory_with_a_marker_never_gets_a_database_created(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / ".rivet_airflow_marker").write_text("abc")
+    op = _run_task(tmp_path, state_dir=str(state))
+    made = _creating(op, monkeypatch)
+    op._create_state_database_of_a_new_directory()
+    assert made == []
+
+
+def test_no_state_directory_or_a_missing_one_creates_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for state_dir in (None, str(tmp_path / "absent")):
+        op = _run_task(tmp_path, state_dir=state_dir)
+        made = _creating(op, monkeypatch)
+        op._create_state_database_of_a_new_directory()
+        assert made == []

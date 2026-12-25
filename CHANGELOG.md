@@ -7,6 +7,7 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ### Added
 
+- A task whose `env_from_connections` names a state `database` creates it when its `state_dir` has no marker yet (the first task there), so a hand-written DAG starts on PostgreSQL state as `init` already did for the builders; a directory a task has run in never gets a new database (a missing one means lost state).
 - `quickstart/rivet-state/docker-compose.yaml`: rivet's PostgreSQL state as one compose service for an Airflow you already run, and `docs/state-postgres.md`: the service, the `rivet_state` Connection, and which databases the builders create themselves.
 
 ### Changed

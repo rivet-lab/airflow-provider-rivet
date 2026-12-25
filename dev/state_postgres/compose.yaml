@@ -1,0 +1,31 @@
+include:
+  - path: ../../quickstart/rivet-state/docker-compose.yaml
+
+services:
+  source:
+    image: postgres:16
+    environment: { POSTGRES_USER: postgres, POSTGRES_PASSWORD: source_demo, POSTGRES_DB: shop }
+    volumes: ["../../quickstart/demo/postgres.sql:/docker-entrypoint-initdb.d/shop.sql:ro"]
+    healthcheck: { test: ["CMD", "pg_isready", "-U", "rivet", "-d", "shop"], interval: 5s, retries: 20 }
+
+  airflow:
+    build:
+      context: ../..
+      dockerfile: quickstart/Dockerfile
+      args: { AIRFLOW_VERSION: "3.3.2", PROVIDER: local }
+    command: sleep infinity
+    user: "50000:0"
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
+      AIRFLOW_CONN_RIVET_SRC: '{"conn_type": "postgres", "host": "source", "port": 5432, "schema": "shop", "login": "rivet", "password": "rivet_demo"}'
+      AIRFLOW_CONN_RIVET_STATE: '{"conn_type": "postgres", "host": "rivet-state", "port": 5432, "schema": "rivet", "login": "rivet", "password": "${RIVET_STATE_PASSWORD}", "extra": {"rivet_params": "sslmode=disable"}}'
+    volumes:
+      - ./dags:/opt/airflow/dags:ro
+      - files:/opt/airflow/rivet-state
+    depends_on:
+      rivet-state: { condition: service_healthy }
+      source: { condition: service_healthy }
+
+volumes:
+  files:

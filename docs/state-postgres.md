@@ -37,23 +37,25 @@ AIRFLOW_CONN_RIVET_STATE: '{"conn_type": "postgres", "host": "rivet-state", "por
 ## 3. The databases
 
 Each pipeline keeps its state in its own database on this server, so two sources never share cursors or a checkpoint.
-You do not create them: the first run of a pipeline built from [the sources file](dags-from-file.md) (`state_connection:
-rivet_state`) or by `build_source_dags` creates `rivet_state_<name>` if it is missing, in its `init` task. The `rivet`
-role of the service owns the server, so it may create databases. A role of your own server needs `CREATEDB`; without
-it the task is refused with `RIVET_AIRFLOW_STATE_DATABASE` and the line to run by hand.
+You do not create them. A database a task names is created when its `state_dir` is new, the way SQLite state starts
+with an empty directory:
 
-A DAG you wrote by hand with `build_config_dag` has no `init` task, so create its database once:
+- a DAG from [the sources file](dags-from-file.md) (`state_connection: rivet_state`) or `build_source_dags`: its `init`
+  task creates `rivet_state_<name>`;
+- a DAG you wrote with `build_config_dag` or the operators, with
+  `env_from_connections={"RIVET_STATE_URL": {"conn_id": "rivet_state", "database": "rivet_state_billing"}}`: the first
+  task that runs in a `state_dir` with no marker (`.rivet_airflow_marker`) creates it if it is missing.
 
-```bash
-docker compose exec -T rivet-state createdb -U rivet rivet_state_billing
-```
+Both need `psycopg2` on the worker and a role that may `CREATEDB`; the `rivet` role of the service may. Without them the
+task is refused with `RIVET_AIRFLOW_STATE_DATABASE` and the line to run by hand.
 
-and name it in the task: `env_from_connections={"RIVET_STATE_URL": {"conn_id": "rivet_state", "database": "rivet_state_billing"}}`.
+**Why only a new directory.** Once a task has run in a `state_dir`, a missing state database means the state was lost
+(dropped, or another server). Creating an empty one would start every export over and re-anchor a CDC stream with no
+error, so such a task is not given a new database: the preflight names the missing one and the command to create it.
 
-## What is not automatic yet
+## Not automatic
 
-- The database of a hand-written DAG (above): rivet itself does not create a state database, and only the `init` task
-  of the builders does. A proposal for rivet, not a change here: `rivet` creating a missing state database when the
-  URL names one the role may create.
 - The state is not backed up. It holds cursors and the CDC position, so back up the `rivet-state-db` volume like any
   production database.
+- rivet itself does not create a state database; the provider does it before rivet starts. A rivet that did it would
+  also serve a pipeline run without Airflow: a proposal for the core, not a change here.

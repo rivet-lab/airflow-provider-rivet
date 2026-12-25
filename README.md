@@ -197,6 +197,7 @@ The same pages, with the command builder: https://rivet-lab.github.io/airflow-pr
 | [DAGs from one file](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/dags-from-file.md) | `build_dags_from_file`: every source from one YAML file (`state_connection`, a PostgreSQL Connection, is required for batch too), the drift check, moving from `build_cdc_dag` |
 | [Retries](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/retries.md) | exit status → success, retry or stop; the crashed budget; a retry of an apply that succeeded |
 | [State](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/state.md) | state by deployment, the local worker setup guide, moving to PostgreSQL |
+| [State on PostgreSQL in one step](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/state-postgres.md) | the compose service, the `rivet_state` Connection, which databases are created for you |
 | [Recipe: CDC from cron to Airflow](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/cron-to-airflow-cdc.md) | a MySQL CDC stream run by cron moved to a DAG with PostgreSQL state, one stream per source, no new baseline |
 | [Connections and secrets](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/connections-and-secrets.md) | the subprocess environment, database / storage / warehouse Connections, where to keep them |
 | [Slack alerts](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/slack.md) | the failure callback and its setup guide |
