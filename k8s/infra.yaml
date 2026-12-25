@@ -323,17 +323,11 @@
                   }
                 ],
                 "readinessProbe": {
-                  "exec": {
-                    "command": [
-                      "mysqladmin",
-                      "ping",
-                      "-uroot",
-                      "-proot_demo",
-                      "--silent"
-                    ]
+                  "tcpSocket": {
+                    "port": 3306
                   },
                   "periodSeconds": 5,
-                  "initialDelaySeconds": 10
+                  "initialDelaySeconds": 15
                 },
                 "volumeMounts": [
                   {
