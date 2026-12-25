@@ -12,7 +12,7 @@ run() { airflow bash -c 'airflow dags test check 2>&1 | tail -n 25'; }
 
 $DC up -d --build --wait
 $DC exec -T -u 0 airflow bash -c 'mkdir -p /opt/airflow/rivet-state/check && chown -R 50000:0 /opt/airflow/rivet-state'
-airflow airflow db migrate
+free -m; airflow bash -c 'airflow db migrate; echo migrate-rc=$?' || { dmesg 2>/dev/null | tail -5; $DC ps -a; docker inspect --format '{{.State.OOMKilled}} {{.State.ExitCode}}' state_postgres-airflow-1; exit 1; }
 
 [ "$(sql rivet "SELECT count(*) FROM pg_database WHERE datname = 'rivet_state_check'")" = 0 ] || fail "the database existed before the first run"
 run
