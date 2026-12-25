@@ -15,5 +15,5 @@ exports:
     mode: incremental
     cursor_column: updated_at
     format: parquet
-    columns: { amount: decimal(12,2) }
+    columns: { amount: "decimal(12,2)" }
     destination: { type: s3, bucket: k8s-batch, prefix: exports/orders/, region: us-east-1 }
