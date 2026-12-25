@@ -883,14 +883,28 @@ def test_a_config_the_preflight_cannot_read_is_one_failed_check_with_the_remedy(
     assert seen == [{"E": "1"}]
 
 
-@pytest.mark.parametrize(("doc", "creates"), [({}, True), ({"source": {"url_env": "X"}}, False)])
-def test_the_state_checks_know_whether_init_will_create_the_state_database(
-    doc: dict[str, Any], creates: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("doc", "marked", "creates"),
+    [
+        ({}, False, True),
+        ({}, True, True),
+        ({"source": {"url_env": "X"}}, False, True),
+        ({"source": {"url_env": "X"}}, True, False),
+    ],
+)
+def test_the_state_checks_know_whether_a_task_will_create_the_state_database(
+    doc: dict[str, Any], marked: bool, creates: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from airflow_provider_rivet.operators import preflight_task
     from airflow_provider_rivet.preflight import STATE_URL_ENV
 
-    op = _preflight(tmp_path, env_from_connections={STATE_URL_ENV: {"conn_id": "state", "database": "d"}})
+    state_dir = tmp_path / "workdir"
+    state_dir.mkdir()
+    if marked:
+        (state_dir / ".rivet_airflow_marker").write_text("abc")
+    op = _preflight(
+        tmp_path, state_dir=str(state_dir), env_from_connections={STATE_URL_ENV: {"conn_id": "state", "database": "d"}}
+    )
     server = SimpleNamespace(schema="s")
     op._servers["state"] = server
     monkeypatch.setattr(op, "_config_doc", lambda variables: doc)
@@ -1095,3 +1109,61 @@ def test_a_folder_another_task_made_meanwhile_is_no_error(tmp_path: Path, monkey
 def test_a_clickhouse_connection_with_no_login_attribute_is_passed_over() -> None:
     conns = {"bare": SimpleNamespace(conn_id="bare", conn_type="clickhouse", host="h", port=None)}
     assert init_logic.clickhouse_login(["--clickhouse-url", "http://h"], ["bare"], conns.__getitem__) == ([], None)
+
+
+def _creating(op: Any, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Make the operator's state-database creation record its calls instead of reaching a server."""
+    made: list[str] = []
+    monkeypatch.setattr(op, "_create_state_database", lambda: made.append("created"))
+    return made
+
+
+def test_a_state_directory_with_no_marker_gets_its_state_database_created(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = tmp_path / "state"
+    state.mkdir()
+    op = _run_task(tmp_path, state_dir=str(state))
+    made = _creating(op, monkeypatch)
+    op._create_state_database_of_a_new_directory()
+    assert made == ["created"]
+
+
+def test_a_state_directory_with_a_marker_never_gets_a_database_created(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / ".rivet_airflow_marker").write_text("abc")
+    op = _run_task(tmp_path, state_dir=str(state))
+    made = _creating(op, monkeypatch)
+    op._create_state_database_of_a_new_directory()
+    assert made == []
+
+
+def test_no_state_directory_or_a_missing_one_creates_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for state_dir in (None, str(tmp_path / "absent")):
+        op = _run_task(tmp_path, state_dir=state_dir)
+        made = _creating(op, monkeypatch)
+        op._create_state_database_of_a_new_directory()
+        assert made == []
+
+
+def test_a_refused_state_database_creation_is_reported_on_the_task_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from airflow_provider_rivet.codes import Code
+    from airflow_provider_rivet.preflight import PreflightRefusal
+
+    op = _run_task(tmp_path)
+
+    def refuse() -> None:
+        raise PreflightRefusal(Code.STATE_DATABASE, "creating state database `x` failed")
+
+    seen: list[Any] = []
+    ti = SimpleNamespace(task_id="run")
+    monkeypatch.setattr(op, "_create_state_database_of_a_new_directory", refuse)
+    monkeypatch.setattr(
+        op, "_refuse", lambda given, refusal: seen.append((given, refusal.code)) or (_ for _ in ()).throw(RuntimeError("stop"))
+    )
+    with pytest.raises(RuntimeError, match="stop"):
+        op._run_with_secrets(ti, "r", "run", tmp_path)
+    assert seen == [(ti, Code.STATE_DATABASE)]

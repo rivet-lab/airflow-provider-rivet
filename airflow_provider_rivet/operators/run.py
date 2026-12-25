@@ -165,6 +165,7 @@ class RivetBaseOperator(RivetTask):
 
     def _run_with_secrets(self, ti: Any, run_id: str, task_part: str, secrets: Path) -> dict[str, Any]:
         """`execute` with a private folder for the key files of this try."""
+        self._guarded(ti, self._create_state_database_of_a_new_directory)
         env = self._guarded(ti, lambda: self._environment(secrets))
         request = self._request(ti, run_id, task_part, env)
         outcome = self._guarded(ti, lambda: self._invoke(ti, request))
