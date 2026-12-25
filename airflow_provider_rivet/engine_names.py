@@ -5,3 +5,5 @@ POSTGRES = "postgres"
 MONGO = "mongo"
 CLICKHOUSE = "clickhouse"
 BIGQUERY = "bigquery"
+
+CDC_POSITION_IN_SOURCE = (POSTGRES,)

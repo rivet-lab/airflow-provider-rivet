@@ -1,0 +1,34 @@
+source:
+  type: postgres
+  url_env: RIVET_SOURCE_URL
+  tls: { mode: disable }
+
+exports:
+  - name: evt
+    table: evt
+    mode: chunked
+    chunk_by_key: id
+    chunk_size: 100000
+    chunk_checkpoint: true
+    format: parquet
+    destination: { type: s3, bucket: k8s-cdcch, prefix: exports/evt/, region: us-east-1 }
+  - name: public_cdc
+    tables: [evt]
+    mode: cdc
+    format: parquet
+    cdc:
+      backfill: auto
+      until_current: true
+      slot: rivet_k8s_cdc_ch
+    destination: { type: s3, bucket: k8s-cdcch, prefix: cdc/, region: us-east-1 }
+
+load:
+  target: clickhouse
+  url: http://clickhouse:8123
+  allow_plaintext: true
+  database: k8s_cdc
+  user: loader
+  password_env: CLICKHOUSE_PASSWORD
+  pk: auto
+  cluster_by: auto
+  cleanup_source: false

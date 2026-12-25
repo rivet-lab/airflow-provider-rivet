@@ -30,8 +30,10 @@ env:
     value: '{"conn_type": "postgres", "host": "data-postgres", "port": 5432, "schema": "shop", "login": "rivet", "password": "rivet_demo"}'
   - name: AIRFLOW_CONN_RIVET_STATE_PG_BATCH
     value: '{"conn_type": "postgres", "host": "data-postgres", "port": 5432, "schema": "rivet_state_k8s_batch", "login": "rivet_state", "password": "rivet_state_demo", "extra": {"rivet_params": "sslmode=disable"}}'
-  - name: AIRFLOW_CONN_RIVET_STATE_PG_CDC
-    value: '{"conn_type": "postgres", "host": "data-postgres", "port": 5432, "schema": "rivet_state_k8s_cdc", "login": "rivet_state", "password": "rivet_state_demo", "extra": {"rivet_params": "sslmode=disable"}}'
+  - name: AIRFLOW_CONN_RIVET_MYSQL
+    value: '{"conn_type": "mysql", "host": "mysql", "port": 3306, "schema": "shop", "login": "rivet", "password": "rivet_demo"}'
+  - name: AIRFLOW_CONN_RIVET_STATE_MYSQL_CDC
+    value: '{"conn_type": "postgres", "host": "data-postgres", "port": 5432, "schema": "rivet_state_k8s_mysql_cdc", "login": "rivet_state", "password": "rivet_state_demo", "extra": {"rivet_params": "sslmode=disable"}}'
   - name: AIRFLOW_CONN_RIVET_CLICKHOUSE
     value: '{"conn_type": "clickhouse", "host": "clickhouse", "port": 8123, "login": "loader", "password": "rivet_clickhouse_demo"}'
   - name: AIRFLOW_CONN_RIVET_STATE_PG_BIG
@@ -40,6 +42,8 @@ env:
     value: '{"conn_type": "postgres", "host": "data-postgres", "port": 5432, "schema": "rivet_state_k8s_cdc_pvc", "login": "rivet_state", "password": "rivet_state_demo", "extra": {"rivet_params": "sslmode=disable"}}'
   - name: AIRFLOW_CONN_RIVET_STATE_PG_CDC_EPH
     value: '{"conn_type": "postgres", "host": "data-postgres", "port": 5432, "schema": "rivet_state_k8s_cdc_eph", "login": "rivet_state", "password": "rivet_state_demo", "extra": {"rivet_params": "sslmode=disable"}}'
+  - name: AIRFLOW_CONN_RIVET_STATE_PG_CDC_CH
+    value: '{"conn_type": "postgres", "host": "data-postgres", "port": 5432, "schema": "rivet_state_k8s_cdc_ch", "login": "rivet_state", "password": "rivet_state_demo", "extra": {"rivet_params": "sslmode=disable"}}'
   - name: AIRFLOW_CONN_RIVET_S3
     value: '{"conn_type": "aws", "login": "rivet", "password": "rivet_minio_demo", "extra": {"region_name": "us-east-1", "endpoint_url": "http://minio:9000"}}'
 createUserJob: { useHelmHooks: false }

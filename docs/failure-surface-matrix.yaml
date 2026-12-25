@@ -16,12 +16,6 @@ RIVET_AIRFLOW_BINARY_TOO_OLD:
   slack: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
   xcom: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
   retry: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
-RIVET_AIRFLOW_CDC_ON_POD:
-  exception: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
-  task_log: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
-  slack: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
-  xcom: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
-  retry: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
 RIVET_AIRFLOW_CHECKPOINT_BESIDE_CONFIG:
   exception: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'
   task_log: 'test: tests/test_failure_surfaces.py::test_a_refusal_before_rivet_is_on_every_surface'

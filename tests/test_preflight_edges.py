@@ -135,10 +135,8 @@ def test_an_unresolved_checkpoint_is_refused_naming_the_key_and_its_value(rig: R
     )
 
 
-def test_both_pod_refusals_say_why_the_pod_cannot_hold_it(rig: Rig) -> None:
+def test_the_pod_refusal_says_why_the_pod_cannot_hold_sqlite_state(rig: Rig) -> None:
     assert says(refusal(pre, rig, deployment="pod"), "RIVET_AIRFLOW_STATE_SQLITE_ON_POD", "RIVET_STATE_URL")
-    pg = {"PATH": str(rig.bin), "RIVET_STATE_URL": PG_URL}
-    assert says(refusal(pre, rig, deployment="pod", env=pg, export="orders_cdc"), "RIVET_AIRFLOW_CDC_ON_POD", "refused")
 
 
 def test_a_task_beside_another_state_directory_is_refused_with_both_markers_cut_to_eight(rig: Rig) -> None:
@@ -263,9 +261,10 @@ def test_a_cdc_task_on_postgres_state_still_needs_its_state_directory_for_the_ch
 
 def test_a_task_without_an_export_is_held_to_every_exports_mode(rig: Rig) -> None:
     pg = {"PATH": str(rig.bin), "RIVET_STATE_URL": PG_URL}
-    assert refusal(pre, rig, deployment="pod", env=pg).startswith("[RIVET_AIRFLOW_CDC_ON_POD]")
+    rig.config.write_text(rig.config.read_text().replace("type: postgres", "type: mysql", 1))
+    assert [key for key, _ in pre(rig, deployment="pod", env=pg).warnings] == ["cdc_checkpoint_on_pod"]
     with_exports(rig, "exports: []\n")
-    assert pre(rig, deployment="pod", env=pg, export="orders").state_dir is None, "an empty config refuses nothing here"
+    assert pre(rig, deployment="pod", env=pg, export="orders").warnings == [], "an empty config has nothing to warn about"
 
 
 def test_an_export_without_a_mode_is_full_and_one_without_a_name_is_not_an_export() -> None:

@@ -85,13 +85,18 @@ def test_d07_a_leading_zero_value_does_not_crash_the_preflight(rig: Rig) -> None
 
 
 @pytest.mark.parametrize("env", [{"RIVET_MODE": "cdc"}, {}])
-def test_d06_a_templated_cdc_mode_is_refused_on_a_pod(rig: Rig, env: dict) -> None:
-    """D06: `mode: ${RIVET_MODE}` was read unresolved, so the CDC-on-pod guard never fired; set, it resolves to cdc;
-    unset, the guard fails closed and treats it as cdc."""
-    rig.config.write_text(rig.config.read_text().replace("    mode: full\n", "    mode: ${RIVET_MODE}\n", 1))
+def test_d06_a_templated_cdc_mode_is_warned_about_on_a_pod(rig: Rig, env: dict) -> None:
+    """D06: `mode: ${RIVET_MODE}` was read unresolved, so the CDC-on-pod warning never fired; set, it resolves to cdc;
+    unset, the check fails closed and treats it as cdc."""
+    rig.config.write_text(
+        rig.config.read_text()
+        .replace("    mode: full\n", "    mode: ${RIVET_MODE}\n", 1)
+        .replace("type: postgres", "type: mysql", 1)
+    )
     op = rig.operator(RivetRunOperator, export="orders", env={**PG_STATE, **env}, **POD)
-    assert refused(rig, op) == "RIVET_AIRFLOW_CDC_ON_POD"
-    assert not rig.calls()
+    result, _ = rig.run(op)
+    assert [w["warning"] for w in rig.events("rivet.warning")] == ["cdc_checkpoint_on_pod"]
+    assert env == {} or result["decision"] == "success"
 
 
 def test_a_templated_batch_mode_still_runs_on_a_pod(rig: Rig) -> None:
