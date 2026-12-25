@@ -25,6 +25,11 @@ try:  # Airflow 3.x: the task SDK's public log module; 2.10+ keeps the masker in
 except ImportError:
     from airflow.utils.log.secrets_masker import mask_secret
 
+try:  # Airflow 3.x: an Asset
+    from airflow.sdk import Asset
+except ImportError:  # Airflow 2.10: the same thing is a Dataset
+    from airflow.datasets import Dataset as Asset
+
 # Executors that run every task of a deployment on the scheduler's own host.
 SINGLE_HOST_EXECUTORS = frozenset({"LocalExecutor", "SequentialExecutor", "DebugExecutor"})
 
@@ -42,6 +47,7 @@ def executor_spreading_hosts(value: str | None = None) -> str | None:
 
 __all__ = [
     "DAG",
+    "Asset",
     "AirflowException",
     "AirflowFailException",
     "AirflowNotFoundException",

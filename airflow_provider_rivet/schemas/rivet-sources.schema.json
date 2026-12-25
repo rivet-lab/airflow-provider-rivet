@@ -97,6 +97,10 @@
           "enum": ["fail", "warn"],
           "description": "What the run does when the config differs from the file's include and exclude once the config exists: `fail` (default) loads the config as it is and ends the DAG run red naming the tables; `warn` leaves the preflight WARN only."
         },
+        "assets": {
+          "type": ["boolean", "string"],
+          "description": "Update an Airflow asset after each table's load: `true` names it `rivet://<target>/<container>/<table>`, a string replaces `rivet://<target>` as the start of the URI. Default false."
+        },
         "stream_stderr": {
           "type": "boolean",
           "description": "Copy rivet's stderr into the task log as it is written; default true. The heartbeat line comes either way."

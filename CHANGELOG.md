@@ -5,6 +5,10 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ## Unreleased
 
+### Added
+
+- **Airflow assets after the load.** `add_assets(dag)` (and `assets: true` in a sources file) adds an `assets.<table>` task after each table's load and compaction that updates the asset `rivet://<target>/<container>/<table>` (a `Dataset` on Airflow 2.10) only when rows reached the table: a load with nothing new, a failed or refused run and Parquet that was only written raise no event. Schedule a dbt DAG on it. See `docs/dag-builders.md`. Off unless asked for.
+
 ### Changed
 
 - `docs/your-database.md` shows the commands of one worked example (a PostgreSQL `billing` database, a batch pipeline) instead of `{{…}}` placeholders that GitHub cannot fill; the form on the docs site still rewrites them with your values, and a test holds the page to what the form writes for the example.

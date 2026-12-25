@@ -258,3 +258,35 @@ unpausing runs `init` at once, and the stream starts at the next scheduled run (
   result; by default (`drift="fail"`) a last `drift` task ends the run red, after the load, when the config differs.
 - Different settings per source (a dataset, globs, TLS, a schedule) are one call per source; the
   [sources file](dags-from-file.md) does that for you.
+
+### Airflow assets: `add_assets`
+
+A DAG built from a config can tell Airflow when a table has new data, so another DAG (dbt, say) is scheduled on it
+instead of on a clock. `add_assets(dag)` adds an `assets.<table>` task (`RivetAssetOperator`) after the load, and the
+compaction where there is one, of each table; the task's outlet is the table's asset (a `Dataset` on Airflow 2.10).
+
+```python
+from airflow.sdk import Asset  # Airflow 2.10: from airflow.datasets import Dataset
+from airflow_provider_rivet.dags import add_assets, build_config_dag
+
+dag = build_config_dag("rivet_shop_cdc", config="/opt/airflow/rivet/shop.yaml")
+add_assets(dag)  # ["rivet://clickhouse/analytics/orders", ...]
+
+# a dbt DAG, in its own file
+with DAG("dbt_orders", schedule=[Asset("rivet://clickhouse/analytics/orders")]):
+    ...
+```
+
+- **The URI** is `rivet://<target>/<container>/<table>`: the container is what the `load:` block names (BigQuery:
+  project and dataset; Snowflake: database and schema; ClickHouse: database), the table is the warehouse name (a
+  schema's dot folded to `_`: `dbo_orders`). `add_assets(dag, prefix="clickhouse://prod:8123")` replaces
+  `rivet://clickhouse` when two servers hold a database of one name. `asset_uri(load_block, table, prefix)` gives the URI
+  of a table. The base table is the asset, also for a CDC stream whose rows land in a change log first.
+- **The event is raised only when the data is there.** The task succeeds, and Airflow records the event, when the load
+  (or the compaction) before it reports `loaded` (or `compacted`) rows. A load with nothing new (`up_to_date`), a
+  compaction with nothing to merge, a table whose load failed or was refused, and a run rivet never started leave the
+  asset as it was: the task is skipped or `upstream_failed`. Parquet that was only written is no event.
+- The event's `extra` holds `export`, `table` and the rows the load landed.
+- The `watcher` waits for the asset tasks, so a failure in them fails the run. A DAG with no load task is left as it is.
+- In a [sources file](dags-from-file.md) the same is `assets: true` (or a prefix string) per source or in `defaults`;
+  with `build_source_dags`, call `add_assets` on each DAG it returns.

@@ -466,3 +466,23 @@ def test_a_source_s_own_state_database_reaches_its_run_task(tmp_path: Path) -> N
     dags = build_dags_from_file(folder / "rivet_sources.yaml")
     assert dags["rivet_extra_cdc"].get_task("run").env_from_connections["RIVET_STATE_URL"]["database"] == "custom_db"
     assert "database" not in dags["rivet_nodb_cdc"].get_task("run").env_from_connections["RIVET_STATE_URL"]
+
+
+def test_a_source_with_assets_gets_an_asset_task_per_table_and_a_prefix_string_names_them(tmp_path: Path) -> None:
+    own = "  plain:\n    assets: false\n  asset:\n    assets: true\n  prefixed:\n    assets: 'bigquery://eu'\n"
+    folder = dags_folder(tmp_path, SOURCES_FILE + own, shop="a", plain="a", asset="a, b", prefixed="a")
+    dags = build_dags_from_file(folder / "rivet_sources.yaml")
+    assert not [t for t in dags["rivet_shop_cdc"].task_ids if t.startswith("assets.")]
+    assert not [t for t in dags["rivet_plain_cdc"].task_ids if t.startswith("assets.")]
+    assert [o.uri for o in dags["rivet_asset_cdc"].get_task("assets.b").outlets] == ["rivet://bigquery/my-project/rivet_asset/b"]
+    assert dags["rivet_asset_cdc"].get_task("assets.a").upstream_task_ids == {"load.a", "compact.a"}
+    assert [o.uri for o in dags["rivet_prefixed_cdc"].get_task("assets.a").outlets] == [
+        "bigquery://eu/my-project/rivet_prefixed/a"
+    ]
+
+
+def test_a_source_with_assets_that_has_no_config_yet_is_built_with_its_init_task_alone(tmp_path: Path) -> None:
+    folder = dags_folder(tmp_path, SOURCES_FILE + "  fresh:\n    assets: true\n", shop="a")
+    dags = build_dags_from_file(folder / "rivet_sources.yaml")
+    assert not [t for t in dags["rivet_fresh_cdc"].task_ids if t.startswith("assets.")]
+    assert "init" in dags["rivet_fresh_cdc"].task_ids
