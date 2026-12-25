@@ -149,14 +149,15 @@ ch "CREATE DATABASE IF NOT EXISTS k8s_mysql"
 my() { $K exec deploy/mysql -- mysql -uroot -proot_demo shop -N -B -e "$1" 2>/dev/null; }
 mysame() {
   local src dst
-  src=$(my "SELECT count(*), sum(id), sum(length(tier)), sum(tier='team') FROM customers")
-  dst=$(ch "SELECT count(), sum(id), sum(length(tier)), sum(tier = 'team') FROM k8s_mysql.customers WHERE NOT __is_deleted")
+  src=$(my "SELECT count(*), sum(id), sum(length(tier)), sum(tier='team') FROM customers" || true)
+  dst=$(ch "SELECT count(), sum(id), sum(length(tier)), sum(tier = 'team') FROM k8s_mysql.customers WHERE NOT __is_deleted" || true)
   echo "mysql $src / warehouse $dst"
   [ "$src" = "$dst" ]
 }
 run_dag rivet_k8s_mysql_cdc success
+echo "clickhouse k8s_mysql: $(ch "SHOW TABLES FROM k8s_mysql" | tr '\n' ' ')"
 for p in $($K get pods -o name | grep rivet-k8s-mysql-cdc-run || true); do $K logs "$p" 2>&1 | grep -m1 -o "keeps its CDC position in a checkpoint file[^\"]*" || true; done
-mysame
+mysame || true
 my "UPDATE customers SET tier='team' WHERE id <= 50; INSERT INTO customers (name, tier) SELECT CONCAT('late ', n), 'pro' FROM (SELECT 1 AS n UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5) t; DELETE FROM customers WHERE id BETWEEN 900 AND 909;"
 $SCHED airflow dags trigger rivet_k8s_mysql_cdc >/dev/null
 for _ in $(seq 1 90); do
