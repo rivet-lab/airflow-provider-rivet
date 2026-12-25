@@ -8,12 +8,14 @@ fail() { echo "FAIL: $*" >&2; $DC logs --tail 80 >&2 || true; exit 1; }
 airflow() { $DC exec -T airflow "$@"; }
 sql() { $DC exec -T rivet-state psql -U rivet -d "$1" -Atc "$2"; }
 files() { airflow bash -c 'find /opt/airflow/rivet-state/check -name "*.parquet" | wc -l'; }
-run() { airflow bash -c 'airflow dags test check 2>&1 | tail -n 25'; }
+run() { airflow bash -o pipefail -c 'airflow dags test check 2>&1 | tail -n 25'; }
 
 $DC up -d --build --wait
-$DC exec -T -u 0 airflow bash -c 'mkdir -p /opt/airflow/rivet-state/check && chown -R 50000:0 /opt/airflow/rivet-state'
+$DC exec -T -u 0 airflow bash -c 'mkdir -p /opt/airflow/rivet-state/check /opt/airflow/rivet-state/pre && chown -R 50000:0 /opt/airflow/rivet-state'
 airflow airflow db migrate >/dev/null
 
+airflow bash -o pipefail -c 'airflow dags test pre 2>&1 | tail -n 25' || fail "the preflight of a new state directory refused a state database a task would create"
+[ "$(sql rivet "SELECT count(*) FROM pg_database WHERE datname = 'rivet_state_pre'")" = 0 ] || fail "the preflight created a database"
 [ "$(sql rivet "SELECT count(*) FROM pg_database WHERE datname = 'rivet_state_check'")" = 0 ] || fail "the database existed before the first run"
 run
 [ "$(sql rivet "SELECT count(*) FROM pg_database WHERE datname = 'rivet_state_check'")" = 1 ] || fail "the first task did not create rivet_state_check"

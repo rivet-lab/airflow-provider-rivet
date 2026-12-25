@@ -883,14 +883,28 @@ def test_a_config_the_preflight_cannot_read_is_one_failed_check_with_the_remedy(
     assert seen == [{"E": "1"}]
 
 
-@pytest.mark.parametrize(("doc", "creates"), [({}, True), ({"source": {"url_env": "X"}}, False)])
-def test_the_state_checks_know_whether_init_will_create_the_state_database(
-    doc: dict[str, Any], creates: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("doc", "marked", "creates"),
+    [
+        ({}, False, True),
+        ({}, True, True),
+        ({"source": {"url_env": "X"}}, False, True),
+        ({"source": {"url_env": "X"}}, True, False),
+    ],
+)
+def test_the_state_checks_know_whether_a_task_will_create_the_state_database(
+    doc: dict[str, Any], marked: bool, creates: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from airflow_provider_rivet.operators import preflight_task
     from airflow_provider_rivet.preflight import STATE_URL_ENV
 
-    op = _preflight(tmp_path, env_from_connections={STATE_URL_ENV: {"conn_id": "state", "database": "d"}})
+    state_dir = tmp_path / "workdir"
+    state_dir.mkdir()
+    if marked:
+        (state_dir / ".rivet_airflow_marker").write_text("abc")
+    op = _preflight(
+        tmp_path, state_dir=str(state_dir), env_from_connections={STATE_URL_ENV: {"conn_id": "state", "database": "d"}}
+    )
     server = SimpleNamespace(schema="s")
     op._servers["state"] = server
     monkeypatch.setattr(op, "_config_doc", lambda variables: doc)

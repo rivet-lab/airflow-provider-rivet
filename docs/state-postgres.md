@@ -41,7 +41,8 @@ You do not create them. A database a task names is created when its `state_dir` 
 with an empty directory:
 
 - a DAG from [the sources file](dags-from-file.md) (`state_connection: rivet_state`) or `build_source_dags`: its `init`
-  task creates `rivet_state_<name>`;
+  task creates `rivet_state_<name>`; when the config already exists there is no `init` task, and the first task in a new
+  `state_dir` creates it, as for a hand-written DAG (the preflight task expects that and passes);
 - a DAG you wrote with `build_config_dag` or the operators, with
   `env_from_connections={"RIVET_STATE_URL": {"conn_id": "rivet_state", "database": "rivet_state_billing"}}`: the first
   task that runs in a `state_dir` with no marker (`.rivet_airflow_marker`) creates it if it is missing.

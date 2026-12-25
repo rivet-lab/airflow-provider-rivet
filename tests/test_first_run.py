@@ -244,7 +244,7 @@ CREATEDB = "SELECT rolcreatedb OR rolsuper FROM pg_roles WHERE rolname = current
     ("answers", "status", "said"),
     [
         ({EXISTS: (1,), CREATEDB: (False,)}, PASS, "exists"),
-        ({EXISTS: None, CREATEDB: (True,)}, PASS, "does not exist yet; `init` creates it"),
+        ({EXISTS: None, CREATEDB: (True,)}, PASS, "does not exist yet; the first task creates it"),
         ({EXISTS: None, CREATEDB: (False,)}, FAIL, "may not create it"),
     ],
 )
@@ -263,7 +263,7 @@ def test_a_missing_state_database_beside_an_existing_config_is_a_fail_with_the_c
     assert says(found.detail, "rivet_state_shop", "init", "pg:5432")
     assert says(found.fix, "CREATE", "DATABASE", "rivet_state_shop")
     (before,) = checks.state(SERVER, "rivet_state_shop", "rivet_state", connect=lambda _: db_of(answers))
-    assert before.status == PASS and "`init` creates it" in before.detail
+    assert before.status == PASS and "the first task creates it" in before.detail
 
 
 def test_a_connection_with_no_schema_names_the_database_postgres_picks_for_its_login() -> None:
