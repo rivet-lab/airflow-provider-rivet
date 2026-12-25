@@ -1,2 +1,0 @@
-# name sha256 of the binary the ingestr wheel downloads on first use (from GitHub releases)
-ingestr-1.1.104-Linux_x86_64 a523ddca7bf4dd8ce57a166ef1edaa0880660b69b3ebfadf5e3496f3ea0fcc4a

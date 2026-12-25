@@ -72,7 +72,7 @@ max-statements = 50
 max-returns = 6
 
 [tool.ruff.lint.per-file-ignores]
-"{tests,dev,gate,examples,quickstart,bench}/**" = ["C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915"]  # the size limits guard the package, not its harness
+"{tests,dev,gate,examples,quickstart}/**" = ["C901", "PLR0911", "PLR0912", "PLR0913", "PLR0915"]  # the size limits guard the package, not its harness
 "dev/vulture_whitelist.py" = ["B018", "F821"]  # a vulture whitelist names what it cannot see used
 
 [tool.basedpyright]
