@@ -10,7 +10,9 @@
 - [DAGs from one file](dags-from-file.md)
 - [Connections and secrets](connections-and-secrets.md)
 - [State](state.md)
+- [State on PostgreSQL in one step](state-postgres.md)
 - [Retries](retries.md)
+- [A column added in the source](schema-changes.md)
 - [Slack alerts](slack.md)
 
 # Recipes

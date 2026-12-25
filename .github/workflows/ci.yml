@@ -62,7 +62,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { airflow: "2.10.5", python: "3.11" }
           - { airflow: "2.10.5", python: "3.12" }
+          - { airflow: "3.3.2", python: "3.11" }
           - { airflow: "3.3.2", python: "3.12" }
           - { airflow: "3.3.2", python: "3.13" }
           - { airflow: "3.3.2", python: "3.14" }
