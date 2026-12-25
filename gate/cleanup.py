@@ -51,13 +51,28 @@ INSERT INTO gate_orders (customer_id, amount, status) SELECT 1 + g % 1000, 4.25 
 UPDATE gate_orders SET status = 'paid', updated_at = clock_timestamp() WHERE id IN (SELECT id FROM gate_orders ORDER BY id DESC LIMIT 9);
 UPDATE gate_customers SET tier = 'team', updated_at = clock_timestamp() WHERE id IN (SELECT id FROM gate_customers ORDER BY id DESC LIMIT 3);
 """
+#: The asset cells: a batch DAG of FIRST with `add_assets`, and a DAG Airflow starts when FIRST's asset is updated.
+ASSET_DAG = "gate_s3_assets_batch"
+CONSUMER_DAG = "gate_s3_assets_consumer"
+G4 = "assets"
 G1 = "cleanup/failed-load-deletes-nothing"
 G2 = "cleanup/unloaded-runs-survive"
 G3 = "cleanup/live-run-blocks"
 
 
+def asset_uri(database: str, table: str) -> str:
+    """The asset of a ClickHouse table as docs/dag-builders.md names it, written out here and not read from the provider."""
+    return f"rivet://clickhouse/{database}/{table}"
+
+
 def specs(
-    *, config: str, state_dir: str, exports: Sequence[str], operator_kwargs: Mapping[str, Any], tags: Sequence[str]
+    *,
+    config: str,
+    state_dir: str,
+    exports: Sequence[str],
+    operator_kwargs: Mapping[str, Any],
+    tags: Sequence[str],
+    database: str,
 ) -> list[dict[str, Any]]:
     """The cleanup DAGs beside init's config: extract, extract with one apply held live, and one load per export.
     Nothing retries, so a failed load is the run's verdict."""
@@ -67,6 +82,8 @@ def specs(
         dagspec.batch(EXTRACT_DAG, exports=exports, load=False, retries=0, **common),
         dagspec.batch(PAUSED_DAG, exports=exports, load=False, retries=0, task_env={f"apply.{LIVE}": held}, **common),
         *(dagspec.load_only(load_dag(e), export=e, retries=0, **common) for e in (FIRST, LIVE)),
+        dagspec.batch(ASSET_DAG, exports=[FIRST], retries=0, assets=True, **common),
+        dagspec.consumer(CONSUMER_DAG, uri=asset_uri(database, FIRST), tags=tags),
     ]
 
 
@@ -75,7 +92,7 @@ def load_dag(export: str) -> str:
 
 
 def dags(exports: Sequence[str]) -> list[str]:
-    return [EXTRACT_DAG, PAUSED_DAG, *(load_dag(e) for e in exports)]
+    return [EXTRACT_DAG, PAUSED_DAG, *(load_dag(e) for e in exports), ASSET_DAG, CONSUMER_DAG]
 
 
 def prefix(export: str) -> str:
@@ -123,6 +140,23 @@ def cleaned(before: set[str], after: set[str], where: str) -> list[str]:
     left = [k for k in _under(before, where) if k in after]
     found = [f"{len(left)} object(s) under {where} left after the load: {left[:SHOWN]}"] if left else []
     return _staged(before, where) + found
+
+
+#: How long the consumer is watched for a run it must not start: well past the scheduler's loop.
+QUIET = 60
+#: How long a run that must raise the event is given to start the consumer.
+STARTS = 150
+
+
+def asset_task(tasks: Mapping[str, Mapping[str, Any]], wanted: str) -> list[str]:
+    """The asset task of FIRST ended as wanted: `success` raises the event, `skipped` raises none."""
+    got = (tasks.get(f"assets.{FIRST}") or {}).get("state")
+    return [] if got == wanted else [f"assets.{FIRST} is {got}, expected {wanted}: {sorted(tasks)}"]
+
+
+def consumer_started(started: bool, runs: int, expected: int) -> list[str]:
+    """The consumer started exactly `expected` runs since the asset DAG's run began."""
+    return [] if runs == expected and started == bool(expected) else [f"the consumer started {runs} run(s), expected {expected}"]
 
 
 def run_rows(psql_text: str) -> list[list[str]]:
@@ -257,6 +291,7 @@ class Phase:
         self.stand.psql(self.leg.cleanup_service, DATABASE, CHANGES)
         self.extract("e3")
         self.live_run()
+        self.assets()
 
     def one_export_loaded(self) -> None:
         """(2) A load narrowed to FIRST cleans FIRST's prefix and leaves LIVE's unloaded parts alone."""
@@ -353,3 +388,39 @@ class Phase:
         self.v.grade(f"{cell}/next-load-succeeds", outcome(state, tasks, ["load"]), ok=str(state))
         self.v.check(f"{cell}/next-load-delivers", self.equals_source, LIVE)
         self.v.grade(f"{cell}/next-load-cleans", cleaned(before, after, prefix(LIVE)))
+
+    # --- the asset ---
+
+    def consumer_runs(self) -> int:
+        """How many runs Airflow has started of the DAG that waits for FIRST's asset."""
+        return len(self.stand.runs(CONSUMER_DAG))
+
+    def asset_run(self, run_id: str, changed: bool) -> tuple[str | None, dict[str, dict[str, Any]], bool, int]:
+        """One run of the asset DAG; its state and tasks, whether the consumer started another run within the wait that
+        a started one needs (a run that must not start waits out `QUIET`), and how many it has."""
+        before = self.consumer_runs()
+        state, tasks = self.run(ASSET_DAG, run_id)
+        started = self.wait_for(f"a run of {CONSUMER_DAG}", lambda: self.consumer_runs() > before, STARTS if changed else QUIET)
+        return state, tasks, started, self.consumer_runs() - before
+
+    def assets(self) -> None:
+        """(4) FIRST's asset is updated by a load that put rows in its table and by no other run: a changed source
+        starts the consumer, a run that finds nothing new leaves the asset task skipped and the consumer unstarted, and
+        the next change starts it again. The tasks, the consumer's runs and the table against the source are the oracles."""
+        cell = G4
+        self.stand.psql(self.leg.cleanup_service, DATABASE, CHANGES)
+        state, tasks, started, runs = self.asset_run("gate_s3_assets_changed", True)
+        self.v.grade(f"{cell}/changed-run-succeeds", outcome(state, tasks, [f"apply.{FIRST}", f"load.{FIRST}"]), ok=str(state))
+        self.v.grade(f"{cell}/changed-run-updates-the-asset", asset_task(tasks, "success"), ok="assets task succeeded")
+        self.v.check(f"{cell}/changed-table-equals-source", self.equals_source, FIRST)
+        self.v.grade(f"{cell}/changed-run-starts-the-consumer", consumer_started(started, runs, 1), ok=f"{runs} run")
+        quiet = self.consumer_runs()
+        state, tasks, started, runs = self.asset_run("gate_s3_assets_unchanged", False)
+        self.v.grade(f"{cell}/unchanged-run-succeeds", outcome(state, tasks, [f"apply.{FIRST}", f"load.{FIRST}"]), ok=str(state))
+        self.v.grade(f"{cell}/unchanged-run-leaves-the-asset", asset_task(tasks, "skipped"), ok="assets task skipped")
+        self.v.grade(f"{cell}/unchanged-run-starts-no-consumer", consumer_started(started, runs, 0), ok=f"still {quiet} run(s)")
+        self.stand.psql(self.leg.cleanup_service, DATABASE, CHANGES)
+        state, tasks, started, runs = self.asset_run("gate_s3_assets_changed_again", True)
+        self.v.grade(f"{cell}/next-change-updates-the-asset", asset_task(tasks, "success"), ok="assets task succeeded")
+        self.v.grade(f"{cell}/next-change-starts-the-consumer", consumer_started(started, runs, 1), ok=f"{runs} run")
+        self.v.check(f"{cell}/next-table-equals-source", self.equals_source, FIRST)

@@ -127,14 +127,29 @@ def test_the_cleanup_config_is_inits_own_on_a_database_of_its_own() -> None:
     assert set(cleanup.dags(destinations.TABLES)) <= set(leg.probe_dags)
     made = {
         x["dag_id"]: x
-        for x in cleanup.specs(config="/c.yaml", state_dir="/s", exports=[FIRST, LIVE], operator_kwargs={}, tags=[])
+        for x in cleanup.specs(config="/c.yaml", state_dir="/s", exports=[FIRST, LIVE], operator_kwargs={}, tags=[], database="d")
     }
     assert set(made) == set(cleanup.dags([FIRST, LIVE]))
     # Only the live export's apply is held, in the paused extract only; nothing in the cleanup DAGs retries.
     assert list(made[cleanup.PAUSED_DAG]["task_env"]) == [f"apply.{LIVE}"] and LIVE != FIRST
     assert made[cleanup.PAUSED_DAG]["task_env"][f"apply.{LIVE}"]["RIVET_TEST_PAUSE_AT"] == cleanup.PAUSE_AT
     assert made[cleanup.EXTRACT_DAG]["task_env"] == {}
-    assert all(x["default_args"] == {"retries": 0} for x in made.values())
+    assert all(x["default_args"] == {"retries": 0} for x in made.values() if x["kind"] != "consumer")
+    assert made[cleanup.ASSET_DAG]["assets"] and made[cleanup.CONSUMER_DAG]["build"]["uri"] == "rivet://clickhouse/d/" + FIRST
+
+
+ASSET_CELLS = (
+    "changed-run-succeeds",
+    "changed-run-updates-the-asset",
+    "changed-table-equals-source",
+    "changed-run-starts-the-consumer",
+    "unchanged-run-succeeds",
+    "unchanged-run-leaves-the-asset",
+    "unchanged-run-starts-no-consumer",
+    "next-change-updates-the-asset",
+    "next-change-starts-the-consumer",
+    "next-table-equals-source",
+)
 
 
 # --- The phase against a fake world -----------------------------------------------------------------------------------
@@ -157,20 +172,24 @@ class World:
         self.keys: set[str] = set()
         self.source = {t: [{"id": 1, "v": 0}] for t in (FIRST, LIVE)}
         self.ch: dict[str, list] = {}
-        self.runs: dict[str, list[dict]] = {t: [] for t in (FIRST, LIVE)}
+        self.ledger: dict[str, list[dict]] = {t: [] for t in (FIRST, LIVE)}
         self.broken: set[str] = set()
         self.dag_runs: dict[tuple[str, str], tuple[str, dict]] = {}
         self.held: tuple[str, dict] | None = None
         self.n = 0
         self.plan_polls = 3
         self.hidden = 0
+        self.consumer: list[str] = []
 
     # the stand
+    def runs(self, dag: str) -> list[dict]:
+        return [{"dag_run_id": r} for r in self.consumer]
+
     def trigger(self, dag: str, run_id: str) -> None:
         if dag == cleanup.EXTRACT_DAG:
-            for t in self.runs:
+            for t in self.ledger:
                 self.extract(t)
-            self.dag_runs[dag, run_id] = ("success", {f"apply.{t}": {"state": "success"} for t in self.runs})
+            self.dag_runs[dag, run_id] = ("success", {f"apply.{t}": {"state": "success"} for t in self.ledger})
         elif dag == cleanup.PAUSED_DAG:
             self.extract(FIRST)
             self.held = (LIVE, self.extract(LIVE, status="running"))
@@ -179,14 +198,29 @@ class World:
                 "running",
                 {f"apply.{FIRST}": {"state": "success"}, f"apply.{LIVE}": {"state": "running"}},
             )
+        elif dag == cleanup.ASSET_DAG:
+            self.dag_runs[dag, run_id] = self.asset_run(run_id)
         else:
             export = dag.removeprefix("gate_s3_cleanup_load_")
             self.dag_runs[dag, run_id] = self.load(export)
 
+    def asset_run(self, run_id: str) -> tuple[str, dict]:
+        """Extract FIRST when its source changed since the last extract, load it, and raise the event when rows landed."""
+        changed = not self.ledger[FIRST] or self.ledger[FIRST][-1]["rows"] != self.source[FIRST]
+        if changed:
+            self.extract(FIRST)
+        landed = bool([r for r in self.ledger[FIRST] if r["status"] == "success" and not r["loaded"]])
+        state, tasks = self.load(FIRST)
+        raised = (landed or "assets-always" in self.breaks) and "assets-never" not in self.breaks
+        if raised:
+            self.consumer.append(run_id)
+        done = {f"apply.{FIRST}": {"state": "success"}, f"load.{FIRST}": tasks["load"]}
+        return state, {**done, f"assets.{FIRST}": {"state": "success" if raised else "skipped"}}
+
     def extract(self, t: str, status: str = "success") -> dict:
         self.n += 1
         run = {"id": f"r{self.n}", "status": status, "loaded": False, "rows": copy.deepcopy(self.source[t])}
-        self.runs[t].append(run)
+        self.ledger[t].append(run)
         p = prefix(t)
         self.keys |= {f"{p}manifest-{run['id']}.json", f"{p}manifest.json", f"{p}_SUCCESS"}
         if status == "success":
@@ -194,7 +228,7 @@ class World:
         return run
 
     def load(self, t: str) -> tuple[str, dict]:
-        new = [r for r in self.runs[t] if r["status"] == "success" and not r["loaded"]]
+        new = [r for r in self.ledger[t] if r["status"] == "success" and not r["loaded"]]
         if t in self.broken and "fail-never" not in self.breaks:
             if "failed-load-deletes" in self.breaks:
                 self.delete(t, new)
@@ -203,11 +237,11 @@ class World:
             r["loaded"] = True
         if new and "stale-load" not in self.breaks:
             self.ch[t] = copy.deepcopy(new[-1]["rows"])
-        live_here = any(r["status"] == "running" for r in self.runs[t])
+        live_here = any(r["status"] == "running" for r in self.ledger[t])
         if "narrow-load-deletes-all" in self.breaks:
             self.keys.clear()
         elif "never-cleans" not in self.breaks and (not live_here or "live-ignored" in self.breaks):
-            self.delete(t, [r for r in self.runs[t] if r["loaded"]])
+            self.delete(t, [r for r in self.ledger[t] if r["loaded"]])
         return "success", {"load": {"state": "success"}}
 
     def delete(self, t: str, runs: list[dict]) -> None:
@@ -228,7 +262,7 @@ class World:
             if self.hidden:
                 self.hidden = max(self.hidden - 1, 0) if self.hidden > 0 else self.hidden
                 return ""
-            return "".join(f"{r['id']}|running|s3://b/{prefix(t)}\n" for r in self.runs[t] if r["status"] == "running")
+            return "".join(f"{r['id']}|running|s3://b/{prefix(t)}\n" for r in self.ledger[t] if r["status"] == "running")
         assert db == cleanup.DATABASE and sql == cleanup.CHANGES
         for rows in self.source.values():
             rows.append({"id": len(rows) + 1, "v": 0})
@@ -273,6 +307,8 @@ def play(tmp_path: Path, monkeypatch, breaks: str = "", graded: list[str] | None
     world = World(tmp_path, breaks)
     monkeypatch.setattr(cleanup.time, "sleep", lambda s: None)
     monkeypatch.setattr(cleanup, "LIVE_APPEARS", 0.05)
+    monkeypatch.setattr(cleanup, "QUIET", 0.05)
+    monkeypatch.setattr(cleanup, "STARTS", 0.05)
     monkeypatch.setattr(cleanup.warehouse, "_ch", world.ch_tables)
     leg = SimpleNamespace(
         mc=world.mc,
@@ -295,12 +331,13 @@ def play(tmp_path: Path, monkeypatch, breaks: str = "", graded: list[str] | None
 def test_the_phase_passes_a_world_that_keeps_every_promise(tmp_path: Path, monkeypatch) -> None:
     graded: list[str] = []
     assert play(tmp_path, monkeypatch, graded=graded) == {}
-    assert len(graded) == len(set(graded)) == 25, graded
+    assert len(graded) == len(set(graded)) == 35, graded
     assert {c.split("/")[1] for c in graded if c.count("/") == 2} == {
         "failed-load-deletes-nothing",
         "unloaded-runs-survive",
         "live-run-blocks",
     }
+    assert {c for c in graded if c.startswith("assets/")} == {f"assets/{c}" for c in ASSET_CELLS}
 
 
 @pytest.mark.parametrize(
@@ -316,6 +353,8 @@ def test_the_phase_passes_a_world_that_keeps_every_promise(tmp_path: Path, monke
             {f"{cleanup.G2}/loaded-export-cleaned", f"{cleanup.G1}/next-load-cleans", f"{cleanup.G3}/next-load-cleans"},
         ),
         ("stale-load", {f"{cleanup.G2}/loaded-export-equals-source", f"{cleanup.G3}/next-load-delivers"}),
+        ("assets-always", {f"{cleanup.G4}/unchanged-run-leaves-the-asset", f"{cleanup.G4}/unchanged-run-starts-no-consumer"}),
+        ("assets-never", {f"{cleanup.G4}/changed-run-updates-the-asset", f"{cleanup.G4}/next-change-starts-the-consumer"}),
     ],
 )
 def test_the_phase_fails_each_broken_promise(tmp_path: Path, monkeypatch, breaks: str, cells: set[str]) -> None:
@@ -328,3 +367,12 @@ def test_the_cleanup_only_leg_has_the_cleanup_dags_and_none_of_the_cycles() -> N
     assert only.cleanup_only and not full.cleanup_only
     assert only.dags == [] and only.probe_dags == cleanup.dags(list(destinations.TABLES))
     assert full.dags and full.probe_dags[1:] == only.probe_dags
+
+
+def test_the_asset_cells_are_graded_on_the_task_state_and_the_consumers_runs() -> None:
+    assert cleanup.asset_uri("db", "t") == "rivet://clickhouse/db/t"
+    assert cleanup.asset_task({f"assets.{FIRST}": {"state": "success"}}, "success") == []
+    assert "skipped" in cleanup.asset_task({f"assets.{FIRST}": {"state": "success"}}, "skipped")[0]
+    assert "None" in cleanup.asset_task({}, "success")[0]
+    assert cleanup.consumer_started(True, 1, 1) == [] and cleanup.consumer_started(False, 0, 0) == []
+    assert cleanup.consumer_started(False, 0, 1) and cleanup.consumer_started(True, 2, 1) and cleanup.consumer_started(True, 1, 0)

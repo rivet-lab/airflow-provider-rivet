@@ -376,7 +376,7 @@ class S3Leg:
         }
         load = bool(cfg.clickhouse_db)
         if kind == cleanup.KIND:
-            out = cleanup.specs(exports=shape["exports"], **common)
+            out = cleanup.specs(exports=shape["exports"], database=cfg.clickhouse_db, **common)
         elif shape["streams"]:
             out = [
                 dagspec.cdc(

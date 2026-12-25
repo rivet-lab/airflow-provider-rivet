@@ -11,9 +11,9 @@ import glob
 import json
 from datetime import datetime, timedelta
 
-from airflow_provider_rivet._compat import DAG
-from airflow_provider_rivet.dags import build_batch_dag, build_cdc_dag
-from airflow_provider_rivet.operators import RivetLoadOperator
+from airflow_provider_rivet._compat import DAG, Asset
+from airflow_provider_rivet.dags import add_assets, build_batch_dag, build_cdc_dag
+from airflow_provider_rivet.operators import RivetLoadOperator, RivetWaveBarrier
 
 SPECS = "/opt/rivet/configs/dag_specs_*.json"
 BUILDERS = {"batch": build_batch_dag, "cdc": build_cdc_dag}
@@ -40,7 +40,16 @@ def build(spec: dict) -> DAG:
                 **args["operator_kwargs"],
             )
         return dag
+    if spec["kind"] == "consumer":
+        with DAG(
+            dag_id=spec["dag_id"], schedule=[Asset(args["uri"])], start_date=datetime(2026, 1, 1), catchup=False,
+            tags=args["tags"],
+        ) as dag:  # fmt: skip
+            RivetWaveBarrier(task_id="consumer")
+        return dag
     dag = BUILDERS[spec["kind"]](spec["dag_id"], **args, **extra)
+    if spec.get("assets"):
+        add_assets(dag)
     for task_id, env in spec["task_env"].items():
         dag.get_task(task_id).env = env
     for task in dag.tasks:

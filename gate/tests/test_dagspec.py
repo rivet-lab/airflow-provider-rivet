@@ -86,6 +86,12 @@ def test_the_scenario_and_warehouse_dags_build_to_the_tasks_they_are_graded_on(t
 def test_the_s3_legs_dags_build_to_the_tasks_they_are_graded_on(tmp_path: Path, monkeypatch) -> None:
     leg, stand = prepared_s3(tmp_path / "s3", monkeypatch)
     specs = list(written_specs(stand, "s3").values())
+    pytest.importorskip("airflow")
+    from airflow_provider_rivet.dags import assets
+    from airflow_provider_rivet.preflight import read_config
+
+    init_config = str(Path(__file__).parent / "fixtures" / "init_s3_cleanup.yaml")
+    monkeypatch.setattr(assets, "read_config", lambda path: read_config(init_config))
     agree(specs, tmp_path / "built", monkeypatch)
     assert {s["dag_id"] for s in specs} >= {*leg.dags, *leg.probe_dags}, "every DAG the leg runs has a spec"
 
