@@ -162,11 +162,18 @@ pvc_sh 'find /rivet-state -type f | head -30; du -sh /rivet-state'
 [ $((after - base)) -eq 35 ]
 endstep
 
-step "experiment: the checkpoint file is lost between two runs (Postgres CDC)"
-pvc_sh 'find /rivet-state -type f \( -name "*.json" -o -name "*ckpt*" -o -name "*checkpoint*" \) -print -delete'
-psql_src "UPDATE customers SET tier='free' WHERE id BETWEEN 100 AND 149;"
-before=$(cdc_rows)
-run_dag rivet_k8s_pg_cdc_pvc success
-lost=$(cdc_rows); echo "EXPERIMENT checkpoint lost: delta $((lost - before)) for 50 changed rows"
+step "experiment: Postgres CDC with the state directory on the pod's own disk (/tmp), every task in a new pod"
+cdc_eph() { count k8s-cdc eph/cdc/ | awk '{print $3}'; }
+run_dag rivet_k8s_pg_cdc_eph success
+e1=$(cdc_eph)
+psql_src "UPDATE customers SET tier='free' WHERE id BETWEEN 100 AND 149; INSERT INTO customers (name, tier) SELECT 'eph ' || n, 'pro' FROM generate_series(1, 20) n; DELETE FROM customers WHERE id BETWEEN 800 AND 809;"
+run_dag rivet_k8s_pg_cdc_eph success
+e2=$(cdc_eph)
+psql_src "UPDATE customers SET tier='team' WHERE id BETWEEN 200 AND 219;"
+run_dag rivet_k8s_pg_cdc_eph success
+e3=$(cdc_eph)
+echo "EXPERIMENT ephemeral state dir: run1 $e1 rows, run2 +$((e2 - e1)) (expected 80), run3 +$((e3 - e2)) (expected 20)"
+psql_src "SELECT slot_name, active FROM pg_replication_slots"
+[ $((e2 - e1)) -eq 80 ] && [ $((e3 - e2)) -eq 20 ]
 endstep
 echo "k8s live check: all green"
