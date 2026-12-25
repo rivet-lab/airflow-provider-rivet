@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/rivet-lab/airflow-provider-rivet/blob/main/airflow_provider_rivet/__init__.py"><img src="https://img.shields.io/badge/version-0.4.0%20alpha-orange" alt="version"></a>
-  <a href="https://github.com/rivet-lab/airflow-provider-rivet/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue" alt="python"></a>
+  <a href="https://github.com/rivet-lab/airflow-provider-rivet/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue" alt="python"></a>
   <a href="https://github.com/rivet-lab/airflow-provider-rivet/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/airflow-2.10%2B%20%7C%203.x-017CEE" alt="airflow"></a>
   <a href="https://github.com/rivet-lab/airflow-provider-rivet/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/rivet-lab/airflow-provider-rivet/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://github.com/rivet-lab/airflow-provider-rivet/blob/main/LICENSE"><img src="https://img.shields.io/github/license/rivet-lab/airflow-provider-rivet" alt="license"></a>
@@ -93,7 +93,7 @@ Then, by what you want next:
 
 Status: alpha. It is versioned independently of the binary and checks
 the binary's version at run time (minimum **rivet 0.32.2**, **0.33.0** for Secret Manager; the checks run on 0.34.0; a lower one is refused with both
-versions in the message). Supported: Airflow 2.10+ and 3.x, Python 3.12+ (Airflow 2.10 only on 3.12).
+versions in the message). Supported: Airflow 2.10+ and 3.x, Python 3.11+ (Airflow 2.10 runs on 3.11 and 3.12 only).
 
 ## Install
 
