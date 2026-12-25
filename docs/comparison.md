@@ -1,81 +1,99 @@
-# rivet, dlt and ingestr
+# rivet, dlt and ingestr: PostgreSQL to Parquet
 
-An honest comparison for one job: copy tables from a production database to Parquet. We ran all three on the same
-machine and the same data, and we list where rivet is not ahead. We do not chase the number of sources: rivet goes deep
-on the main backend databases, tries not to harm a source that has no replica, and delivers types as natively as it
-can. If you need a SaaS API connector, use dlt or ingestr.
+One job, measured the same way for three tools: copy tables from PostgreSQL to local Parquet files. Every number and
+every table cell on this page is the output of one command, which you can run yourself:
 
-**What was measured.** rivet 0.34.0, dlt 1.34.0, ingestr 1.1.104, PostgreSQL 16 and MySQL 8.0 in containers on one
-host, output to local Parquet. Every rivet number names its tuning profile, because the default profile (`balanced`)
-trades speed for a gentler load on the source. Oracle, SQL Server, ClickHouse, BigQuery and the warehouse leg were not
-measured here, so nothing below claims anything for them. We did not measure disk I/O or replication lag.
+```bash
+python3 bench/bench.py
+```
 
-## Speed: 3 million rows, PostgreSQL to Parquet
+The script, its seeds and its pins are in [`bench/`](../bench/README.md); the output this page quotes is
+[`bench/results/2026-12-25-linux-4cpu.md`](../bench/results/2026-12-25-linux-4cpu.md). If you get a different number
+or think a setting is unfair to a tool, please open an issue with your output: we will correct the page.
 
-| Tool and setting | Time | Longest source transaction | Note |
+rivet is the tool this repository belongs to. We are not claiming it is better for your case. It was built to go deep
+on the main backend databases, to avoid harming a source that has no replica, and to deliver types as natively as it
+can; the tables below are measured against those aims, and "Where rivet is not ahead" lists what the measurement shows
+against it.
+
+## What was run
+
+| | Version | Released | Checked against |
 |---|---|---|---|
-| rivet `fast`, 4 threads | about 3 s | 0.2 s | 160 MB |
-| ingestr | 4.5 s | 3.6 s (one `SELECT`) | 509 MB |
-| dlt, pyarrow backend | 12 s | 10 s | |
-| rivet `fast`, 1 thread | 15 s | | |
-| rivet `balanced` (default), 1 thread | 24 s | | 15 s of it are deliberate pauses |
-| dlt, default backend | 352 s | 39 s | |
+| rivet-cli | [0.34.0](https://pypi.org/project/rivet-cli/0.34.0/) (`26fd1314b`) | 2026-12-07 | wheel `manylinux_2_28_x86_64` sha256 `acdff828…747ae35a`; all wheels in `bench/requirements-rivet.txt` |
+| ingestr | [1.1.104](https://pypi.org/project/ingestr/1.1.104/) | 2026-12-21 | the PyPI package is a launcher that downloads a binary, sha256 `a523ddca…fcc4a`, which the script checks |
+| dlt | [1.34.0](https://pypi.org/project/dlt/1.34.0/) | 2026-12-22 | wheel sha256 `8fe77bb7…2d721b91` |
 
-Single-threaded, rivet is slower than ingestr. The default profile is the slowest rivet setting on purpose: a
-newcomer who runs `rivet init` and `rivet run` sees the 24 s, not the 3 s. Only rivet `balanced` sets timeouts on the
-source session.
+These were the newest releases on PyPI on the day of the run. Every package is installed with `pip --require-hashes`
+from `bench/requirements-*.txt`, which pin each tool and all its dependencies with their hashes.
 
-## Harm to the source
+- **Date and machine:** 2026-12-25, Linux x86_64 (6.18 kernel), 4 CPUs, Python 3.13.
+- **Source:** PostgreSQL 16.16 started by the script on the same machine, `127.0.0.1`, `fsync=off`, no other load.
+- **Destination:** local Parquet files.
+- **rivet:** the config `rivet init` writes for the table, changing only the tuning profile (`profile: fast`) and the
+  thread count (`parallel: 4`). `balanced` is rivet's default profile, which is slower on purpose.
+- **ingestr:** `ingestr ingest` with a `parquet://` destination, no other flags.
+- **dlt:** the `sql_database` source and the filesystem destination, Parquet loader, once with the default backend and
+  once with `backend="pyarrow"`.
+- **One run per row.** The numbers are from a single run, not an average.
 
-We ran each tool while `pgbench` (PostgreSQL, 10 million rows) and `sysbench` (MySQL, 10 million rows) wrote to the
-same server, on separate cores.
+## Speed and load on the source: 3,000,000 rows
 
-- **PostgreSQL, about 35% CPU:** no tool hurt latency. **About 70% CPU:** latency was too noisy to rank `balanced`
-  against single-thread `fast` (balanced median 3.6 to 40 ms over three runs). Single-thread rivet kept the write
-  throughput; rivet `fast` with 4 threads and ingestr dropped it by 30 to 40%.
-- **`balanced` is not the gentlest on every axis.** It holds each chunk's transaction for about 7 s against about 2 s
-  on `fast`, and leaves about three times more dead rows, because its pause sleeps inside the chunk's snapshot and
-  `rivet init` picks a 1M-row chunk for a 10M-row table. Reported as
-  [rivet#1839](https://github.com/rivet-lab/rivet/issues/1839).
-- **MySQL, 38% and 68% CPU:** nobody dropped the write throughput. Longest transaction: rivet 1 to 5 s, ingestr 25 s,
-  dlt (pyarrow) 64 to 73 s. Undo purge backlog (history list length): rivet 0.8k to 5k, ingestr 12k to 26k, dlt 32k to
-  74k. The gap between `balanced` and `fast` is smaller on MySQL (5 s against 4 s).
-- **Connections.** Parallel rivet opens many: with `parallel: N` it peaks at N+2 and opens a new connection for each
-  range (`parallel: 8` opened 130 connections on PostgreSQL, `parallel: 4` opened 66 on MySQL). ingestr uses 1 (4 with
-  `--extract-partition-by`), dlt peaked at 1. If your database has a tight connection limit, this is where rivet is
-  worse. Tracked in [rivet#1531](https://github.com/rivet-lab/rivet/issues/1531).
+The table `big` has 3,000,000 rows and five columns. While each tool ran, the script asked the server every 0.2 s for
+the open connections, the oldest open transaction and the longest running statement.
+
+| Tool and setting | Time | Rows written | Peak connections | Connections opened | Longest transaction | Longest statement |
+|---|---|---|---|---|---|---|
+| rivet `fast`, 4 threads | 2.7 s | 3,000,000 | 6 | 66 | 0.2 s | 0.0 s |
+| ingestr | 4.3 s | 3,000,000 | 1 | 1 | 3.2 s | 3.2 s |
+| rivet `fast`, 1 thread | 8.9 s | 3,000,000 | 2 | 2 | 0.7 s | 0.0 s |
+| dlt, pyarrow backend | 14.4 s | 3,000,000 | 1 | 2 | 10.6 s | 0.0 s |
+| rivet `balanced` (default), 1 thread | 24.6 s | 3,000,000 | 2 | 2 | 2.0 s | 0.0 s |
+| dlt, default backend | 91.4 s | 3,000,000 | 1 | 2 | 47.4 s | 0.1 s |
+
+How to read it: a long transaction on a production source holds back vacuum for as long as it is open, so shorter is
+gentler. One long statement (ingestr) and many short ones (rivet) are different shapes of load. We did not measure the
+effect on a concurrent write load, so this page does not rank the tools by harm to the source.
 
 ## Types
 
-Tested with rivet's own type fixtures (`tests/type_roundtrip/fixtures` in the rivet repository), then edge values in a
-table of our own.
+The table `type_matrix` is the type fixture of the rivet repository
+(`tests/type_roundtrip/fixtures/postgres_*.sql`), 28 columns. `edge` is a small table of our own with `Infinity`,
+`NaN`, a tiny decimal and a negative zero. The script exports both with every tool, reads the Parquet files back and
+compares each column with the source value. The full per-column table, with the Parquet type each tool wrote, is in the
+[results file](../bench/results/2026-12-25-linux-4cpu.md#types). The differences:
 
-| | PostgreSQL | MySQL |
-|---|---|---|
-| rivet | every type native | every type native |
-| ingestr | values match, but `uuid` and `json` arrive as strings | `time(6)` loses its microseconds, `bool` becomes Int16, `bit` becomes bytes |
-| dlt | fails on `interval` | fails on `set` and on the maximum `bigint unsigned` |
+| Column (source type) | rivet | ingestr | dlt (default / pyarrow) |
+|---|---|---|---|
+| `uuid` | Parquet `UUID` | string | string / string |
+| `json`, `jsonb` | Parquet `JSON` | string | string / string |
+| `interval` | string in ISO 8601 (`1 year 2 mons 3 days` is written `P1Y2M3D`) | string, the same text as PostgreSQL | the export fails on the table (`Type is not JSON serializable: datetime.timedelta` / `Arrow type duration[us] … is unsupported by dlt`); the results are from a view without the column |
+| `int[]`, `text[]` | Parquet list | Parquet list | string / string |
+| `smallint`, `integer` | 32-bit | 32-bit | 64-bit / 64-bit |
+| `real` | 32-bit float | 32-bit float | 64-bit float / 64-bit float |
+| `double precision` `Infinity` and `NaN` (`edge`) | kept | kept | `NULL` / kept |
 
-Edge values: dlt turned `Infinity` into `NULL`; ingestr turned `1e-30` into `0` and `NaN` into `NULL`, silently.
-
-Where another tool is more native: ingestr writes MySQL `time` as a Parquet time, rivet writes a string (lossless).
-MongoDB arrives from rivet as one JSON column, not as separate typed columns.
+All other columns of `type_matrix` (numeric, text, date, time, timestamps, `bytea`, `boolean`, enum) read back equal
+with every tool; that check says nothing about the Parquet type, which the results file lists.
 
 ## Where rivet is not ahead
 
-- Single-threaded it is slower than ingestr, and its default profile is slow on purpose.
-- `balanced` keeps longer transactions than `fast` on PostgreSQL (above).
-- Parallel workers open many connections.
-- MongoDB documents arrive as one JSON column.
-- This provider needs Python 3.11 to 3.14 (Airflow 2.10 only on 3.11 and 3.12). The `rivet-cli` package alone installs on Python 3.8 and newer.
-- Maturity: this provider and rivet are alpha. dlt and ingestr have far more users and years of production use.
-- CDC exists in all three: ingestr has it since July 2026 (under the FSL licence) and dlt has a free PostgreSQL CDC.
-  We did not run theirs.
-- No SaaS API sources, and none planned.
+- On one thread rivet is slower than ingestr here (8.9 s on `fast`, 24.6 s on the default `balanced` profile, against
+  4.3 s); only `fast` with 4 threads is faster (2.7 s). The default profile is the slow one on purpose.
+- Parallel rivet opens many connections: 66 for 4 threads on this table, against 1 for ingestr and 2 for dlt. A
+  database with a low connection limit needs `parallel` set accordingly.
+- `interval` is delivered as an ISO 8601 string, not as a duration type.
+- Not measured on this page, so no claim either way: behaviour under a concurrent write load, MySQL, SQL Server,
+  Oracle, MongoDB, ClickHouse, BigQuery, change data capture, memory use and any source that is not a database.
+- This provider needs Python 3.11 to 3.14 (Airflow 2.10 only on 3.11 and 3.12). `rivet-cli` alone installs on Python 3.8
+  and newer.
+- Both rivet and this provider are alpha. We have no numbers for how many people run them next to the other two.
 
-## Trying it yourself
+## Licences and names
 
-The scripts behind these numbers are not published in this repository. Run your own table with
-[Try it in a minute](../README.md#try-it-in-a-minute-no-docker): the run
-summary prints the tuning profile and the duration, and `rivet check` gives a verdict (`EFFICIENT` to `UNSAFE`) for each export
-before it starts.
+rivet is MIT. dlt is Apache-2.0
+([licence](https://raw.githubusercontent.com/dlt-hub/dlt/devel/LICENSE.txt)). The ingestr repository is under the
+Functional Source License 1.1 with an Apache-2.0 future licence
+([licence](https://raw.githubusercontent.com/bruin-data/ingestr/main/LICENSE)), while its PyPI page lists MIT. We run
+each tool, unmodified, for our own comparison. Names are used only to say which program was run; dlt and ingestr belong
+to their authors and are not affiliated with this project.

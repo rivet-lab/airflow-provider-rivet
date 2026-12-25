@@ -20,9 +20,9 @@ backend databases (PostgreSQL, MySQL, SQL Server, Oracle, MongoDB), not for a lo
 
 - **Gentle on a source that has no replica.** Each export has a tuning profile (`fast`, `balanced`, `safe`) that sets
   batch size, pauses and timeouts on the source session, and `rivet check` reports a verdict before the first run.
-- **Types arrive as native as the format allows.** In our tests `uuid`, `json`, `interval`, `time(6)`, `bit`, `set` and
-  large decimals kept their type in Parquet, and a declared type that does not match the column is refused, not written
-  as `NULL` ([measurements](docs/comparison.md#types)).
+- **Types arrive as native as the format allows.** In our PostgreSQL test `uuid` and `json` came out as Parquet `UUID`
+  and `JSON`, arrays as lists and decimals with their precision, and a declared type that does not match the column is
+  refused, not written as `NULL` ([measurements](docs/comparison.md#types)).
 - **Small footprint.** One binary; state in SQLite or PostgreSQL, and a bucket or a directory for the files. No telemetry: rivet's code has no
   usage reporting or update check, and connects only to the source, destinations, warehouses, secret manager and
   notification webhook you configure (as of rivet 0.34.0).
@@ -33,7 +33,8 @@ unit failed, and what to do about it. The contract it implements is
 [ADR-0039](https://github.com/rivet-lab/rivet/blob/main/docs/adr/0039-scheduler-contract.md).
 
 rivet itself (sources, destinations, warehouses, CDC, configs): **<https://github.com/rivet-lab/rivet>**.
-How it compares with dlt and ingestr, including where it is slower or heavier: [Comparison](docs/comparison.md).
+How it compares with dlt and ingestr on PostgreSQL, with a script that reproduces every number, and where it is
+slower or heavier: [Comparison](docs/comparison.md).
 
 ## Try it in a minute, no Docker
 
@@ -230,7 +231,7 @@ The same pages, with the command builder: https://rivet-lab.github.io/airflow-pr
 
 | Topic | |
 |---|---|
-| [Comparison with dlt and ingestr](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/comparison.md) | measured speed, harm to the source and types, and where rivet is not ahead |
+| [Comparison with dlt and ingestr](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/comparison.md) | speed, load on the source and types on PostgreSQL, reproducible with `bench/bench.py`, and where rivet is not ahead |
 | [Quickstart](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/quickstart.md) | Docker Compose with Airflow 2.10 or 3.3, demo MySQL and PostgreSQL, MinIO and ClickHouse: CDC and batch pipelines in minutes, then your own database ([command builder](https://rivet-lab.github.io/airflow-provider-rivet/your-database.html)) |
 | [Add your own database](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/your-database.md) | the commands that add your MySQL or PostgreSQL database as a pipeline of the quickstart stack; with the form that writes them on the [docs site](https://rivet-lab.github.io/airflow-provider-rivet/your-database.html) |
 | [Operators](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/operators.md) | each operator, its parameters, the XCom value, reading the task log |

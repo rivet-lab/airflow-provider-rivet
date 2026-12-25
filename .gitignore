@@ -9,3 +9,4 @@ mutants/
 book/
 .hypothesis/
 .mutants-cache/
+bench/work/
