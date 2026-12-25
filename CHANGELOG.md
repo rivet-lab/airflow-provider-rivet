@@ -7,6 +7,7 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ### Added
 
+- **Airflow assets after the load.** `add_assets(dag)` (and `assets: true` in a sources file) adds an `assets.<table>` task after each table's load and compaction that updates the asset `rivet://<target>/<container>/<table>` (a `Dataset` on Airflow 2.10) only when rows reached the table: a load with nothing new, a failed or refused run and Parquet that was only written raise no event. Schedule a dbt DAG on it. See `docs/dag-builders.md`. Off unless asked for.
 - A task whose `env_from_connections` names a state `database` creates it when its `state_dir` has no marker yet (the first task there), so a hand-written DAG starts on PostgreSQL state as `init` already did for the builders; a directory a task has run in never gets a new database (a missing one means lost state). The preflight task's state database check passes in a new directory, where it asked for a manual `CREATE DATABASE` once the config existed.
 - `quickstart/rivet-state/docker-compose.yaml`: rivet's PostgreSQL state as one compose service for an Airflow you already run, and `docs/state-postgres.md`: the service, the `rivet_state` Connection, and which databases the builders create themselves.
 

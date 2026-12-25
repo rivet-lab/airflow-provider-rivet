@@ -12,6 +12,7 @@ from ..codes import Code
 from ..operators import RivetInitOperator, config_present
 from ..preflight import PreflightRefusal
 from ..sources import Source, SourcesFile, read_sources_file
+from .assets import add_assets
 from .common import unit_of
 from .refused import refused_dag
 from .source_dags import Preflight, build_source_dags
@@ -104,7 +105,10 @@ def _source_dag(
         preflight=settings.get("preflight", True) and Preflight(drift=settings.get("drift", "fail")),
         **dag_settings,
     )
+    assets = settings.get("assets")
     for dag in dags.values():
+        if assets:
+            add_assets(dag, prefix=assets if isinstance(assets, str) else None)
         task = dag.get_task("init") if "init" in dag.task_ids else None
         if isinstance(task, RivetInitOperator):
             task.init_origins = dict(source.origins)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .assets import add_assets, asset_uri
 from .batch import build_batch_dag, read_plan_layout
 from .cdc import build_cdc_dag
 from .common import RUN_ONLY, task_name
@@ -10,6 +11,8 @@ from .from_file import build_dags_from_file
 from .source_dags import Preflight, build_source_dags
 
 __all__ = [
+    "add_assets",
+    "asset_uri",
     "Preflight",
     "RUN_ONLY",
     "build_batch_dag",
