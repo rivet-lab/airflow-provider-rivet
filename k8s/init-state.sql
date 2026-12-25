@@ -6,3 +6,4 @@ CREATE DATABASE rivet_state_k8s_cdc OWNER rivet_state;
 CREATE DATABASE rivet_state_k8s_big OWNER rivet_state;
 CREATE DATABASE rivet_state_k8s_cdc_pvc OWNER rivet_state;
 CREATE DATABASE rivet_state_k8s_cdc_eph OWNER rivet_state;
+CREATE DATABASE rivet_state_k8s_cdc_ch OWNER rivet_state;

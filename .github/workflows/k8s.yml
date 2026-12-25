@@ -6,6 +6,9 @@ on:
       rivet:
         description: "rivet-cli version in the image (default: the Dockerfile's)"
         required: false
+      scenarios:
+        description: "comma list: batch,big,cdc-pod,cdc-pvc,cdc-eph,cdc-kill (default: all)"
+        required: false
   pull_request:
     paths: ["k8s/**", ".github/workflows/k8s.yml"]
 
@@ -27,3 +30,4 @@ jobs:
       - run: k8s/run.sh
         env:
           RIVET_VERSION: ${{ inputs.rivet }}
+          SCENARIOS: ${{ inputs.scenarios || 'cdc-kill' }}

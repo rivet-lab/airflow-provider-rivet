@@ -8,6 +8,7 @@ K="kubectl -n $NS"
 SCHED="$K exec deploy/airflow-scheduler -c scheduler --"
 PF=""
 
+want() { [ -z "${SCENARIOS:-}" ] || [[ ",$SCENARIOS," == *",$1,"* ]]; }
 step() { echo "::group::$*"; }
 endstep() { echo "::endgroup::"; }
 
@@ -37,7 +38,7 @@ $K rollout status deploy/data-postgres --timeout=180s
 $K rollout status deploy/minio --timeout=180s
 $K rollout status deploy/clickhouse --timeout=240s
 $K run mc --rm -i --restart=Never --image=cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 \
-  --env=MC_HOST_k=http://rivet:rivet_minio_demo@minio:9000 --command -- mc mb --ignore-existing k/k8s-batch k/k8s-cdc k/k8s-big
+  --env=MC_HOST_k=http://rivet:rivet_minio_demo@minio:9000 --command -- mc mb --ignore-existing k/k8s-batch k/k8s-cdc k/k8s-big k/k8s-cdcch
 endstep
 
 step "airflow chart $CHART_VERSION"
@@ -81,13 +82,16 @@ PF=$!
 sleep 3
 count() { python3 k8s/verify.py http://127.0.0.1:19000 "$@"; }
 
+if want batch; then
 step "batch run 1"
 run_dag rivet_k8s_pg_batch success
 count k8s-batch exports/customers/ | tee /tmp/c1
 count k8s-batch exports/orders/ | tee /tmp/o1
 grep -q ' 1000$' /tmp/c1 && grep -q ' 5000$' /tmp/o1
 endstep
+fi
 
+if want batch; then
 step "batch run 2 after changes (incremental, state in Postgres across pods)"
 $K exec deploy/data-postgres -- psql -U postgres -d shop -c \
   "UPDATE orders SET status='paid' WHERE id <= 50; INSERT INTO customers (name, tier) VALUES ('late 1','pro'),('late 2','free');"
@@ -97,6 +101,7 @@ count k8s-batch exports/orders/ | tee /tmp/o2
 grep -q ' 1002$' /tmp/c2 && grep -q ' 5050$' /tmp/o2
 $K get pods
 endstep
+fi
 
 kill_pod_when() {
   local pattern=$1 pause=$2 skip=${3:-} name=""
@@ -114,6 +119,7 @@ kill_pod_when() {
 
 ch() { $K exec deploy/clickhouse -- clickhouse-client --user loader --password rivet_clickhouse_demo -q "$1"; }
 
+if want big; then
 step "large load with a warehouse, a pod killed in the middle of the extract and of the load"
 $K exec deploy/data-postgres -- psql -U postgres -d shop -c \
   "CREATE TABLE big AS SELECT g AS id, md5(g::text) || md5((g*7)::text) AS payload, now() AS created_at FROM generate_series(1, 4000000) g; ALTER TABLE big ADD PRIMARY KEY (id); GRANT SELECT ON big TO rivet;"
@@ -133,13 +139,16 @@ ch "SELECT count(), uniqExact(id) FROM k8s.big" | tee /tmp/big
 grep -qP '^4000000\t4000000$' /tmp/big
 $K get pods | grep pg-big || true
 endstep
+fi
 
+if want cdc-pod; then
 step "cdc on a pod is refused"
 run_dag rivet_k8s_pg_cdc failed
 found=$(for p in $($K get pods -o name | grep rivet-k8s-pg-cdc || true); do $K logs "$p" 2>&1 | grep -m1 RIVET_AIRFLOW_CDC_ON_POD || true; done)
 echo "$found"
 [ -n "$found" ]
 endstep
+fi
 
 pvc_sh() {
   local spec
@@ -152,6 +161,7 @@ print(json.dumps({"spec": {"volumes": [{"name": "s", "persistentVolumeClaim": {"
 psql_src() { $K exec deploy/data-postgres -- psql -U postgres -d shop -qAt -c "$1"; }
 cdc_rows() { count k8s-cdc pvc/cdc/ | awk '{print $3}'; }
 
+if want cdc-pvc; then
 step "CDC on a persistent volume (deployment=local): the checkpoint survives the pods"
 run_dag rivet_k8s_pg_cdc_pvc success
 base=$(cdc_rows); echo "cdc rows after run 1: $base"
@@ -161,7 +171,9 @@ after=$(cdc_rows); echo "cdc rows after run 2: $after (delta $((after - base)), 
 pvc_sh 'find /rivet-state -type f | head -30; du -sh /rivet-state'
 [ $((after - base)) -eq 35 ]
 endstep
+fi
 
+if want cdc-eph; then
 step "experiment: Postgres CDC with the state directory on the pod's own disk (/tmp), every task in a new pod"
 cdc_eph() { count k8s-cdc eph/cdc/ | awk '{print $3}'; }
 run_dag rivet_k8s_pg_cdc_eph success
@@ -176,4 +188,42 @@ echo "EXPERIMENT ephemeral state dir: run1 $e1 rows, run2 +$((e2 - e1)) (expecte
 psql_src "SELECT slot_name, active FROM pg_replication_slots"
 [ $((e2 - e1)) -eq 80 ] && [ $((e3 - e2)) -eq 20 ]
 endstep
+fi
+
+if want cdc-kill; then
+step "Postgres CDC into ClickHouse, a pod killed in the middle of the drain and of the load"
+ch "CREATE DATABASE IF NOT EXISTS k8s_cdc"
+psql_src "CREATE TABLE evt AS SELECT g AS id, 0 AS v, 'n' || g AS name FROM generate_series(1, 600000) g; ALTER TABLE evt ADD PRIMARY KEY (id); GRANT SELECT ON evt TO rivet;"
+same_as_source() {
+  local src dst
+  src=$(psql_src "SELECT count(*), sum(id), sum(v), sum(length(name)) FROM evt" | tr '|' '\t')
+  dst=$(ch "SELECT count(), sum(id), sum(v), sum(length(name)) FROM k8s_cdc.evt WHERE NOT __is_deleted")
+  echo "source $src / warehouse $dst"
+  [ "$src" = "$dst" ]
+}
+run_dag rivet_k8s_pg_cdc_ch success
+same_as_source
+psql_src "UPDATE evt SET v = v + 1; DELETE FROM evt WHERE id % 10 = 0; INSERT INTO evt SELECT g, 5, 'x' || g FROM generate_series(600001, 700000) g;"
+$SCHED airflow dags trigger rivet_k8s_pg_cdc_ch >/dev/null
+for _ in $(seq 1 400); do
+  pod=$($K get pods --field-selector=status.phase=Running -o name 2>/dev/null | grep -E 'pg-cdc-ch-(.*-)?run' | tail -1 || true)
+  if [ -n "$pod" ] && [ "$(count k8s-cdcch cdc/ | awk '{print $2}')" -gt 0 ]; then break; fi
+  sleep 0.5
+done
+[ -n "$pod" ] || { echo "no CDC run pod was seen"; exit 1; }
+echo "killing $pod with $(count k8s-cdcch cdc/) written"
+$K delete "$pod" --grace-period=0 --force --wait=false
+kill_pod_when 'pg-cdc-ch-.*load' 1 "" || echo "the load finished before it could be killed"
+for _ in $(seq 1 120); do
+  sleep 10
+  state=$(dag_state rivet_k8s_pg_cdc_ch)
+  if [ "$state" = success ] || [ "$state" = failed ]; then break; fi
+done
+echo "rivet_k8s_pg_cdc_ch -> $state"
+[ "$state" = success ]
+same_as_source
+$K get pods | grep pg-cdc-ch || true
+endstep
+fi
+
 echo "k8s live check: all green"
