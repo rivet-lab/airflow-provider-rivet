@@ -10,6 +10,7 @@
 - [DAGs from one file](dags-from-file.md)
 - [Connections and secrets](connections-and-secrets.md)
 - [State](state.md)
+- [State on PostgreSQL in one step](state-postgres.md)
 - [Retries](retries.md)
 - [Slack alerts](slack.md)
 

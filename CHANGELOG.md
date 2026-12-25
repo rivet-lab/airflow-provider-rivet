@@ -5,6 +5,10 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ## Unreleased
 
+### Added
+
+- `quickstart/rivet-state/docker-compose.yaml`: rivet's PostgreSQL state as one compose service for an Airflow you already run, and `docs/state-postgres.md`: the service, the `rivet_state` Connection, and which databases the builders create themselves.
+
 ### Changed
 
 - `docs/your-database.md` shows the commands of one worked example (a PostgreSQL `billing` database, a batch pipeline) instead of `{{…}}` placeholders that GitHub cannot fill; the form on the docs site still rewrites them with your values, and a test holds the page to what the form writes for the example.
