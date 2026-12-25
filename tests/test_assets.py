@@ -27,12 +27,12 @@ def events(uri: str) -> list[dict]:
     """The `extra` of every event the asset of this URI has, oldest first."""
     from airflow.utils.session import create_session
 
-    try:  # Airflow 3.x
+    try:
         from airflow.models.asset import AssetEvent as Event
         from airflow.models.asset import AssetModel as Model
 
         link = Event.asset_id == Model.id
-    except ImportError:  # Airflow 2.10: a dataset
+    except ImportError:
         from airflow.models.dataset import DatasetEvent as Event
         from airflow.models.dataset import DatasetModel as Model
 
