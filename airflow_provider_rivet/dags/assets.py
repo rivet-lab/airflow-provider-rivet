@@ -16,6 +16,7 @@ from ..reading import TARGET_CONTAINER
 from .common import WATCHER_ID, task_name
 
 GROUP_ID = "assets"
+ESCAPE_ALL = ""
 
 
 def asset_uri(load: Mapping[str, Any], table: str, prefix: str | None = None) -> str:
@@ -24,8 +25,8 @@ def asset_uri(load: Mapping[str, Any], table: str, prefix: str | None = None) ->
     database and schema; ClickHouse: database)."""
     target = str(text_of(load.get("target")))
     parts = [str(text_of(load[k])) for k in TARGET_CONTAINER.get(target, ()) if load.get(k) not in (None, "")]
-    base = (prefix or f"rivet://{quote(target, safe='')}").rstrip("/")
-    return "/".join([base, *(quote(p, safe="") for p in [*parts, table])])
+    base = (prefix or f"rivet://{quote(target, safe=ESCAPE_ALL)}").rstrip("/")
+    return "/".join([base, *(quote(p, safe=ESCAPE_ALL) for p in [*parts, table])])
 
 
 def _tables(doc: Mapping[str, Any], load: RivetLoadOperator) -> list[str]:

@@ -176,6 +176,7 @@ def test_a_name_that_needs_escaping_is_percent_escaped_whole_and_an_empty_or_mis
     assert asset_uri({"target": "bigquery", "dataset": "d"}, "t") == "rivet://bigquery/d/t"
     assert asset_uri({"target": "postgres", "database": "x"}, "t") == "rivet://postgres/t"
     assert asset_uri({"target": "my target"}, "t") == "rivet://my%20target/t"
+    assert asset_uri({"target": "a/b"}, "t") == "rivet://a%2Fb/t"
     assert asset_uri({}, "t") == "rivet://None/t"
     assert asset_uri({"target": "clickhouse"}, "t", "") == "rivet://clickhouse/t"
     assert asset_uri({"target": "clickhouse"}, "t", "x://h//") == "x://h/t"
