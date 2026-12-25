@@ -42,11 +42,12 @@ MySQL with `source.columns_from: grants` (run): any statement that names a captu
 
 Each document is one column, `document`, holding the JSON. The Parquet schema never changes, so there is no drift line under `warn` or `fail`; new and nested fields, and fields present only in later documents, arrive inside the JSON, each document once.
 
-## Other engines (read, not run)
+## Oracle (run, on the MacBook, Oracle 23ai Free, LogMiner, rivet 0.34.0)
 
-| Engine | What rivet's documentation says |
-|---|---|
-| Oracle | A change written before the ALTER and mined after it is refused with `RIVET_SOURCE_CDC_UNDECODABLE`; nothing is delivered and the checkpoint stays |
+- A change written before the ALTER and read after it stops the run. With `on_schema_drift: fail` it ends with exit 4 (`added NOTE`) before writing. With `warn` it ends with exit 5, `RIVET_SOURCE_CDC_UNDECODABLE` (LogMiner's dictionary mismatch), and a retry stops the same way with the checkpoint where it was.
+- The remedy rivet prints is a re-baseline: delete the checkpoint, move the destination files out, delete the export's `cdc_snapshot` rows, give the export `initial: snapshot`. After it the snapshot (7 rows, with the new column) equalled the source and a repeat run did nothing.
+- If everything was drained before the ALTER, only changes written after it are read, and the new column passes: with `fail` the run stops before writing (exit 4), with `warn` the rows arrive with the new column.
+- Not run: `rivet load` for Oracle CDC (not available in this rivet version) and `columns_from: grants` (Oracle has no column-level grants).
 
 A column that is renamed, or dropped and replaced by another, is refused on PostgreSQL and MySQL (`RIVET_SOURCE_CDC_UNDECODABLE`): the log looks the same for both.
 
