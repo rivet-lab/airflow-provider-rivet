@@ -1,0 +1,21 @@
+source:
+  type: postgres
+  url_env: RIVET_SOURCE_URL
+  tls: { mode: disable }
+
+exports:
+  - name: big
+    query: SELECT "id", "payload", "created_at" FROM "big"
+    mode: full
+    format: parquet
+    destination: { type: s3, bucket: k8s-big, prefix: exports/big/, region: us-east-1 }
+
+load:
+  target: clickhouse
+  url: http://clickhouse:8123
+  allow_plaintext: true
+  database: k8s
+  user: loader
+  password_env: CLICKHOUSE_PASSWORD
+  pk: [id]
+  cleanup_source: false

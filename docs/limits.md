@@ -41,7 +41,7 @@ run lease too (measured on 0.32.0).
 
 ## Known limits
 
-- The Kubernetes mode has unit tests only (no pod was run).
+- The pod mode (an ephemeral worker, state in PostgreSQL) runs live on a kind cluster with the official Airflow chart and the KubernetesExecutor (`k8s/run.sh`, workflow "Kubernetes live check"): batch with incremental state kept across pods, a 4-million-row load into ClickHouse with the pod killed in the middle of the extract and of the load (4,000,000 rows, no duplicates), CDC refused on a pod. Not covered: a pod killed in the middle of a CDC drain, the CeleryExecutor and KubernetesPodOperator layouts, MySQL, MongoDB and Oracle CDC on a volume.
 - This package's tests run `load` and `compact` only through the fake binary, which replays
   rivet's output and talks to no warehouse. A live run against BigQuery, Snowflake and ClickHouse
   exists only as the warehouse leg of the live gate (`python -m gate --warehouses ...`, see "Live
