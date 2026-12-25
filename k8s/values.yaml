@@ -42,6 +42,5 @@ env:
     value: '{"conn_type": "aws", "login": "rivet", "password": "rivet_minio_demo", "extra": {"region_name": "us-east-1", "endpoint_url": "http://minio:9000"}}'
 createUserJob: { useHelmHooks: false }
 migrateDatabaseJob: { useHelmHooks: false }
-workers:
-  volumes: [{ name: rivet-state, persistentVolumeClaim: { claimName: rivet-state } }]
-  volumeMounts: [{ name: rivet-state, mountPath: /rivet-state }]
+volumes: [{ name: rivet-state, persistentVolumeClaim: { claimName: rivet-state } }]
+volumeMounts: [{ name: rivet-state, mountPath: /rivet-state }]
