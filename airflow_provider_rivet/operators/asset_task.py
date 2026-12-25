@@ -9,6 +9,7 @@ from .._compat import AirflowSkipException, BaseOperator
 from .base import XCOM_KEY
 
 CHANGED = ("loaded", "compacted")
+PULL_KEY = {"key": XCOM_KEY}
 
 
 def units_of(pulled: Any) -> list[Mapping[str, Any]]:
@@ -45,7 +46,7 @@ class RivetAssetOperator(BaseOperator):
     def execute(self, context: Any) -> dict[str, Any]:
         """Update the asset when an upstream task's units say the table changed, else skip."""
         ti = context["ti"]
-        units = units_of(ti.xcom_pull(task_ids=sorted(self.upstream_task_ids), key=XCOM_KEY))
+        units = units_of(ti.xcom_pull(task_ids=sorted(self.upstream_task_ids), **PULL_KEY))
         rows = landed_rows(units, self.table)
         if rows is None:
             raise AirflowSkipException(f"`{self.table}` has no new data: nothing was loaded or compacted into it")
