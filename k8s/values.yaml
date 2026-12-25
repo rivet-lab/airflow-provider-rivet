@@ -19,11 +19,13 @@ dags:
   persistence: { enabled: false }
   gitSync: { enabled: false }
 logs:
-  persistence: { enabled: true, size: 1Gi }
+  persistence: { enabled: false }
 env:
   - { name: AIRFLOW__CORE__LOAD_EXAMPLES, value: "False" }
   - { name: AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION, value: "False" }
   - { name: AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL, value: "15" }
+  - { name: AIRFLOW__KUBERNETES_EXECUTOR__DELETE_WORKER_PODS, value: "False" }
+  - { name: AIRFLOW__KUBERNETES_EXECUTOR__DELETE_WORKER_PODS_ON_FAILURE, value: "False" }
   - name: AIRFLOW_CONN_RIVET_SOURCE
     value: '{"conn_type": "postgres", "host": "data-postgres", "port": 5432, "schema": "shop", "login": "rivet", "password": "rivet_demo"}'
   - name: AIRFLOW_CONN_RIVET_STATE_PG_BATCH

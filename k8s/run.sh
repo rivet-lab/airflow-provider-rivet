@@ -13,10 +13,9 @@ endstep() { echo "::endgroup::"; }
 
 dump() {
   $K get pods -o wide || true
-  for p in $($K get pods -o name | grep -E 'rivet|scheduler|dag-processor|api-server' || true); do
+  for p in $($K get pods -o name | grep -E 'rivet-k8s|scheduler|dag-processor|api-server' || true); do
     echo "--- $p"; $K logs "$p" --all-containers --tail=80 || true
   done
-  $SCHED sh -c 'find /opt/airflow/logs -name "*.log" | head -50' || true
 }
 finish() { rc=$?; [ -z "$PF" ] || kill "$PF" 2>/dev/null || true; [ $rc -eq 0 ] || dump; exit $rc; }
 trap finish EXIT
@@ -44,7 +43,7 @@ step "airflow chart $CHART_VERSION"
 helm repo add apache-airflow https://airflow.apache.org
 helm repo update
 helm upgrade --install airflow apache-airflow/airflow --version "$CHART_VERSION" -n $NS -f k8s/values.yaml \
-  --timeout 10m --wait
+  --timeout 8m --wait
 endstep
 
 dag_state() {
@@ -100,7 +99,7 @@ endstep
 
 step "cdc on a pod is refused"
 run_dag rivet_k8s_pg_cdc failed
-found=$($SCHED sh -c 'grep -rl RIVET_AIRFLOW_CDC_ON_POD /opt/airflow/logs | head -3')
+found=$(for p in $($K get pods -o name | grep rivet-k8s-pg-cdc || true); do $K logs "$p" 2>&1 | grep RIVET_AIRFLOW_CDC_ON_POD | head -2; done)
 echo "$found"
 [ -n "$found" ]
 endstep
