@@ -18,6 +18,11 @@ from .exports import entries_of, mapping_of, may_be_cdc, mode_of, name_of
 from .fsutil import path_exists
 from .refusal import SETUP_GUIDE, PreflightRefusal
 
+POD_CHECKPOINT_WARNING = (
+    "this source keeps its CDC position in a checkpoint file, and on an ephemeral pod the file dies with the pod: "
+    f"mount a persistent volume at one path in every pod and declare the deployment local and put state_dir on it; see {SETUP_GUIDE}"
+)
+
 MARKER_NAME = ".rivet_airflow_marker"
 STATE_DB_NAME = ".rivet_state.db"
 STATE_URL_ENV = "RIVET_STATE_URL"
@@ -284,21 +289,16 @@ def _refuse_unknown_export(config_path: str, modes: Mapping[str, str], export: s
         raise PreflightRefusal(Code.EXPORT_UNKNOWN, f"config {config_path} has no export `{export}`")
 
 
-def _refuse_pod(kind: str, is_cdc: bool, config: Mapping[str, Any]) -> None:
-    """Refuse a pod whose state would be lost with it: SQLite state, or a CDC stream whose position is a file."""
+def _check_pod(result: Preflight, kind: str, is_cdc: bool) -> None:
+    """Refuse a pod whose state would be lost with it (SQLite state); warn when a CDC position is a file on its disk."""
     if kind != POSTGRES:
         raise PreflightRefusal(
             Code.STATE_SQLITE_ON_POD,
             "this worker is an ephemeral pod and RIVET_STATE_URL is not a postgres URL; SQLite state would be "
             "lost with the pod and every later task would start from an empty state",
         )
-    if is_cdc and mapping_of(config.get("source")).get("type") not in CDC_POSITION_IN_SOURCE:
-        raise PreflightRefusal(
-            Code.CDC_ON_POD,
-            "CDC is refused on an ephemeral pod: this source's stream position is a checkpoint file and would live on "
-            'the pod\'s disk; mount a persistent volume at one path in every pod, declare deployment="local" and give '
-            f"state_dir on it (see {SETUP_GUIDE}), or use PostgreSQL CDC, whose position is the source's replication slot",
-        )
+    if is_cdc and mapping_of(result.config.get("source")).get("type") not in CDC_POSITION_IN_SOURCE:
+        result.warnings.append(("cdc_checkpoint_on_pod", POD_CHECKPOINT_WARNING))
 
 
 def _prepare_local_state(  # noqa: PLR0913
@@ -362,7 +362,7 @@ def run_preflight(  # noqa: PLR0913
     _refuse_unknown_export(config_path, modes, export)
     is_cdc = cdc or any(may_be_cdc(mode) for name, mode in modes.items() if export in (None, name))
     if where == "pod":
-        _refuse_pod(kind, is_cdc, result.config)
+        _check_pod(result, kind, is_cdc)
     elif kind == SQLITE or is_cdc or state_dir:
         _prepare_local_state(
             result,

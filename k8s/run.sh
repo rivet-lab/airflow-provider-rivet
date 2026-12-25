@@ -31,14 +31,16 @@ endstep
 
 step "data services"
 kubectl apply -f k8s/namespace.yaml
+$K create configmap mysql-init --from-file=shop.sql=quickstart/demo/mysql.sql --dry-run=client -o yaml | $K apply -f -
 $K create configmap data-postgres-init --from-file=00-state.sql=k8s/init-state.sql \
   --from-file=10-shop.sql=quickstart/demo/postgres.sql --dry-run=client -o yaml | $K apply -f -
 kubectl apply -f k8s/infra.yaml
 $K rollout status deploy/data-postgres --timeout=180s
 $K rollout status deploy/minio --timeout=180s
 $K rollout status deploy/clickhouse --timeout=240s
+$K rollout status deploy/mysql --timeout=300s
 $K run mc --rm -i --restart=Never --image=cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 \
-  --env=MC_HOST_k=http://rivet:rivet_minio_demo@minio:9000 --command -- mc mb --ignore-existing k/k8s-batch k/k8s-cdc k/k8s-big k/k8s-cdcch
+  --env=MC_HOST_k=http://rivet:rivet_minio_demo@minio:9000 --command -- mc mb --ignore-existing k/k8s-batch k/k8s-mysql k/k8s-big k/k8s-cdcch
 endstep
 
 step "airflow chart $CHART_VERSION"
@@ -141,12 +143,30 @@ $K get pods | grep pg-big || true
 endstep
 fi
 
-if want cdc-pod; then
-step "CDC from a source whose position is a file (a mysql config) is refused on a pod"
-run_dag rivet_k8s_pg_cdc failed
-found=$(for p in $($K get pods -o name | grep rivet-k8s-pg-cdc || true); do $K logs "$p" 2>&1 | grep -m1 RIVET_AIRFLOW_CDC_ON_POD || true; done)
-echo "$found"
-[ -n "$found" ]
+if want mysql-lost; then
+step "MySQL CDC on a pod with no volume: what the run after the checkpoint file died with its pod does"
+ch "CREATE DATABASE IF NOT EXISTS k8s_mysql"
+my() { $K exec deploy/mysql -- mysql -uroot -proot_demo shop -N -B -e "$1" 2>/dev/null; }
+mysame() {
+  local src dst
+  src=$(my "SELECT count(*), sum(id), sum(length(tier)), sum(tier='team') FROM customers")
+  dst=$(ch "SELECT count(), sum(id), sum(length(tier)), sum(tier = 'team') FROM k8s_mysql.customers WHERE NOT __is_deleted")
+  echo "mysql $src / warehouse $dst"
+  [ "$src" = "$dst" ]
+}
+run_dag rivet_k8s_mysql_cdc success
+for p in $($K get pods -o name | grep rivet-k8s-mysql-cdc-run || true); do $K logs "$p" 2>&1 | grep -m1 -o "keeps its CDC position in a checkpoint file[^\"]*" || true; done
+mysame
+my "UPDATE customers SET tier='team' WHERE id <= 50; INSERT INTO customers (name, tier) SELECT CONCAT('late ', n), 'pro' FROM (SELECT 1 AS n UNION SELECT 2 UNION SELECT 3 UNION SELECT 4 UNION SELECT 5) t; DELETE FROM customers WHERE id BETWEEN 900 AND 909;"
+$SCHED airflow dags trigger rivet_k8s_mysql_cdc >/dev/null
+for _ in $(seq 1 90); do
+  sleep 10
+  state=$(dag_state rivet_k8s_mysql_cdc)
+  if [ "$state" = success ] || [ "$state" = failed ]; then break; fi
+done
+echo "EXPERIMENT second run in a new pod, no checkpoint file: $state"
+for p in $($K get pods -o name | grep rivet-k8s-mysql-cdc-run || true); do echo "--- $p"; $K logs "$p" 2>&1 | grep -iE "checkpoint|baseline|anchor|first run|re-anchor|snapshot|gap" | cut -c1-300 | head -8; done
+if mysame; then echo "EXPERIMENT result: the warehouse equals the source"; else echo "EXPERIMENT result: the warehouse DIFFERS from the source"; fi
 endstep
 fi
 

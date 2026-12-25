@@ -354,8 +354,8 @@ def test_the_slack_text_has_the_remedy_and_no_error_message(monkeypatch: pytest.
     assert says(text.split("\n")[0], "d.apply.orders_cdc", "RIVET_SOURCE_CDC_LOG_GAP", "final")
     assert "action: restore the missing log" in text and "/state/logs/x.log" not in text
     assert "no longer in the source log" not in text
-    refused = posted(monkeypatch, {"preflight_refusal": "RIVET_AIRFLOW_CDC_ON_POD", "units": []})
-    assert says(refused.split("\n")[0], "d.apply.users", "RIVET_AIRFLOW_CDC_ON_POD", "final")
+    refused = posted(monkeypatch, {"preflight_refusal": "RIVET_AIRFLOW_STATE_SQLITE_ON_POD", "units": []})
+    assert says(refused.split("\n")[0], "d.apply.users", "RIVET_AIRFLOW_STATE_SQLITE_ON_POD", "final")
     assert "no rivet result" in posted(monkeypatch, None)
 
 

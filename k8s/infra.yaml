@@ -273,6 +273,105 @@
           }
         }
       }
+    },
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "name": "mysql",
+        "namespace": "airflow"
+      },
+      "spec": {
+        "replicas": 1,
+        "selector": {
+          "matchLabels": {
+            "app": "mysql"
+          }
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "mysql"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "name": "mysql",
+                "image": "mysql:8.4",
+                "args": [
+                  "--binlog-format=ROW",
+                  "--binlog-row-image=FULL",
+                  "--binlog-row-metadata=FULL",
+                  "--gtid-mode=ON",
+                  "--enforce-gtid-consistency=ON",
+                  "--default-time-zone=+00:00"
+                ],
+                "env": [
+                  {
+                    "name": "MYSQL_ROOT_PASSWORD",
+                    "value": "root_demo"
+                  },
+                  {
+                    "name": "MYSQL_DATABASE",
+                    "value": "shop"
+                  }
+                ],
+                "ports": [
+                  {
+                    "containerPort": 3306
+                  }
+                ],
+                "readinessProbe": {
+                  "exec": {
+                    "command": [
+                      "mysqladmin",
+                      "ping",
+                      "-uroot",
+                      "-proot_demo",
+                      "--silent"
+                    ]
+                  },
+                  "periodSeconds": 5,
+                  "initialDelaySeconds": 10
+                },
+                "volumeMounts": [
+                  {
+                    "name": "init",
+                    "mountPath": "/docker-entrypoint-initdb.d"
+                  }
+                ]
+              }
+            ],
+            "volumes": [
+              {
+                "name": "init",
+                "configMap": {
+                  "name": "mysql-init"
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "name": "mysql",
+        "namespace": "airflow"
+      },
+      "spec": {
+        "selector": {
+          "app": "mysql"
+        },
+        "ports": [
+          {
+            "port": 3306
+          }
+        ]
+      }
     }
   ]
 }
