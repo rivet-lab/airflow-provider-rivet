@@ -13,7 +13,7 @@ services:
       context: ../..
       dockerfile: quickstart/Dockerfile
       args: { AIRFLOW_VERSION: "3.3.2", PROVIDER: local }
-    command: sleep infinity
+    entrypoint: ["sleep", "infinity"]
     user: "50000:0"
     environment:
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
