@@ -1131,3 +1131,25 @@ def test_no_state_directory_or_a_missing_one_creates_nothing(tmp_path: Path, mon
         made = _creating(op, monkeypatch)
         op._create_state_database_of_a_new_directory()
         assert made == []
+
+
+def test_a_refused_state_database_creation_is_reported_on_the_task_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from airflow_provider_rivet.codes import Code
+    from airflow_provider_rivet.preflight import PreflightRefusal
+
+    op = _run_task(tmp_path)
+
+    def refuse() -> None:
+        raise PreflightRefusal(Code.STATE_DATABASE, "creating state database `x` failed")
+
+    seen: list[Any] = []
+    ti = SimpleNamespace(task_id="run")
+    monkeypatch.setattr(op, "_create_state_database_of_a_new_directory", refuse)
+    monkeypatch.setattr(
+        op, "_refuse", lambda given, refusal: seen.append((given, refusal.code)) or (_ for _ in ()).throw(RuntimeError("stop"))
+    )
+    with pytest.raises(RuntimeError, match="stop"):
+        op._run_with_secrets(ti, "r", "run", tmp_path)
+    assert seen == [(ti, Code.STATE_DATABASE)]
