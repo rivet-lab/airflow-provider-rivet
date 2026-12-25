@@ -8,13 +8,15 @@ from pathlib import Path
 from airflow_provider_rivet.dags import build_config_dag
 
 CONFIG_DIR = Path(__file__).resolve().parent / "rivet"
-PVC = {"pg_cdc_pvc": {"deployment": "local", "state_dir": "/rivet-state"}}
+PVC = {"pg_cdc_pvc": {"deployment": "local"}}
+STATE_DIR = {"pg_cdc_pvc": "/rivet-state"}
 WAREHOUSE = {"pg_big": ["rivet_s3", "rivet_clickhouse"]}
 
 for name in ("pg_batch", "pg_cdc", "pg_cdc_pvc", "pg_big"):
     dag = build_config_dag(
         f"rivet_k8s_{name}",
         config=str(CONFIG_DIR / f"{name}.yaml"),
+        state_dir=STATE_DIR.get(name),
         schedule=None,
         start_date=datetime(2026, 1, 1),
         catchup=False,
