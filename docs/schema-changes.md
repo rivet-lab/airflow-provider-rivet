@@ -19,9 +19,12 @@ With `on_schema_drift: fail` in the export:
 
 MySQL with `source.columns_from: grants` (run): any statement that names a captured table, `ADD COLUMN` and `ADD INDEX` too, stops the stream with `RIVET_SOURCE_CDC_UNDECODABLE` (exit 5, class `refusal`). A rerun stops again. The remedy is the re-baseline rivet's message prints (grant the columns, delete the checkpoint, move the destination files, delete the export's `cdc_snapshot` rows, start again).
 
-## The warehouse (read)
+## The warehouse (run, PostgreSQL source, ClickHouse and BigQuery, on the MacBook, rivet 0.34.0)
 
-`rivet load` adds the column to the base table and to `<table>__changes` (`ADD COLUMN IF NOT EXISTS`) on BigQuery, ClickHouse and Snowflake; rows loaded earlier read NULL. For ClickHouse the loading user needs `ALTER ADD COLUMN`. The provider's live gate runs this on MySQL into BigQuery (`hot-ddl-open`, `hot-ddl-after`).
+- `on_schema_drift: fail`: the run stops with exit 4 (`added: note`) before anything is written or loaded; the next `rivet load` says "up to date" and leaves the warehouse as it was.
+- `warn`: the column reaches the warehouse. ClickHouse: `orders__changes` gets the column and the `orders` view is re-created with it. BigQuery: after `rivet load` the column is in the buffer table `orders__changes`, and in the base table `orders` only after `rivet compact`.
+- Rows loaded before the ALTER read NULL. A second client (`clickhouse-client`, `bq query`) read the same rows as `psql` on the source, and a repeated run, load and compact changed nothing.
+- ClickHouse needs `ALTER ADD COLUMN` for the loading user. Snowflake adds the column the same way in rivet's code (read, not run). The provider's live gate runs the MySQL case into BigQuery (`hot-ddl-open`, `hot-ddl-after`).
 
 ## SQL Server (run, on the MacBook, rivet 0.34.0)
 
