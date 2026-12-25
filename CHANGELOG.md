@@ -5,6 +5,14 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ## Unreleased
 
+## 0.5.0 (2026-12-25)
+
+### Upgrade notes
+
+- Nothing needs a migration from 0.4.0: no task id, lock file, config key or Connection changes. Install one provider version in every Airflow service, as before.
+- A CDC DAG on `KubernetesPodOperator`/KubernetesExecutor pods is no longer refused (`RIVET_AIRFLOW_CDC_ON_POD` is gone). Code or alerts that matched that code will not see it again. Only PostgreSQL keeps its position outside the pod (the replication slot): for MySQL, SQL Server, MongoDB and Oracle give the pod a persistent volume with `state_dir` on it, or the next run in a new pod stops with `RIVET_SOURCE_CDC_CHECKPOINT_INVALID` (MySQL, checked live); the task log warns at the start.
+- `requires-python` is now `>=3.11` (it was `>=3.12`): a wider range, nothing to change.
+
 ### Added
 
 - **Airflow assets after the load.** `add_assets(dag)` (and `assets: true` in a sources file) adds an `assets.<table>` task after each table's load and compaction that updates the asset `rivet://<target>/<container>/<table>` (a `Dataset` on Airflow 2.10) only when rows reached the table: a load with nothing new, a failed or refused run and Parquet that was only written raise no event. Schedule a dbt DAG on it. See `docs/dag-builders.md`. Off unless asked for.
