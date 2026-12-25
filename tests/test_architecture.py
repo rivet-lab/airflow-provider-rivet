@@ -124,6 +124,7 @@ def _ast_sites(rule: dict[str, Any], path: str, tree: ast.AST, lines: list[str])
             found.append(Site(path, scope, line, lines[line - 1].strip()))
     return found
 
+
 FSTRING_START = getattr(tokenize, "FSTRING_START", -1)
 FSTRING_END = getattr(tokenize, "FSTRING_END", -1)
 
