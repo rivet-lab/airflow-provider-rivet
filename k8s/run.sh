@@ -146,7 +146,7 @@ fi
 if want mysql-lost; then
 step "MySQL CDC on a pod with no volume: what the run after the checkpoint file died with its pod does"
 ch "CREATE DATABASE IF NOT EXISTS k8s_mysql"
-my() { $K exec deploy/mysql -- mysql -uroot -proot_demo shop -N -B -e "$1" 2>/dev/null; }
+my() { $K exec deploy/mysql -- mysql -uroot -proot_demo shop -N -B -e "$1" 2>&1 | grep -v "Using a password"; }
 mysame() {
   local src dst
   src=$(my "SELECT count(*), sum(id), sum(length(tier)), sum(tier='team') FROM customers" || true)
