@@ -1,0 +1,23 @@
+source:
+  type: postgres
+  url_env: RIVET_SOURCE_URL
+  tls: { mode: disable }
+
+exports:
+  - name: customers
+    table: customers
+    mode: chunked
+    chunk_by_key: id
+    chunk_size: 100000
+    chunk_checkpoint: true
+    format: parquet
+    destination: { type: s3, bucket: k8s-cdc, prefix: pvc/exports/customers/, region: us-east-1 }
+  - name: public_cdc
+    tables: [customers]
+    mode: cdc
+    format: parquet
+    cdc:
+      backfill: auto
+      until_current: true
+      slot: rivet_k8s_cdc_pvc
+    destination: { type: s3, bucket: k8s-cdc, prefix: pvc/cdc/, region: us-east-1 }

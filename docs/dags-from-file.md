@@ -83,6 +83,7 @@ Settings (in `defaults` and under a source; a source's own win, and `defaults` w
 | `env_from_variables` | `{ENV_NAME: "<variable key>"}`, `{name}` replaced in the key ([Connections and secrets](connections-and-secrets.md#one-variable-per-source-the-secret-name-at-task-run-time)) |
 | `preflight` | `false` leaves out the `preflight` task that runs first in the DAG ([below](#before-the-first-run)); default `true` |
 | `drift` | `warn` keeps only the preflight WARN when the config differs from `include` and `exclude` once it exists; default `fail`: the run loads the config, then a last `drift` task ends it red naming the tables ([below](#changing-include-and-exclude-after-the-config-exists)) |
+| `assets` | `true` adds an `assets.<table>` task after each table's load (and compaction) that updates an Airflow asset when new data reached the table ([Airflow assets](dag-builders.md#airflow-assets-add_assets)); a string replaces `rivet://<target>` at the start of the asset's URI; default `false` |
 | `stream_stderr` | `false` stops copying rivet's stderr lines into the task log as they come; default `true` |
 
 `{name}` is the one placeholder, in any text value. Callbacks and other Python values are given to every source as
@@ -199,7 +200,7 @@ PASS rivet binary: rivet 0.33.0 (5ee08c0a) at /home/airflow/.local/bin/rivet
 PASS config folder: /opt/airflow/dags/rivet is writable
 PASS state folder: /opt/airflow/rivet-state is writable; /opt/airflow/rivet-state/shop is created there
 FAIL state database tls: Connection `rivet_state` points at pg-state, a remote host, and names no sslmode; rivet refuses it (RIVET_STATE_URL_TLS_REQUIRED) -> fix: set the Connection's extra sslmode: `require` (or `verify-ca`, `verify-full`) with TLS on the state server, or `disable` for plaintext on a private network
-PASS state database: `rivet_state_shop` on pg-state:5432 (Connection `rivet_state`) does not exist yet; `init` creates it (the role may CREATEDB)
+PASS state database: `rivet_state_shop` on pg-state:5432 (Connection `rivet_state`) does not exist yet; the first task creates it (the role may CREATEDB)
 FAIL mysql binlog_row_metadata: is MINIMAL -> fix: SET PERSIST binlog_row_metadata = 'FULL';
 PASS mysql grants: REPLICATION SLAVE, REPLICATION CLIENT, SELECT
 FAIL gcs gs://my-bucket/rivet/shop/: the bucket does not exist -> fix: gcloud storage buckets create gs://my-bucket --location=<the dataset's>

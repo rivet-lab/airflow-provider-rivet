@@ -419,6 +419,7 @@ def dag_specs(
                 compact_exports=exports,
                 operator_kwargs=kwargs,
                 tags=tags,
+                assets=True,
             )
         )
         specs.append(
@@ -430,6 +431,7 @@ def dag_specs(
                 tables=list(tables),
                 operator_kwargs=kwargs,
                 tags=tags,
+                assets=True,
             )
         )
     return specs
@@ -709,6 +711,21 @@ class Leg:
     def source_rows(self, stand: Any) -> dict[str, list[dict[str, Any]]]:
         """Every source row of every table, read by DuckDB's postgres scanner."""
         return oracle.postgres_rows(stand.source_dsn, {table: cols for table, (_, cols) in self.tables.items()})
+
+    def grade_assets(self, stand: Any, v: Any, name: str, run_id: str) -> None:
+        """Each table's `assets` task: a success in a cycle that put rows in the warehouse (the first load and the delta,
+        also behind a compaction), a skip in the idle one, which is the run that raises no asset event."""
+        wanted = "success" if name != "idle" else "skipped"
+        for wh in self.warehouses:
+            for kind, names in (("batch", [f"{wh}_{short}" for short, _ in self.tables.values()]), ("cdc", list(self.tables))):
+                tasks = v.guard(f"{name}/wh/{wh}/assets/{kind}/tasks", stand.tasks, f"gate_wh_{wh}_{kind}", run_id)
+                for table in names:
+                    got = ((tasks or {}).get(f"assets.{table}") or {}).get("state")
+                    v.grade(
+                        f"{name}/wh/{wh}/assets/{kind}/{table}",
+                        [] if got == wanted else [f"assets.{table} is {got}, expected {wanted}"],
+                        ok=wanted,
+                    )
 
     def grade(self, stand: Any, v: Any, name: str, deleted: Mapping[str, int]) -> None:
         """Every warehouse read back by a second client and compared with the source.

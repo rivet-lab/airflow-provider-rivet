@@ -20,9 +20,11 @@ from .._compat import (
     Variable,
     mask_secret,
 )
+from ..codes import Code
 from ..connections import (
     EnvSpec,
     build_environment,
+    connection_url,
     database_ref,
     missing_variable,
     resolve_database,
@@ -34,8 +36,8 @@ from ..invocation import (
 )
 from ..locks import Stopped
 from ..names import warehouse_table
-from ..preflight import STATE_URL_ENV, PreflightRefusal
-from ..result import REFUSED, STOPPED, unstarted
+from ..preflight import MARKER_NAME, STATE_URL_ENV, PreflightRefusal
+from ..result import REFUSED, STOPPED, error_text, redact, unstarted
 from ..tasklog import TaskLog
 from .config_files import places
 
@@ -174,6 +176,55 @@ class RivetTask(BaseOperator):
             self.log.info("database `%s`: no such Connection, ODBC data source [%s] in %s", ref["conn_id"], dsn, ref["odbc_ini"])
         self._servers[ref["conn_id"]] = server
         return with_database(server, ref.get("database"))
+
+    def _create_state_database(self) -> None:
+        """CREATE DATABASE for a RIVET_STATE_URL entry that names a `database`, on the server its Connection points at."""
+        ref = (self.env_from_connections or {}).get(STATE_URL_ENV)
+        ref = database_ref(ref) if ref else {}
+        if not ref.get("database"):
+            return
+        server = self._server(ref)
+        name = ref["database"]
+        try:
+            import psycopg2
+        except ImportError:
+            raise PreflightRefusal(
+                Code.STATE_DATABASE, f"creating state database `{name}` needs psycopg2 on the worker"
+            ) from None
+        try:
+            self._create_database_on(psycopg2, server, name, ref)
+        except Exception as exc:
+            if server.password:
+                mask_secret(server.password)
+            text = error_text(redact(str(exc))) or type(exc).__name__
+            raise PreflightRefusal(
+                Code.STATE_DATABASE,
+                f"creating state database `{name}` on {server.host} failed: {type(exc).__name__}: {text}",
+            ) from exc
+
+    def _create_database_on(self, psycopg2: Any, server: Any, name: str, ref: Mapping[str, Any]) -> None:
+        """The driver's calls of `_create_state_database`: connect to the server's database, create `name` if missing;
+        `ref` is the state Connection's entry the log lines name."""
+        conn = psycopg2.connect(connection_url(with_database(server, server.schema or "postgres")))
+        try:
+            conn.autocommit = True
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,))
+                if cur.fetchone():
+                    self.log.info("state database `%s` exists on %s (Connection `%s`)", name, self._host_of(ref), ref["conn_id"])
+                    return
+                quoted = '"' + name.replace('"', '""') + '"'
+                cur.execute(f"CREATE DATABASE {quoted}")
+                self.log.info("state database `%s` created on %s (Connection `%s`)", name, self._host_of(ref), ref["conn_id"])
+        finally:
+            conn.close()
+
+    def _create_state_database_of_a_new_directory(self) -> None:
+        """Create the state database a task names, when its state directory has no marker yet (no task has run there):
+        a hand-written DAG gets the same first-run database as the `init` task. With a marker, a missing database means
+        lost state, and creating it would start every export over, so it is left to the refusal rivet and the preflight give."""
+        if self.state_dir and Path(self.state_dir).is_dir() and not (Path(self.state_dir) / MARKER_NAME).exists():
+            self._create_state_database()
 
     def _server(self, ref: Mapping[str, Any]) -> Any:
         """The server an `env_from_connections` entry names, as its Connection stores it, looked up once per task."""

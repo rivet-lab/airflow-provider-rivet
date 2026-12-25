@@ -28,7 +28,7 @@ ROOT = "/opt/rivet"
 SPEC_PREFIX = "dag_specs_"
 #: The source every scenario DAG reads, and the Connection it comes from (stand.py `connections`).
 SOURCE_ENV = {"RIVET_GATE_SOURCE_URL": "rivet_gate_source"}
-KINDS = ("batch", "cdc", "load")
+KINDS = ("batch", "cdc", "load", "consumer")
 
 
 def env_key(stand: Any) -> bool:
@@ -50,6 +50,7 @@ def _spec(
     retry_delay: int | None,
     task_env: Mapping[str, Mapping[str, str]] | None,
     task_queue: Mapping[str, str] | None,
+    assets: bool = False,
 ) -> dict[str, Any]:
     default_args = {
         **({} if retries is None else {"retries": retries}),
@@ -62,6 +63,7 @@ def _spec(
         "default_args": default_args,
         "task_env": {t: dict(env) for t, env in (task_env or {}).items()},
         "task_queue": dict(task_queue or {}),
+        "assets": assets,
     }
 
 
@@ -79,8 +81,9 @@ def batch(
     retry_delay: int | None = None,
     task_env: Mapping[str, Mapping[str, str]] | None = None,
     task_queue: Mapping[str, str] | None = None,
+    assets: bool = False,
 ) -> dict[str, Any]:
-    """`build_batch_dag`: apply (and, with `load`, load and the named compactions) per export."""
+    """`build_batch_dag`: apply (and, with `load`, load and the named compactions) per export; with `assets`, `add_assets`."""
     build = {
         "config": config,
         "state_dir": state_dir,
@@ -90,7 +93,7 @@ def batch(
         "operator_kwargs": dict(operator_kwargs),
         "tags": list(tags),
     }
-    return _spec("batch", dag_id, build, retries, retry_delay, task_env, task_queue)
+    return _spec("batch", dag_id, build, retries, retry_delay, task_env, task_queue, assets)
 
 
 def cdc(
@@ -108,8 +111,9 @@ def cdc(
     retry_delay: int | None = None,
     task_env: Mapping[str, Mapping[str, str]] | None = None,
     task_queue: Mapping[str, str] | None = None,
+    assets: bool = False,
 ) -> dict[str, Any]:
-    """`build_cdc_dag`: the stream's `run`, then a load (and a compaction) per captured table."""
+    """`build_cdc_dag`: the stream's `run`, then a load (and a compaction) per captured table; with `assets`, `add_assets`."""
     build = {
         "config": config,
         "state_dir": state_dir,
@@ -120,7 +124,7 @@ def cdc(
         "operator_kwargs": dict(operator_kwargs),
         "tags": list(tags),
     }
-    return _spec("cdc", dag_id, build, retries, retry_delay, task_env, task_queue)
+    return _spec("cdc", dag_id, build, retries, retry_delay, task_env, task_queue, assets)
 
 
 def load_only(
@@ -144,11 +148,18 @@ def load_only(
     return _spec("load", dag_id, build, retries, None, None, None)
 
 
+def consumer(dag_id: str, *, uri: str, tags: Sequence[str]) -> dict[str, Any]:
+    """A DAG of one task that Airflow starts when the asset of `uri` is updated: the proof that the event reached a consumer."""
+    return _spec("consumer", dag_id, {"uri": uri, "tags": list(tags)}, None, None, None, None)
+
+
 def task_ids(spec: Mapping[str, Any]) -> list[str]:
     """The rivet tasks the builder makes for a spec (not its plan, barriers or watcher): what the host grades."""
     build = spec["build"]
     if spec["kind"] == "load":
         return ["load"]
+    if spec["kind"] == "consumer":
+        return []
     if spec["kind"] == "batch":
         compacted = set(build["compact_exports"])
         return [

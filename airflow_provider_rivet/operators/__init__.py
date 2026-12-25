@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .asset_task import RivetAssetOperator
 from .base import XCOM_KEY, RivetTask, airflow_connection, get_connection
 from .config_files import config_present, places
 from .drift_task import RivetDriftOperator
@@ -22,6 +23,7 @@ __all__ = [
     "RivetTask",
     "XCOM_KEY",
     "RivetApplyOperator",
+    "RivetAssetOperator",
     "RivetBaseOperator",
     "RivetCdcRunOperator",
     "RivetCompactOperator",

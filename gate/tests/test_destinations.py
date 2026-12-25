@@ -168,7 +168,9 @@ def test_the_dag_file_builds_exactly_the_specs_the_leg_writes_and_grades(tmp_pat
     leg, stand = prepared_s3(tmp_path, monkeypatch)
     made = written_specs(stand, "s3")
     assert leg.dags == ["gate_s3_batch", "gate_s3_cdc", "gate_s3_ch_batch", "gate_s3_ch_cdc"]
-    assert set(made) == {*leg.dags, "gate_s3_missing", *cleanup.dags(TABLES)}
+    assert set(made) == {*leg.dags, "gate_s3_missing", destinations.ASSET_CONSUMER, *cleanup.dags(TABLES)}
+    assert made[destinations.ASSET_CONSUMER]["build"]["uri"] == "rivet://clickhouse/gate_s3_cdc/gate_customers"
+    assert [made[d]["assets"] for d in ("gate_s3_batch", "gate_s3_ch_batch", "gate_s3_ch_cdc")] == [False, True, True]
     # What is graded is what the spec builds (task_ids), never a second derivation.
     assert all(leg.tasks[dag] == dagspec.task_ids(made[dag]) for dag in leg.dags)
     assert leg.tasks["gate_s3_cdc"] == ["run"], "an extract-only stream"
@@ -520,3 +522,16 @@ def test_a_coded_refusal_at_once_and_never_retried_passes() -> None:
 )
 def test_the_missing_bucket_oracle_fails_each_mutant(over: dict) -> None:
     assert missing_bucket(*stopped(**over), 120)
+
+
+def test_the_assets_cells_expect_a_success_for_a_cycle_that_changed_rows_and_a_skip_for_idle(tmp_path: Path, monkeypatch) -> None:
+    from gate.scenario import Verdicts
+
+    leg, _ = prepared_s3(tmp_path, monkeypatch)
+    tasks = {f"assets.{t}": {"state": "success"} for t in destinations.TABLES}
+    stand = SimpleNamespace(tasks=lambda dag, run_id: tasks)
+    v = Verdicts("3.3.2")
+    leg.grade_assets(stand, v, "delta", "r")
+    assert {r["status"] for r in v.rows} == {"PASS"} and len(v.rows) == 4
+    leg.grade_assets(stand, v, "idle", "r")
+    assert [r["status"] for r in v.rows[4:]] == ["FAIL"] * 4

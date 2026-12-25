@@ -242,7 +242,7 @@ class S3Leg:
         self.cleanup_only = cleanup_only
         self.dags = [] if cleanup_only else [CONFIGS[k].dag for k in CYCLED]
         #: The DAGs that run once after the cycles.
-        self.probe_dags = [*([] if cleanup_only else [CONFIGS["missing"].dag]), *cleanup.dags(list(TABLES))]
+        self.probe_dags = [*([] if cleanup_only else [CONFIGS["missing"].dag, ASSET_CONSUMER]), *cleanup.dags(list(TABLES))]
         self.columns = TABLES
         self.cleanup_bucket = CONFIGS[cleanup.KIND].bucket
         self.cleanup_db = CONFIGS[cleanup.KIND].clickhouse_db
@@ -352,6 +352,9 @@ class S3Leg:
             specs += self.specs(kind, shape, out)
         if problems:
             raise ValueError("; ".join(problems))
+        if not self.cleanup_only:
+            uri = cleanup.asset_uri(CONFIGS["ch_cdc"].clickhouse_db, ASSET_TABLE)
+            specs.append(dagspec.consumer(ASSET_CONSUMER, uri=uri, tags=["rivet", "gate", "destination", "s3"]))
         graded = {spec["dag_id"]: spec for spec in specs if spec["dag_id"] in {d for k in CYCLED for d in self.kind_dags[k]}}
         for dag_id, spec in graded.items():
             self.tasks[dag_id] = dagspec.task_ids(spec)
@@ -376,19 +379,24 @@ class S3Leg:
         }
         load = bool(cfg.clickhouse_db)
         if kind == cleanup.KIND:
-            out = cleanup.specs(exports=shape["exports"], **common)
+            out = cleanup.specs(exports=shape["exports"], database=cfg.clickhouse_db, **common)
         elif shape["streams"]:
             out = [
                 dagspec.cdc(
                     cfg.dag if i == 0 else f"{cfg.dag}_{stream['name']}",
-                    export=stream["name"], tables=stream["tables"], load=load, compact=load, **common,
+                    export=stream["name"], tables=stream["tables"], load=load, compact=load, assets=load, **common,
                 )
                 for i, stream in enumerate(shape["streams"])
             ]  # fmt: skip
         else:
             out = [
                 dagspec.batch(
-                    cfg.dag, exports=shape["exports"], load=load, compact_exports=shape["exports"] if load else [], **common
+                    cfg.dag,
+                    exports=shape["exports"],
+                    load=load,
+                    compact_exports=shape["exports"] if load else [],
+                    assets=load,
+                    **common,
                 )
             ]
         self.kind_dags[kind] = [spec["dag_id"] for spec in out]
@@ -437,6 +445,36 @@ class S3Leg:
             finally:
                 con.close()
         self.grade_clickhouse(stand, v, name)
+        self.grade_assets(stand, v, name, run_id)
+
+    def grade_assets(self, stand: Any, v: Any, name: str, run_id: str) -> None:
+        """Each loaded table's `assets` task of the ClickHouse DAGs: a success when the cycle put rows in the table (the first
+        load and the delta), a skip when it changed nothing (idle) - the skip is what raises no asset event."""
+        wanted = "success" if name != "idle" else "skipped"
+        for kind in ("ch_batch", "ch_cdc"):
+            dag = CONFIGS[kind].dag if kind == "ch_batch" else self.kind_dags[kind][0]
+            tasks = v.guard(f"{name}/s3/assets/{kind}/tasks", stand.tasks, dag, run_id)
+            for table in TABLES:
+                got = ((tasks or {}).get(f"assets.{table}") or {}).get("state")
+                v.grade(
+                    f"{name}/s3/assets/{kind.removeprefix('ch_')}/{table}",
+                    [] if got == wanted else [f"assets.{table} is {got}, expected {wanted}"],
+                    ok=wanted,
+                )
+
+    def assets_probe(self, stand: Any, v: Any) -> None:
+        """After the cycles: the DAG that waits for the CDC stream's `gate_customers` asset ran once for the first load and
+        once for the delta, and not for the idle cycle."""
+        cell = "s3/assets/cdc/consumer-runs-once-per-change"
+        runs = lambda: len(stand.runs(ASSET_CONSUMER))  # noqa: E731
+        deadline = time.monotonic() + ASSET_WAIT
+        while runs() < CHANGED_CYCLES and time.monotonic() < deadline:
+            time.sleep(3)
+        time.sleep(ASSET_QUIET)
+        found = runs()
+        v.grade(
+            cell, [] if found == CHANGED_CYCLES else [f"{found} consumer run(s), expected {CHANGED_CYCLES}"], ok=f"{found} runs"
+        )
 
     def grade_parquet(self, stand: Any, v: Any, name: str, run_id: str, con: Any) -> None:
         after = {k: v.guard(f"{name}/s3/{k}/listing", self.parts, con, CONFIGS[k].bucket) for k in ("batch", "cdc")}
@@ -531,6 +569,11 @@ class S3Leg:
 
 
 CLEANUP_ONLY = "s3-cleanup"
+ASSET_CONSUMER = "gate_s3_assets_cdc_consumer"
+ASSET_TABLE = "gate_customers"
+ASSET_WAIT = 240
+ASSET_QUIET = 45
+CHANGED_CYCLES = 2
 
 
 def legs(names: Sequence[str]) -> list[S3Leg]:
