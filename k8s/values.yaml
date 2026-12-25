@@ -34,3 +34,5 @@ env:
     value: '{"conn_type": "postgres", "host": "data-postgres", "port": 5432, "schema": "rivet_state_k8s_cdc", "login": "rivet_state", "password": "rivet_state_demo", "extra": {"rivet_params": "sslmode=disable"}}'
   - name: AIRFLOW_CONN_RIVET_S3
     value: '{"conn_type": "aws", "login": "rivet", "password": "rivet_minio_demo", "extra": {"region_name": "us-east-1", "endpoint_url": "http://minio:9000"}}'
+createUserJob: { useHelmHooks: false }
+migrateDatabaseJob: { useHelmHooks: false }
