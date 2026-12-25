@@ -14,7 +14,8 @@ $DC up -d --build --wait
 $DC exec -T -u 0 airflow bash -c 'mkdir -p /opt/airflow/rivet-state/check /opt/airflow/rivet-state/pre && chown -R 50000:0 /opt/airflow/rivet-state'
 airflow airflow db migrate >/dev/null
 
-airflow bash -o pipefail -c 'airflow dags test pre 2>&1 | tail -n 25' || fail "the preflight of a new state directory refused a state database a task would create"
+pre="$(airflow bash -c 'airflow dags test pre 2>&1' || true)"
+grep -q "the first task creates it" <<<"$pre" || { echo "$pre" | tail -n 60; fail "the preflight did not say a task creates the missing state database"; }
 [ "$(sql rivet "SELECT count(*) FROM pg_database WHERE datname = 'rivet_state_pre'")" = 0 ] || fail "the preflight created a database"
 [ "$(sql rivet "SELECT count(*) FROM pg_database WHERE datname = 'rivet_state_check'")" = 0 ] || fail "the database existed before the first run"
 run
