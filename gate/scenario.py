@@ -395,6 +395,7 @@ def run_cycle(
         if sabotage == "warehouse-value" and name == "delta":
             print(f"SABOTAGE {leg.sabotage()}", flush=True)
         leg.grade(stand, v, name, {t: cycle_effect.kept_by_batch(name, t) for t in TABLES})
+        leg.grade_assets(stand, v, name, run_id)
     for src in src_legs:
         grade_runs(stand, v, name, run_id, states, src.cycle_tasks(), may_skip=src.may_skip, refused=src.refused)
         src.grade(stand, v, name, run_id)

@@ -78,6 +78,13 @@ def agree(specs: list[dict[str, Any]], tmp_path: Path, monkeypatch: pytest.Monke
 
 
 def test_the_scenario_and_warehouse_dags_build_to_the_tasks_they_are_graded_on(tmp_path: Path, monkeypatch) -> None:
+    pytest.importorskip("airflow")
+    from airflow_provider_rivet.dags import assets
+
+    names = [e for s in warehouse.dag_specs(scenario.TABLES, warehouse.WAREHOUSES) for e in s["build"].get("exports", [])]
+    monkeypatch.setattr(
+        assets, "read_config", lambda path: {"load": {"target": "bigquery"}, "exports": [{"name": n} for n in names]}
+    )
     agree(scenario.dag_specs(), tmp_path, monkeypatch)
     agree(warehouse.dag_specs(scenario.TABLES, warehouse.WAREHOUSES), tmp_path, monkeypatch)
     agree(warehouse.dag_specs(scenario.TABLES, warehouse.WAREHOUSES, env_key=True), tmp_path, monkeypatch)
