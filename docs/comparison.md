@@ -35,7 +35,9 @@ from `bench/requirements-*.txt`, which pin each tool and all its dependencies wi
 - **ingestr:** `ingestr ingest` with a `parquet://` destination, no other flags.
 - **dlt:** the `sql_database` source and the filesystem destination, Parquet loader, once with the default backend and
   once with `backend="pyarrow"`.
-- **One run per row.** The numbers are from a single run, not an average.
+- **One run per row.** The tables are from a single run, not an average. A second run from a fresh checkout, with
+  the downloads repeated, gave 2.7, 3.7, 8.2, 13.9, 23.7 and 86.0 s for the same six rows in the same order, the same
+  connection counts and the same type results; the longest transactions were 0.2, 2.8, 0.7, 9.9, 1.9 and 41.4 s.
 
 ## Speed and load on the source: 3,000,000 rows
 
