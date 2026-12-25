@@ -36,8 +36,8 @@ $K create configmap data-postgres-init --from-file=00-state.sql=k8s/init-state.s
 kubectl apply -f k8s/infra.yaml
 $K rollout status deploy/data-postgres --timeout=180s
 $K rollout status deploy/minio --timeout=180s
-$K run mc --rm -i --restart=Never --image=minio/mc --command -- sh -c \
-  'mc alias set m http://minio:9000 rivet rivet_minio_demo && mc mb -p m/k8s-batch m/k8s-cdc'
+$K run mc --rm -i --restart=Never --image=cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 \
+  --env=MC_HOST_k=http://rivet:rivet_minio_demo@minio:9000 --command -- mc mb --ignore-existing k/k8s-batch k/k8s-cdc
 endstep
 
 step "airflow chart $CHART_VERSION"
