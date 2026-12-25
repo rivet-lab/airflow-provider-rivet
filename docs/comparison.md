@@ -31,7 +31,7 @@ from `bench/requirements-*.txt`, which pin each tool and all its dependencies wi
 - **Source:** PostgreSQL 16.16 started by the script on the same machine, `127.0.0.1`, `fsync=off`, no other load.
 - **Destination:** local Parquet files.
 - **rivet:** the config `rivet init` writes for the table, changing only the tuning profile (`profile: fast`) and the
-  thread count (`parallel: 4`). `balanced` is rivet's default profile, which is slower on purpose.
+  thread count (`parallel: 4`). The profiles are the settings of rivet 0.34.0 used for this measurement; `balanced` is its default there.
 - **ingestr:** `ingestr ingest` with a `parquet://` destination, no other flags.
 - **dlt:** the `sql_database` source and the filesystem destination, Parquet loader, once with the default backend and
   once with `backend="pyarrow"`.
@@ -80,8 +80,8 @@ with every tool; that check says nothing about the Parquet type, which the resul
 
 ## Where rivet is not ahead
 
-- On one thread rivet is slower than ingestr here (8.9 s on `fast`, 24.6 s on the default `balanced` profile, against
-  4.3 s); only `fast` with 4 threads is faster (2.7 s). The default profile is the slow one on purpose.
+- On one thread rivet is slower than ingestr here (8.9 s with the `fast` setting, 24.6 s with the default `balanced` one, against
+  4.3 s); only `fast` with 4 threads is faster (2.7 s).
 - Parallel rivet opens many connections: 66 for 4 threads on this table, against 1 for ingestr and 2 for dlt. A
   database with a low connection limit needs `parallel` set accordingly.
 - `interval` is delivered as an ISO 8601 string, not as a duration type.

@@ -18,8 +18,8 @@
 Read straight from your production database, with no replica, and land typed Parquet. rivet is built for the main
 backend databases (PostgreSQL, MySQL, SQL Server, Oracle, MongoDB), not for a long list of sources:
 
-- **Gentle on a source that has no replica.** Each export has a tuning profile (`fast`, `balanced`, `safe`) that sets
-  batch size, pauses and timeouts on the source session, and `rivet check` reports a verdict before the first run.
+- **Built not to harm a source that has no replica.** `rivet check` reports a verdict for each export before the first
+  run, and the comparison page lists the load each tool put on the source (connections, longest transaction).
 - **Types arrive as native as the format allows.** In our PostgreSQL test `uuid` and `json` came out as Parquet `UUID`
   and `JSON`, arrays as lists and decimals with their precision, and a declared type that does not match the column is
   refused, not written as `NULL` ([measurements](docs/comparison.md#types)).
