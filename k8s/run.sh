@@ -40,7 +40,7 @@ $K rollout status deploy/minio --timeout=180s
 $K rollout status deploy/clickhouse --timeout=240s
 $K rollout status deploy/mysql --timeout=180s || { $K describe pod -l app=mysql | tail -30; $K logs deploy/mysql --tail=60; exit 1; }
 $K run mc --rm -i --restart=Never --image=cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 \
-  --env=MC_HOST_k=http://rivet:rivet_minio_demo@minio:9000 --command -- mc mb --ignore-existing k/k8s-batch k/k8s-mysql k/k8s-big k/k8s-cdcch
+  --env=MC_HOST_k=http://rivet:rivet_minio_demo@minio:9000 --command -- mc mb --ignore-existing k/k8s-batch k/k8s-mysql k/k8s-big k/k8s-cdc k/k8s-cdcch
 endstep
 
 step "airflow chart $CHART_VERSION"
