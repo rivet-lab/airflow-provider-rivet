@@ -1,24 +1,26 @@
-"""The Kubernetes live check: one batch DAG and one CDC DAG, each built from its config, tasks in ephemeral pods."""
+"""The Kubernetes live check: batch, CDC and a large load with a warehouse, each built from its config."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from airflow_provider_rivet.dags import build_config_dag
 
 CONFIG_DIR = Path(__file__).resolve().parent / "rivet"
+WAREHOUSE = {"pg_big": ["rivet_s3", "rivet_clickhouse"]}
 
-for name in ("pg_batch", "pg_cdc"):
+for name in ("pg_batch", "pg_cdc", "pg_big"):
     dag = build_config_dag(
         f"rivet_k8s_{name}",
         config=str(CONFIG_DIR / f"{name}.yaml"),
         schedule=None,
         start_date=datetime(2026, 1, 1),
         catchup=False,
+        default_args={"retry_delay": timedelta(seconds=10)},
         operator_kwargs={
             "env_from_connections": {"RIVET_SOURCE_URL": "rivet_source", "RIVET_STATE_URL": f"rivet_state_{name}"},
-            "connections": ["rivet_s3"],
+            "connections": WAREHOUSE.get(name, ["rivet_s3"]),
         },
     )
     globals()[dag.dag_id] = dag

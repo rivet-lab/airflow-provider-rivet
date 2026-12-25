@@ -35,8 +35,9 @@ $K create configmap data-postgres-init --from-file=00-state.sql=k8s/init-state.s
 kubectl apply -f k8s/infra.yaml
 $K rollout status deploy/data-postgres --timeout=180s
 $K rollout status deploy/minio --timeout=180s
+$K rollout status deploy/clickhouse --timeout=240s
 $K run mc --rm -i --restart=Never --image=cgr.dev/chainguard/minio@sha256:bd014394a80898e68c149f2311fdf8d5a2c2f3bb2c33b9327ae6d02b4b065ae1 \
-  --env=MC_HOST_k=http://rivet:rivet_minio_demo@minio:9000 --command -- mc mb --ignore-existing k/k8s-batch k/k8s-cdc
+  --env=MC_HOST_k=http://rivet:rivet_minio_demo@minio:9000 --command -- mc mb --ignore-existing k/k8s-batch k/k8s-cdc k/k8s-big
 endstep
 
 step "airflow chart $CHART_VERSION"
@@ -95,6 +96,42 @@ count k8s-batch exports/customers/ | tee /tmp/c2
 count k8s-batch exports/orders/ | tee /tmp/o2
 grep -q ' 1002$' /tmp/c2 && grep -q ' 5050$' /tmp/o2
 $K get pods
+endstep
+
+kill_pod_when() {
+  local pattern=$1 pause=$2 skip=${3:-} name=""
+  for _ in $(seq 1 600); do
+    name=$($K get pods --field-selector=status.phase=Running -o name 2>/dev/null | grep -- "$pattern" | grep -vxF -- "$skip" | head -1 || true)
+    [ -n "$name" ] && break
+    sleep 0.5
+  done
+  [ -n "$name" ] || { echo "no running pod matches $pattern"; return 1; }
+  sleep "$pause"
+  echo "killing $name"
+  $K delete "$name" --grace-period=0 --force --wait=false
+  KILLED=$name
+}
+
+ch() { $K exec deploy/clickhouse -- clickhouse-client --user loader --password rivet_clickhouse_demo -q "$1"; }
+
+step "large load with a warehouse, a pod killed in the middle of the extract and of the load"
+$K exec deploy/data-postgres -- psql -U postgres -d shop -c \
+  "CREATE TABLE big AS SELECT g AS id, md5(g::text) || md5((g*7)::text) AS payload, now() AS created_at FROM generate_series(1, 4000000) g; ALTER TABLE big ADD PRIMARY KEY (id); GRANT SELECT ON big TO rivet;"
+$SCHED airflow dags unpause rivet_k8s_pg_big >/dev/null
+$SCHED airflow dags trigger rivet_k8s_pg_big >/dev/null
+kill_pod_when 'pg-big-apply' 2
+first=$KILLED
+kill_pod_when 'pg-big-load' 1 "$first" || echo "the load finished before it could be killed"
+for _ in $(seq 1 120); do
+  sleep 10
+  state=$(dag_state rivet_k8s_pg_big)
+  if [ "$state" = success ] || [ "$state" = failed ]; then break; fi
+done
+echo "rivet_k8s_pg_big -> $state"
+[ "$state" = success ]
+ch "SELECT count(), uniqExact(id) FROM k8s.big" | tee /tmp/big
+grep -qP '^4000000\t4000000$' /tmp/big
+$K get pods | grep pg-big || true
 endstep
 
 step "cdc on a pod is refused"
