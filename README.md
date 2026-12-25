@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://github.com/rivet-lab/airflow-provider-rivet/blob/main/airflow_provider_rivet/__init__.py"><img src="https://img.shields.io/badge/version-0.4.0%20alpha-orange" alt="version"></a>
-  <a href="https://github.com/rivet-lab/airflow-provider-rivet/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue" alt="python"></a>
+  <a href="https://github.com/rivet-lab/airflow-provider-rivet/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14-blue" alt="python"></a>
   <a href="https://github.com/rivet-lab/airflow-provider-rivet/blob/main/pyproject.toml"><img src="https://img.shields.io/badge/airflow-2.10%2B%20%7C%203.x-017CEE" alt="airflow"></a>
   <a href="https://github.com/rivet-lab/airflow-provider-rivet/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/rivet-lab/airflow-provider-rivet/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://github.com/rivet-lab/airflow-provider-rivet/blob/main/LICENSE"><img src="https://img.shields.io/github/license/rivet-lab/airflow-provider-rivet" alt="license"></a>
@@ -93,7 +93,7 @@ Then, by what you want next:
 
 Status: alpha. It is versioned independently of the binary and checks
 the binary's version at run time (minimum **rivet 0.32.2**, **0.33.0** for Secret Manager; the checks run on 0.34.0; a lower one is refused with both
-versions in the message). Supported: Airflow 2.10+ and 3.x, Python 3.12+ (Airflow 2.10 only on 3.12).
+versions in the message). Supported: Airflow 2.10+ and 3.x, Python 3.11+ (Airflow 2.10 runs on 3.11 and 3.12 only).
 
 ## Install
 
@@ -196,6 +196,7 @@ The same pages, with the command builder: https://rivet-lab.github.io/airflow-pr
 | [DAG builders](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/dag-builders.md) | `build_batch_dag`, `build_cdc_dag`: tasks, waves, trigger rules, the `watcher` |
 | [DAGs from one file](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/dags-from-file.md) | `build_dags_from_file`: every source from one YAML file (`state_connection`, a PostgreSQL Connection, is required for batch too), the drift check, moving from `build_cdc_dag` |
 | [Retries](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/retries.md) | exit status → success, retry or stop; the crashed budget; a retry of an apply that succeeded |
+| [A column added in the source](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/schema-changes.md) | what a CDC stream does on ADD COLUMN, per engine; what was run and what was read |
 | [State](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/state.md) | state by deployment, the local worker setup guide, moving to PostgreSQL |
 | [Recipe: CDC from cron to Airflow](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/cron-to-airflow-cdc.md) | a MySQL CDC stream run by cron moved to a DAG with PostgreSQL state, one stream per source, no new baseline |
 | [Connections and secrets](https://github.com/rivet-lab/airflow-provider-rivet/blob/main/docs/connections-and-secrets.md) | the subprocess environment, database / storage / warehouse Connections, where to keep them |

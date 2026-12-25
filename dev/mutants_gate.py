@@ -254,7 +254,7 @@ def text_only(name: str) -> bool:
         return list(tokenize.generate_tokens(io.StringIO(textwrap.dedent("\n".join(lines)) + "\n").readline))
 
     def prose(token: tokenize.TokenInfo) -> bool:
-        return token.type == tokenize.FSTRING_MIDDLE or (token.type == tokenize.STRING and " " in token.string)
+        return token.type == getattr(tokenize, "FSTRING_MIDDLE", -1) or (token.type == tokenize.STRING and " " in token.string)
 
     try:
         orig, mutant = tokens(copies[2]), tokens(copies[3])

@@ -451,6 +451,13 @@ def test_a_failure_headline_is_coloured_red(rig: Rig, log: Recorder) -> None:
     assert log.shown()[0].startswith("ERROR rivet run orders → FAILED data_integrity, final")
 
 
+def test_a_schema_drift_stop_names_the_way_to_accept_the_change(rig: Rig, log: Recorder) -> None:
+    """Exit 4 is final, and its headline says what ends the stop."""
+    rig.scenario(run={"exit": 4, "line": {"error": "x", "exit_class": 4}})
+    rig.run(rig.operator(RivetRunOperator, export="orders"))
+    assert "FAILED schema_drift, final, action: set `on_schema_drift: warn`" in log.shown()[0]
+
+
 def test_every_degradation_reads_as_words_without_a_red_keyword() -> None:
     """Each degradation key has its note; no note holds a red keyword."""
     from airflow_provider_rivet import tasklog
