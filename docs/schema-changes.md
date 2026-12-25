@@ -2,7 +2,7 @@
 
 What a CDC stream does when someone runs `ALTER TABLE ... ADD COLUMN` on a captured table. The provider adds nothing of its own here: the behaviour is rivet's, and the task ends as `rivet run` ends.
 
-**Run** below means: tried against rivet 0.34.0 with a local Parquet destination and `until_current: true` (PostgreSQL and MySQL in a container, SQL Server on a MacBook). **Read** means taken from rivet's documentation (`docs/reference/cdc.md`, `cdc-failure-modes.md`) and not run by us.
+**Run** below means: tried against rivet 0.34.0 with a local Parquet destination and `until_current: true` (PostgreSQL and MySQL in a container, the rest on a MacBook). **Read** means taken from rivet's documentation (`docs/reference/cdc.md`, `cdc-failure-modes.md`) and not run by us.
 
 ## PostgreSQL and MySQL (run)
 
@@ -29,12 +29,21 @@ MySQL with `source.columns_from: grants` (run): any statement that names a captu
 - The cure is the documented one: enable CDC again with a second capture instance (`dbo_orders_v2`) over all columns and point `cdc.capture_instance` at it. With the old checkpoint that run stops with `RIVET_SOURCE_CDC_LOG_GAP` (exit 5): the new instance starts above the checkpoint and holds none of the earlier rows, which stay only in the old instance. After the re-baseline rivet's message prints, the files held the source's rows once each (the rows written before and after the ALTER), the table equalled the source, and the next run was clean.
 - With `columns_from: grants` the old instance gives the same stop, and the message names the new column and prints the command that creates the new instance.
 
+## PostgreSQL with `columns_from: grants` (run, on the MacBook, rivet 0.34.0)
+
+- A column added under column-level grants (`GRANT SELECT (id, amount, status)`) is not delivered, and rivet says nothing: exit 0, no log line, no `RIVET_SOURCE_CDC_GRANTS_CHANGED`. The values of that column written before you grant it never arrive in the files, though the source holds them.
+- Why no error: the readable set of the account did not change, so the check that raises `GRANTS_CHANGED` has nothing to see. rivet's documentation calls this fail-closed ("a column added later is not delivered until a grant covers it"); it does not promise a message. Under a table-level grant the new column is readable, the set changes, and rivet's documentation says the run stops with `GRANTS_CHANGED` (exit 2) (read, not run).
+- After `GRANT SELECT (note)`: with `on_schema_drift: fail` the next run stops with exit 4 before writing, and repeats until `warn`; with `warn` the column arrives from then on, filled for rows changed after the grant, and an unchanged re-run writes nothing.
+
+## MongoDB (run, on the MacBook, rivet 0.34.0)
+
+Each document is one column, `document`, holding the JSON. The Parquet schema never changes, so there is no drift line under `warn` or `fail`; new and nested fields, and fields present only in later documents, arrive inside the JSON, each document once.
+
 ## Other engines (read, not run)
 
 | Engine | What rivet's documentation says |
 |---|---|
 | Oracle | A change written before the ALTER and mined after it is refused with `RIVET_SOURCE_CDC_UNDECODABLE`; nothing is delivered and the checkpoint stays |
-| MongoDB | No schema; not described |
 
 A column that is renamed, or dropped and replaced by another, is refused on PostgreSQL and MySQL (`RIVET_SOURCE_CDC_UNDECODABLE`): the log looks the same for both.
 
