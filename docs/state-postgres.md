@@ -1,5 +1,7 @@
 # State on PostgreSQL in one step
 
+> **Not in the 0.4.0 on PyPI.** The `rivet-state` compose service and the automatic creation of the state database (section 3) are not in 0.4.0: there a state database is created by hand, as `init` does for the builders. It is on `main` and ships with the next release.
+
 SQLite state needs a directory; PostgreSQL state needs a server. This page gives the server as one compose service for
 an Airflow you already run, and shows what the provider then creates by itself. Why PostgreSQL: it is the state a
 Kubernetes pod and a several-host executor need ([State](state.md)).
