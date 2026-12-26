@@ -4,6 +4,6 @@
 
 - batch twice (the second run reads only the changed rows);
 - a 4-million-row export and load with a pod killed in the middle of the extract and of the load;
-- CDC on a pod (refused), CDC with `state_dir` on a persistent volume, and PostgreSQL CDC with `state_dir` on the pod's own disk.
+- PostgreSQL CDC on a pod with no `state_dir`, the pod killed in the middle of the drain and of the load; MySQL CDC on a pod with no volume (the run after the lost checkpoint file is refused with `RIVET_SOURCE_CDC_CHECKPOINT_INVALID`); CDC with `state_dir` on a persistent volume.
 
 Needs docker, kind, kubectl, helm, and `pip install pyarrow boto3`. CI: `.github/workflows/k8s.yml` (on changes under `k8s/`, or on demand).
