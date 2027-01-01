@@ -1,8 +1,8 @@
 -- Demo source for the quickstart: the `shop` database (created by MYSQL_DATABASE) with two tables.
--- rivet's MySQL CDC reads the binlog: REPLICATION SLAVE and REPLICATION CLIENT are server-wide grants.
+-- rivet's MySQL CDC reads the binlog: REPLICATION SLAVE and REPLICATION CLIENT are server-wide grants, and PROCESS (rivet 0.35 and later) is too.
 CREATE USER IF NOT EXISTS 'rivet'@'%' IDENTIFIED BY 'rivet_demo';
 GRANT SELECT ON shop.* TO 'rivet'@'%';
-GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'rivet'@'%';
+GRANT REPLICATION SLAVE, REPLICATION CLIENT, PROCESS ON *.* TO 'rivet'@'%';
 
 USE shop;
 SET SESSION cte_max_recursion_depth = 10000;
