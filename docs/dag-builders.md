@@ -261,7 +261,7 @@ unpausing runs `init` at once, and the stream starts at the next scheduled run (
 
 ### Airflow assets: `add_assets`
 
-> **Not in the 0.4.0 on PyPI.** `add_assets` and `assets:` in a sources file are not in 0.4.0. It is on `main` and ships with the next release.
+> **Since 0.5.0.** `add_assets` and `assets:` in a sources file are not in 0.4.0.
 
 A DAG built from a config can tell Airflow when a table has new data, so another DAG (dbt, say) is scheduled on it
 instead of on a clock. `add_assets(dag)` adds an `assets.<table>` task (`RivetAssetOperator`) after the load, and the
