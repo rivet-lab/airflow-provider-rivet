@@ -120,9 +120,9 @@ A batch pipeline reads the rows whose `updated_at` moved; a deleted row has none
 The [command builder](your-database.md) takes your database's name, host,
 tables and mode, and writes every command below with those values. Without it, the steps are:
 
-1. **Grants** on your database: `SELECT` on the tables; for MySQL CDC also `REPLICATION SLAVE` and
-   `REPLICATION CLIENT` and the binlog settings above; for PostgreSQL CDC the `REPLICATION` attribute and
-   `wal_level = logical` ([rivet's CDC guide](https://rivet-lab.github.io/rivet/reference/cdc.html)).
+1. **Grants** on your database: `SELECT` on the tables; for MySQL CDC also `REPLICATION SLAVE`,
+   `REPLICATION CLIENT` and (rivet 0.35 and later) `PROCESS`, and the binlog settings above; for PostgreSQL CDC the `REPLICATION` attribute,
+   `wal_level = logical` and, for a new slot on rivet 0.35 and later, `CREATE` on the database with ownership of the tables (or a publication made once by their owner) ([rivet's CDC guide](https://rivet-lab.github.io/rivet/reference/cdc.html)).
 2. **A Connection** for the source, e.g. `airflow connections add rivet_billing --conn-type postgres ...`. The host must
    resolve from the containers: a database on your machine is `host.docker.internal`.
 3. **The pipeline's own state database, bucket, ClickHouse database and `state_dir`**: `createdb` in `rivet-state`,
