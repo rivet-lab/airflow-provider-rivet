@@ -218,12 +218,12 @@ def test_an_existing_slot_keeps_its_plugin_and_no_publication_is_asked_for() -> 
 
 def test_a_publication_of_the_slots_name_is_enough() -> None:
     check = publication({PUBS: (["s1"],)})
-    assert check.status == PASS and "`s1` exists" in check.detail
+    assert (check.name, check.status) == ("postgres publication", PASS) and "`s1` exists" in check.detail
 
 
 def test_a_role_that_may_create_and_owns_the_tables_passes() -> None:
     check = publication({CREATE: (True,), FOREIGN: (None,)})
-    assert check.status == PASS and "may create" in check.detail
+    assert (check.name, check.status) == ("postgres publication", PASS) and "may create" in check.detail
 
 
 def test_a_role_without_create_fails_with_the_publication_to_make() -> None:
@@ -241,8 +241,8 @@ def test_a_role_that_does_not_own_a_table_fails_naming_it() -> None:
 
 def test_before_the_slot_has_a_name_the_same_gap_is_a_warning() -> None:
     check = publication({CREATE: (False,)}, slot=None, tables=())
-    assert check.status == WARN and "<slot>" in check.detail and "the slot is named when the config exists" in check.detail
-    assert "FOR TABLE ONLY <tables>" in check.fix
+    assert check.status == WARN and "`<slot>`" in check.detail and "the slot is named when the config exists" in check.detail
+    assert "CREATE PUBLICATION <slot> FOR TABLE ONLY <tables>;" in check.fix
 
 
 def test_with_no_tables_named_only_create_is_asked() -> None:
