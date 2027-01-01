@@ -1,5 +1,5 @@
 diff --git a/airflow_provider_rivet/stderr.py b/airflow_provider_rivet/stderr.py
-index a2bf358..e13b74c 100644
+index 64cb9e2..dd5d17f 100644
 --- a/airflow_provider_rivet/stderr.py
 +++ b/airflow_provider_rivet/stderr.py
 @@ -36,7 +36,7 @@ def tail_lines(path: Path) -> tuple[list[str], bool]:
@@ -10,4 +10,4 @@ index a2bf358..e13b74c 100644
 +    return lines_of(body.decode(errors="replace")), False
  
  
- class Follower:
+ WARN_LINE = re.compile(r"^\[\S+ WARN [^\]]*\] (.+)$")

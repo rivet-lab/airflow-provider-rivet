@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -36,6 +37,23 @@ def tail_lines(path: Path) -> tuple[list[str], bool]:
         newline = body.find(b"\n")
         body = body[newline + 1 :] if newline >= 0 else b""
     return lines_of(body.decode(errors="replace")), cut and not body.strip()
+
+
+WARN_LINE = re.compile(r"^\[\S+ WARN [^\]]*\] (.+)$")
+
+
+def head_lines(path: Path) -> list[str]:
+    """The whole lines of the first STDERR_TAIL bytes: where rivet says what it made of the config."""
+    with open(path, "rb") as handle:
+        data = handle.read(STDERR_TAIL + 1)
+    lines = lines_of(data.decode(errors="replace"))
+    return lines[:-1] if len(data) > STDERR_TAIL and lines else lines
+
+
+def warning_texts(lines: list[str]) -> list[str]:
+    """The text of each WARN line rivet logged, once each, in the order it came."""
+    found = (m.group(1) for m in map(WARN_LINE.match, lines) if m)
+    return list(dict.fromkeys(found))
 
 
 class Follower:
