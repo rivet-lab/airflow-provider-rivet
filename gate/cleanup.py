@@ -36,10 +36,13 @@ DATABASE = "rivet_cleanup"
 FIRST = "gate_customers"
 #: Its parts wait unloaded while FIRST is loaded (2); its extract is held live while it is loaded (3).
 LIVE = "gate_orders"
-#: How long the paused apply stays live: the loads beside it take well under a minute.
-PAUSE_MS = 240_000
+#: How long each pause lasts; the `running` row shows for one of them (apply's), and the loads beside it take well under a minute.
+PAUSE_MS = 180_000
 PAUSE_AT = f"pg_after_snapshot_open:{PAUSE_MS}"
-LIVE_APPEARS = PAUSE_MS / 1000 + 180
+#: How many pauses `rivet plan` of the held export may make before apply's: it reads the source once (rivet 0.33 and 0.34) or
+#: twice (0.35 with stored progress), and the `running` row exists only after the plan has ended.
+PLAN_PAUSES = 3
+LIVE_APPEARS = PLAN_PAUSES * PAUSE_MS / 1000 + 180
 EXTRACT_DAG = "gate_s3_cleanup_extract"
 PAUSED_DAG = "gate_s3_cleanup_extract_paused"
 #: The constraint that makes a ClickHouse insert fail: no row has a negative id.
@@ -338,8 +341,9 @@ class Phase:
         self.v.grade(f"{G2}/later-load-cleans", cleaned(before, after, prefix(LIVE)))
 
     def live_run(self) -> None:
-        """(3) LIVE's extract is held after it marked itself running (rivet 0.33+ pauses in `rivet plan` too, so the ledger
-        row shows only after the first pause and the gate waits LIVE_APPEARS for it, not for the first marker): LIVE's load succeeds and deletes nothing, FIRST's
+        """(3) LIVE's extract is held after it marked itself running (the pause point also fires in `rivet plan`, once on
+        rivet 0.33 and 0.34 and twice on 0.35 with stored progress, and the ledger row exists only after the plan: the gate
+        waits LIVE_APPEARS for the row, then the apply's own pause keeps it): LIVE's load succeeds and deletes nothing, FIRST's
         load beside it cleans its own prefix; once the run ended, LIVE's next load cleans."""
         cell, run_id = G3, "gate_s3_cleanup_e4"
         self.stand.psql(self.leg.cleanup_service, DATABASE, CHANGES)
