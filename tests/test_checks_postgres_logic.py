@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from airflow_provider_rivet import checks
-from airflow_provider_rivet.checks import FAIL, PASS, SKIP, Check
+from airflow_provider_rivet.checks import FAIL, PASS, SKIP, WARN, Check
 
 WAL = "SHOW wal_level"
 ROLE = "SELECT rolreplication OR rolsuper FROM pg_roles WHERE rolname = current_user"
@@ -189,3 +189,63 @@ def test_a_driver_connect_error_is_a_fail_not_a_skip(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(checks.base, "sleep", lambda s: None)
     found = checks.postgres_source(SERVER)
     assert [(c.name, c.status) for c in found] == [("postgres cdc", FAIL)]
+
+
+PUBS = "SELECT array_agg(pubname) FROM pg_publication"
+CREATE = "SELECT rolsuper OR has_database_privilege(current_user, current_database(), 'CREATE') FROM pg_roles WHERE rolname = current_user"
+FOREIGN = (
+    "SELECT array_agg(t) FROM unnest(ARRAY['public.orders', 'it''s']::text[]) t WHERE to_regclass(t) IS NOT NULL "
+    "AND NOT pg_has_role(current_user, (SELECT relowner FROM pg_class WHERE oid = to_regclass(t)), 'USAGE')"
+)
+
+
+def publication(answers: dict[str, Any], slot: str | None = "s1", tables: tuple[str, ...] = ("public.orders", "it's")) -> Check:
+    db = Db(good(**answers))
+    found = checks.postgres_source(SERVER, slot, connect=lambda _: db, publication=True, tables=tables)
+    assert found[:3] == checks.postgres_source(SERVER, slot, connect=lambda _: Db(good(**answers)))
+    return found[3]
+
+
+def test_no_publication_check_is_made_without_the_flag() -> None:
+    found, db = run(good(), slot="s1")
+    assert len(found) == 3 and PUBS not in db.asked and CREATE not in db.asked
+
+
+def test_an_existing_slot_keeps_its_plugin_and_no_publication_is_asked_for() -> None:
+    check = publication({SLOTS: (["s1"],)})
+    assert (check.name, check.status) == ("postgres publication", PASS) and "keeps its plugin" in check.detail
+
+
+def test_a_publication_of_the_slots_name_is_enough() -> None:
+    check = publication({PUBS: (["s1"],)})
+    assert (check.name, check.status) == ("postgres publication", PASS) and "`s1` exists" in check.detail
+
+
+def test_a_role_that_may_create_and_owns_the_tables_passes() -> None:
+    check = publication({CREATE: (True,), FOREIGN: (None,)})
+    assert (check.name, check.status) == ("postgres publication", PASS) and "may create" in check.detail
+
+
+def test_a_role_without_create_fails_with_the_publication_to_make() -> None:
+    check = publication({CREATE: (False,)})
+    assert (check.name, check.status) == ("postgres publication", FAIL) and "no CREATE on the database" in check.detail
+    assert "the slot is named" not in check.detail and check.detail.endswith("on the database")
+    assert "CREATE PUBLICATION s1 FOR TABLE ONLY public.orders, it's;" in check.fix
+    assert "GRANT CREATE ON DATABASE <db> TO repl_user" in check.fix
+
+
+def test_a_role_that_does_not_own_a_table_fails_naming_it() -> None:
+    check = publication({CREATE: (True,), FOREIGN: (["public.orders"],)})
+    assert check.status == FAIL and "does not own public.orders" in check.detail
+
+
+def test_before_the_slot_has_a_name_the_same_gap_is_a_warning() -> None:
+    check = publication({CREATE: (False,)}, slot=None, tables=())
+    assert check.status == WARN and "`<slot>`" in check.detail and "the slot is named when the config exists" in check.detail
+    assert "CREATE PUBLICATION <slot> FOR TABLE ONLY <tables>;" in check.fix
+
+
+def test_with_no_tables_named_only_create_is_asked() -> None:
+    db = Db(good(**{CREATE: (True,)}))
+    found = checks.postgres_source(SERVER, "s1", connect=lambda _: db, publication=True)
+    assert found[3].status == PASS and len(db.asked) == 6 and not any("to_regclass" in q for q in db.asked)
