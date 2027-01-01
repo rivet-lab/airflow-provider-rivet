@@ -65,7 +65,7 @@ def test_a_connection_of_another_type_is_named_and_skipped() -> None:
 def test_a_mysql_source_is_checked_with_the_tls_mode_the_config_or_the_init_args_name(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[tuple[Any, ...]] = []
 
-    def mysql_source(conn: Any, server_id: Any, tls: Any) -> list[Check]:
+    def mysql_source(conn: Any, server_id: Any, tls: Any, process: Any) -> list[Check]:
         seen.append((conn, server_id, tls))
         return [Check("mysql", PASS, "ok")]
 
@@ -89,7 +89,8 @@ def test_a_mysql_source_is_checked_with_the_tls_mode_the_config_or_the_init_args
 def test_a_postgres_source_is_checked_with_the_configs_slot(kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[Any] = []
     monkeypatch.setattr(
-        "airflow_provider_rivet.checks.engines.postgres_source", lambda conn, slot: seen.append((conn, slot)) or []
+        "airflow_provider_rivet.checks.engines.postgres_source",
+        lambda conn, slot, publication, tables: seen.append((conn, slot)) or [],
     )
     conn = SimpleNamespace(conn_type=kind)
     assert preflight_logic.source_checks(conn, "c", {"slot": "s1"}, []) == []
@@ -941,7 +942,7 @@ def test_a_source_without_an_entry_is_skipped_by_its_name_and_one_with_an_entry_
     asked: list[Any] = []
     monkeypatch.setattr(preflight_task, "source_checks", lambda *args: asked.append(args) or [Check("source", PASS, "ok")])
     assert op._source({"d": 1}, {"SRC": {"conn_id": "src_conn"}}) == [Check("source", PASS, "ok")]
-    assert asked == [(conn, "src_conn", {"d": 1}, ["--tls", "off"])]
+    assert asked == [(conn, "src_conn", {"d": 1}, ["--tls", "off"], None)]
 
 
 def _run_task(tmp_path: Path, **kwargs: Any) -> Any:
@@ -1167,3 +1168,17 @@ def test_a_refused_state_database_creation_is_reported_on_the_task_instance(
     with pytest.raises(RuntimeError, match="stop"):
         op._run_with_secrets(ti, "r", "run", tmp_path)
     assert seen == [(ti, Code.STATE_DATABASE)]
+
+
+@pytest.mark.parametrize(("version", "asked"), [((0, 34, 0), False), ((0, 35, 0), True), ((0, 36, 1), True), (None, False)])
+def test_a_cdc_source_is_checked_for_the_grants_of_rivet_0_35_only_when_the_binary_is_that_new(
+    version: Any, asked: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[Any] = []
+    monkeypatch.setattr(
+        "airflow_provider_rivet.checks.engines.postgres_source",
+        lambda c, s, publication, tables: seen.append((publication, tables)) or [],
+    )
+    doc = {"slot": "s", "exports": [{"name": "a", "mode": "cdc", "tables": ["t1", "t2"]}, {"name": "b", "table": "x"}]}
+    preflight_logic.source_checks(SimpleNamespace(conn_type="postgres"), "c", doc, [], version)
+    assert seen == [(asked, ["t1", "t2"])]

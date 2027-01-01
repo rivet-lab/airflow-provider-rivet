@@ -192,3 +192,14 @@ def test_an_empty_replica_row_does_not_break_the_server_id_check() -> None:
 )
 def test_mysql_grants_reads_which_privileges_the_stream_holds(lines: list[str], held: set[str]) -> None:
     assert _mysql_grants(lines) == held
+
+
+def test_process_is_asked_only_for_rivet_0_35_and_later_and_a_gap_is_a_warning() -> None:
+    db = types.SimpleNamespace(cursor=lambda: Cursor(dict(OK)), close=lambda: None)
+    assert "mysql PROCESS" not in {c.name for c in checks.mysql_source(SOURCE, 4271, connect=lambda _: db)}
+    missing = {c.name: c for c in checks.mysql_source(SOURCE, 4271, connect=lambda _: db, process=True)}["mysql PROCESS"]
+    assert missing.status == WARN and "not held" in missing.detail and missing.fix == "GRANT PROCESS ON *.* TO 'reader'@'%';"
+    held = {**OK, "SHOW GRANTS": [("GRANT SELECT, PROCESS, REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO `u`@`%`",)]}
+    db = types.SimpleNamespace(cursor=lambda: Cursor(held), close=lambda: None)
+    found = {c.name: c for c in checks.mysql_source(SOURCE, 4271, connect=lambda _: db, process=True)}
+    assert (found["mysql PROCESS"].status, found["mysql PROCESS"].fix) == (PASS, "") and found["mysql grants"].status == PASS
