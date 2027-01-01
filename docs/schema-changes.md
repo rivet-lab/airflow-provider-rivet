@@ -2,7 +2,7 @@
 
 What a CDC stream does when someone runs `ALTER TABLE ... ADD COLUMN` on a captured table. The provider adds nothing of its own here: the behaviour is rivet's, and the task ends as `rivet run` ends.
 
-Python 3.11 and the schema-drift headline below need the next release; 0.4.0 needs Python 3.12+.
+Python 3.11 and the schema-drift headline below need 0.5.0; 0.4.0 needs Python 3.12+.
 
 **Run** below means: tried against rivet 0.34.0 with a local Parquet destination and `until_current: true` (PostgreSQL and MySQL in a container, the rest on a MacBook). **Read** means taken from rivet's documentation (`docs/reference/cdc.md`, `cdc-failure-modes.md`) and not run by us.
 
@@ -56,7 +56,7 @@ A column that is renamed, or dropped and replaced by another, is refused on Post
 ## In an Airflow DAG (run, on the MacBook, provider 0.4.0, rivet 0.34.0, Airflow 3.3.2, PostgreSQL to ClickHouse)
 
 - Default config: after `ADD COLUMN` the `run` and `load` tasks stay green, the new column is in ClickHouse (NULL for the rows written before it) and the table equals the source.
-- `on_schema_drift: fail` in the config: `run` ends red as `FAILED schema_drift, final`, `load` is `upstream_failed`, and there is only one attempt. 0.4.0 prints rivet's message (`set 'on_schema_drift: warn' to accept`); the next release adds the same advice to the headline.
+- `on_schema_drift: fail` in the config: `run` ends red as `FAILED schema_drift, final`, `load` is `upstream_failed`, and there is only one attempt. 0.4.0 prints rivet's message (`set 'on_schema_drift: warn' to accept`); 0.5.0 adds the same advice to the headline.
 
 ## What to set
 
