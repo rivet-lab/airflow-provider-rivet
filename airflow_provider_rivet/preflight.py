@@ -14,7 +14,7 @@ from . import _yaml
 from .capabilities import GCP_SECRET_MIN_RIVET_VERSION, MIN_RIVET_VERSION, Capabilities, ProbeFailed, probe
 from .codes import Code
 from .engine_names import CDC_POSITION_IN_SOURCE, POSTGRES, SQLITE
-from .exports import entries_of, mapping_of, may_be_cdc, mode_of, name_of
+from .exports import checkpoints, entries_of, mapping_of, may_be_cdc, mode_of, name_of
 from .fsutil import path_exists
 from .refusal import SETUP_GUIDE, PreflightRefusal
 
@@ -22,6 +22,13 @@ POD_CHECKPOINT_WARNING = (
     "this source keeps its CDC position in a checkpoint file, and on an ephemeral pod the file dies with the pod; "
     "the next run then fails with RIVET_SOURCE_CDC_CHECKPOINT_INVALID (no change is skipped silently) until the file is restored: "
     f"mount a persistent volume at one path in every pod and declare the deployment local and put state_dir on it; see {SETUP_GUIDE}"
+)
+
+HOST_CHECKPOINT_WARNING = (
+    "a file on one worker's disk, and the replication slot already holds the position; when a run moves to another worker the slot "
+    "is past that worker's file and the run fails with RIVET_SOURCE_CDC_LOG_GAP (exit 5, no retry; no change is lost). Remove "
+    "`checkpoint:` from the one config every worker reads (removing it on some workers only keeps failing there); "
+    f"see {SETUP_GUIDE}"
 )
 
 MARKER_NAME = ".rivet_airflow_marker"
@@ -290,7 +297,21 @@ def _refuse_unknown_export(config_path: str, modes: Mapping[str, str], export: s
         raise PreflightRefusal(Code.EXPORT_UNKNOWN, f"config {config_path} has no export `{export}`")
 
 
-def _check_pod(result: Preflight, kind: str, is_cdc: bool) -> None:
+def _warn_host_checkpoint(result: Preflight, export: str | None, spreads_hosts: str | None) -> None:
+    """Warn for each PostgreSQL CDC export of the run that names a checkpoint file, which is per worker and then refused on the next."""
+    if not spreads_hosts or mapping_of(result.config.get("source")).get("type") not in CDC_POSITION_IN_SOURCE:
+        return
+    for name in checkpoints(result.config, Path()):
+        if export in (None, name):
+            result.warnings.append(
+                (
+                    "cdc_checkpoint_per_worker",
+                    f"the PostgreSQL CDC export `{name}` names `cdc.checkpoint`, {HOST_CHECKPOINT_WARNING}",
+                )
+            )
+
+
+def _check_pod(result: Preflight, kind: str, is_cdc: bool, export: str | None) -> None:
     """Refuse a pod whose state would be lost with it (SQLite state); warn when a CDC position is a file on its disk."""
     if kind != POSTGRES:
         raise PreflightRefusal(
@@ -300,6 +321,7 @@ def _check_pod(result: Preflight, kind: str, is_cdc: bool) -> None:
         )
     if is_cdc and mapping_of(result.config.get("source")).get("type") not in CDC_POSITION_IN_SOURCE:
         result.warnings.append(("cdc_checkpoint_on_pod", POD_CHECKPOINT_WARNING))
+    _warn_host_checkpoint(result, export, "an ephemeral pod")
 
 
 def _prepare_local_state(  # noqa: PLR0913
@@ -327,7 +349,7 @@ def _prepare_local_state(  # noqa: PLR0913
     state_db = sqlite_state_file(env, result.state_dir) if kind == SQLITE else None
     check_nothing_left_beside_config(config_path, result.config, result.state_dir, state_db, export)
     if kind != SQLITE:
-        return
+        return _warn_host_checkpoint(result, export, spreads_hosts)
     if spreads_hosts:
         raise PreflightRefusal(
             Code.STATE_SQLITE_MULTI_HOST,
@@ -363,7 +385,7 @@ def run_preflight(  # noqa: PLR0913
     _refuse_unknown_export(config_path, modes, export)
     is_cdc = cdc or any(may_be_cdc(mode) for name, mode in modes.items() if export in (None, name))
     if where == "pod":
-        _check_pod(result, kind, is_cdc)
+        _check_pod(result, kind, is_cdc, export)
     elif kind == SQLITE or is_cdc or state_dir:
         _prepare_local_state(
             result,
