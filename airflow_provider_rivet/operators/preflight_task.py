@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import checks
+from ..capabilities import ProbeFailed, probe
 from ..checks import FAIL, PASS, SKIP, WARN, Check
 from ..connections import (
     database_ref,
@@ -97,7 +98,7 @@ class RivetPreflightOperator(SourceTask):
                 init_creates=not doc or not (state_dir / MARKER_NAME).exists(),
             )
         if self.mode == "cdc":
-            out += self._source(doc, refs)
+            out += self._source(doc, refs, binary)
             if not doc and binary:
                 out.append(self._baseline(binary, env, state_dir))
         marks = checkpoints(doc, state_dir)
@@ -120,13 +121,21 @@ class RivetPreflightOperator(SourceTask):
         """The rivet binary the tasks will run, and whether it is new enough for this provider."""
         return binary_checks(self.rivet_bin, env)
 
-    def _source(self, doc: Mapping[str, Any], refs: Mapping[str, Mapping[str, Any]]) -> list[Check]:
-        """The source's CDC settings, read with the Connection its tasks read it with."""
+    def _source(self, doc: Mapping[str, Any], refs: Mapping[str, Mapping[str, Any]], binary: str | None = None) -> list[Check]:
+        """The source's CDC settings, read with the Connection its tasks read it with, for the version of the binary."""
         name = source_name(self.source_env, doc)
         ref = refs.get(name)
         if ref is None:
             return no_source_entry(name)
-        return source_checks(self._database(ref), ref["conn_id"], doc, self.init_args)
+        return source_checks(self._database(ref), ref["conn_id"], doc, self.init_args, self._version(binary))
+
+    @staticmethod
+    def _version(binary: str | None) -> tuple[int, ...] | None:
+        """The version of the rivet binary, or None when there is none or it does not answer."""
+        try:
+            return probe(binary).version if binary else None
+        except ProbeFailed:
+            return None
 
     def _staging(self, doc: Mapping[str, Any], env: Mapping[str, str], state_dir: Path) -> list[Check]:
         """The bucket and dataset the existing config names, written to once per place until its stream has a checkpoint."""
