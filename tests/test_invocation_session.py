@@ -319,3 +319,52 @@ def test_a_file_the_workspace_cannot_remove_is_reported_as_a_cleanup_warning(tmp
     events: list[dict] = []
     space.close(events.append, None)
     assert events == [{"event": "rivet.warning", "warning": "cleanup", "text": f"could not remove {stuck}; remove it by hand"}]
+
+
+WARN = "[2027-01-01T12:00:00Z WARN rivet::config] `tuning.profile: safe` is an older setting"
+
+
+def stepping(tmp_path: Path, stream: bool = False) -> tuple[inv_session.Session, list[dict]]:
+    s = session(tmp_path)
+    seen: list[dict] = []
+    s.emit = seen.append  # type: ignore[assignment]
+    s.req = Request("load", s.req.config, {}, label=LABEL, log_keep=None, stream_stderr=stream)
+    return s, seen
+
+
+def run_step(s: inv_session.Session, name: str, script: str) -> None:
+    s.step(name, ["/bin/sh", "-c", script])
+
+
+def warnings_of(seen: list[dict]) -> list[str]:
+    return [e["text"] for e in seen if e.get("event") == "rivet.warning"]
+
+
+def test_a_warning_rivet_logged_reaches_the_task_log_once_per_task_even_from_two_steps(tmp_path: Path) -> None:
+    s, seen = stepping(tmp_path)
+    script = f"echo '{WARN}' >&2; echo '[2027-01-01T12:00:00Z INFO rivet::x] fine' >&2"
+    run_step(s, "plan", script)
+    run_step(s, "apply", script)
+    assert warnings_of(seen) == ["rivet warned: `tuning.profile: safe` is an older setting"]
+    assert [e["warning"] for e in seen if e.get("event") == "rivet.warning"] == ["rivet"]
+
+
+def test_a_streamed_stderr_is_not_warned_about_again(tmp_path: Path) -> None:
+    s, seen = stepping(tmp_path, stream=True)
+    run_step(s, "plan", f"echo '{WARN}' >&2")
+    assert warnings_of(seen) == []
+
+
+def test_a_task_that_warns_more_than_five_times_shows_five_and_counts_the_rest(tmp_path: Path) -> None:
+    s, seen = stepping(tmp_path)
+    run_step(s, "plan", 'for i in 1 2 3 4 5 6 7; do echo "[2027-01-01T12:00:00Z WARN rivet::c] w$i" >&2; done')
+    shown = warnings_of(seen)
+    assert shown[:5] == [f"rivet warned: w{i}" for i in range(1, 6)] and len(shown) == 6
+    assert shown[5].startswith("2 more rivet warnings in ") and str(s.stderr_path) in shown[5]
+
+
+def test_a_warning_is_read_through_the_secrets_masker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("airflow_provider_rivet.result.redact", lambda text: text.replace("hunter2", "***"))
+    s, seen = stepping(tmp_path)
+    run_step(s, "plan", "echo '[2027-01-01T12:00:00Z WARN rivet::c] password hunter2 is set' >&2")
+    assert warnings_of(seen) == ["rivet warned: password *** is set"]
