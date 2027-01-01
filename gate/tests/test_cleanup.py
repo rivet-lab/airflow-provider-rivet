@@ -376,3 +376,11 @@ def test_the_asset_cells_are_graded_on_the_task_state_and_the_consumers_runs() -
     assert "None" in cleanup.asset_task({}, "success")[0]
     assert cleanup.consumer_started(True, 1, 1) == [] and cleanup.consumer_started(False, 0, 0) == []
     assert cleanup.consumer_started(False, 0, 1) and cleanup.consumer_started(True, 2, 1) and cleanup.consumer_started(True, 1, 0)
+
+
+def test_the_wait_for_the_running_row_outlasts_every_pause_of_the_plan_and_the_row_outlasts_the_loads() -> None:
+    """rivet plan pauses too (twice on 0.35): the row shows after them, and stays for apply's pause."""
+    pauses = cleanup.PAUSE_MS / 1000
+    assert cleanup.LIVE_APPEARS >= cleanup.PLAN_PAUSES * pauses + 180
+    assert cleanup.PLAN_PAUSES >= 3 and pauses >= 120
+    assert cleanup.PAUSE_AT.endswith(f":{cleanup.PAUSE_MS}")
