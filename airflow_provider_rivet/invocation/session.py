@@ -15,14 +15,16 @@ from ..locks import Stopped, query_files_lock
 from ..names import hashed_name, path_name
 from ..preflight import Preflight
 from ..reading import Reading, Step
-from ..result import ErrorObject, UnitResult, worst
-from ..stderr import Follower, tail_lines
+from ..result import ErrorObject, UnitResult, error_text, worst
+from ..stderr import Follower, head_lines, tail_lines, warning_texts
 from .errorline import has_broken_object, last_error_line
 from .lockset import LockSet
 from .model import Emit, Outcome, Request
 from .process import spawn
 from .queryfiles import copy_name, copy_query_files, query_refs
 from .workspace import Workspace
+
+WARNINGS_SHOWN = 20
 
 
 class Session:
@@ -39,6 +41,7 @@ class Session:
         self.degraded: set[str] = set()
         self.read = Reading(self.degraded, pf.config, request.command)
         self.stderr_path: str | None = None
+        self.warned: set[str] = set()
         self.config_read: str | None = None
         self.locks = LockSet()
         dag, run = (path_name(part) for part in request.label[:2])
@@ -140,8 +143,25 @@ class Session:
         )
         self.stderr_path = str(stderr_path)
         lines, truncated = tail_lines(stderr_path)
+        if not self.req.stream_stderr:
+            self._surface_warnings(stderr_path, lines)
         signal = -code if code < 0 else None
         return Step(None if signal else code, signal, last_error_line(lines), truncated or has_broken_object(lines))
+
+    def _surface_warnings(self, stderr_path: Path, tail: list[str]) -> None:
+        """Hand the task log what rivet warned about (an ignored setting), each text once per task, the rest counted."""
+        fresh = [t for t in warning_texts([*head_lines(stderr_path), *tail]) if t not in self.warned]
+        self.warned.update(fresh)
+        for text in fresh[:WARNINGS_SHOWN]:
+            self.emit({"event": Event.WARNING, "warning": "rivet", "text": f"rivet warned: {error_text(text)}"})
+        if len(fresh) > WARNINGS_SHOWN:
+            self.emit(
+                {
+                    "event": Event.WARNING,
+                    "warning": "rivet",
+                    "text": f"{len(fresh) - WARNINGS_SHOWN} more rivet warnings in {stderr_path}",
+                }
+            )
 
     def _follow(self, name: str, stderr_path: Path) -> Follower:
         """The follower of a step's stderr: its lines when the task streams them, and a heartbeat every `progress_every` s."""
