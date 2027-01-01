@@ -2,6 +2,8 @@
 
 What a CDC stream does when someone runs `ALTER TABLE ... ADD COLUMN` on a captured table. The provider adds nothing of its own here: the behaviour is rivet's, and the task ends as `rivet run` ends.
 
+Python 3.11 and the schema-drift headline below need the next release; 0.4.0 needs Python 3.12+.
+
 **Run** below means: tried against rivet 0.34.0 with a local Parquet destination and `until_current: true` (PostgreSQL and MySQL in a container, the rest on a MacBook). **Read** means taken from rivet's documentation (`docs/reference/cdc.md`, `cdc-failure-modes.md`) and not run by us.
 
 ## PostgreSQL and MySQL (run)

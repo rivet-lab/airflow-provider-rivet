@@ -130,6 +130,8 @@ Then, by what you want next:
 - **Credentials come from Airflow Connections** (databases, storage, warehouses), resolved inside
   the task; nothing secret is in argv, XCom or the task log.
 
+**Released 0.4.0 and `main` differ.** `pip install airflow-provider-rivet` gives 0.4.0, which needs Python 3.12+ (Python 3.11, the badge above, is on `main` only). Also only on `main`: Airflow assets after the load, the automatic creation of the PostgreSQL state database and the `rivet-state` compose service, CDC on an ephemeral pod, and the headline of a `schema_drift` stop. The quickstart installs 0.4.0 and does not use them.
+
 Status: alpha. It is versioned independently of the binary and checks
 the binary's version at run time (minimum **rivet 0.32.2**, **0.33.0** for Secret Manager; the checks run on 0.34.0; a lower one is refused with both
 versions in the message). Supported: Airflow 2.10+ and 3.x, Python 3.11+ (Airflow 2.10 runs on 3.11 and 3.12 only).

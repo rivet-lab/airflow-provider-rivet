@@ -143,7 +143,7 @@
         `CREATE USER IF NOT EXISTS '${role}'@'%' IDENTIFIED BY '<password>';   -- the one you type at the next step`,
         `GRANT SELECT ON \`${g('db')}\`.* TO '${role}'@'%';`,
         ...(cdc ? [
-          `GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO '${role}'@'%';`,
+          `GRANT REPLICATION SLAVE, REPLICATION CLIENT, PROCESS ON *.* TO '${role}'@'%';   -- PROCESS: rivet 0.35 and later`,
           '-- and on the server: binlog_format=ROW, binlog_row_image=FULL, binlog_row_metadata=FULL',
         ] : []),
       ].join('\n')
@@ -156,6 +156,8 @@
         `GRANT SELECT ON ${tables.map((x) => (x.includes('.') ? x : `public.${x}`)).join(', ')} TO ${role};`,
         ...(cdc ? [
           `ALTER ROLE ${role} WITH REPLICATION;`,
+          `GRANT CREATE ON DATABASE ${g('db')} TO ${role};   -- rivet 0.35 and later reads a new slot through a publication:`,
+          '-- that takes CREATE on the database and ownership of each captured table, or the tables\' owner makes the publication once',
           '-- and on the server (restart): wal_level = logical',
         ] : []),
       ].join('\n');

@@ -48,7 +48,7 @@ Why each one is separate:
   allow-list ([Connections and secrets](connections-and-secrets.md)). A key file named by `GOOGLE_APPLICATION_CREDENTIALS`
   in the compose environment reaches rivet only with `cloud_credentials=["gcp"]` on the tasks.
 - **MySQL**: `binlog_format=ROW`, `binlog_row_image=FULL`, `binlog_row_metadata=FULL` (otherwise
-  `RIVET_SOURCE_CDC_PREREQUISITE`), and the grants `REPLICATION SLAVE`, `REPLICATION CLIENT`, `SELECT`.
+  `RIVET_SOURCE_CDC_PREREQUISITE`), and the grants `REPLICATION SLAVE`, `REPLICATION CLIENT`, `SELECT` (rivet 0.35 and later also `PROCESS`).
 
 The commands below run in the compose project folder, in `bash`. The compose file passes `RIVET_STATE_USER` and
 `RIVET_STATE_PASSWORD` from `.env` into the Airflow services' environment (steps 4 and 6 use them inside the worker):
