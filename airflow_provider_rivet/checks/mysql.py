@@ -69,6 +69,17 @@ def _grants_check(cur: Any, login: Any) -> Check:
     )
 
 
+def _process_check(cur: Any, login: Any) -> Check:
+    """Whether the login holds PROCESS, which rivet 0.35 and later asks of a MySQL CDC login."""
+    held = "PROCESS" in _mysql_grants(str(r[0]) for r in fetch_rows(cur, "SHOW GRANTS"))
+    return Check(
+        "mysql PROCESS",
+        PASS if held else WARN,
+        "held" if held else "not held; rivet 0.35 and later asks for it",
+        "" if held else f"GRANT PROCESS ON *.* TO '{login}'@'%';",
+    )
+
+
 def _server_id_check(cur: Any, wanted_id: int) -> Check:
     """Whether the stream's replica id is free: not the server's own and not a connected replica's."""
     own = first_value(cur, "SELECT @@global.server_id")
@@ -86,7 +97,11 @@ def _server_id_check(cur: Any, wanted_id: int) -> Check:
 
 
 def mysql_source(
-    source: Any, server_id: int | None, connect: Callable[[Any], Any] | None = None, tls: str | None = None
+    source: Any,
+    server_id: int | None,
+    connect: Callable[[Any], Any] | None = None,
+    tls: str | None = None,
+    process: bool = False,
 ) -> list[Check]:
     """The MySQL settings, grants and replica id a CDC stream needs, read from the source as rivet will read them."""
     name = "mysql cdc"
@@ -109,6 +124,8 @@ def mysql_source(
     try:
         cur = db.cursor()
         out = [*_setting_checks(cur), _grants_check(cur, source.login)]
+        if process:
+            out.append(_process_check(cur, source.login))
         if server_id is None:
             out.append(Check("mysql server_id", SKIP, "`rivet init` names the stream's server_id; the next run checks it"))
         else:

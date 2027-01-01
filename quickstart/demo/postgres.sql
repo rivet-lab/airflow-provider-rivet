@@ -33,3 +33,7 @@ INSERT INTO orders (customer_id, amount, status)
   FROM generate_series(1, 5000) n;
 
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO rivet;
+-- rivet 0.35 and later reads a new slot through a publication: CREATE on the database and ownership of the tables.
+GRANT CREATE ON DATABASE shop TO rivet;
+ALTER TABLE customers OWNER TO rivet;
+ALTER TABLE orders OWNER TO rivet;
