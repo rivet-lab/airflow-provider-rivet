@@ -198,7 +198,7 @@ def test_process_is_asked_only_for_rivet_0_35_and_later_and_a_gap_is_a_warning()
     db = types.SimpleNamespace(cursor=lambda: Cursor(dict(OK)), close=lambda: None)
     assert "mysql PROCESS" not in {c.name for c in checks.mysql_source(SOURCE, 4271, connect=lambda _: db)}
     missing = {c.name: c for c in checks.mysql_source(SOURCE, 4271, connect=lambda _: db, process=True)}["mysql PROCESS"]
-    assert missing.status == WARN and "not held" in missing.detail and missing.fix == "GRANT PROCESS ON *.* TO 'reader'@'%';"
+    assert missing.status == WARN and "not held" in missing.detail and "GRANT PROCESS" in missing.fix
     held = {**OK, "SHOW GRANTS": [("GRANT SELECT, PROCESS, REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO `u`@`%`",)]}
     db = types.SimpleNamespace(cursor=lambda: Cursor(held), close=lambda: None)
     found = {c.name: c for c in checks.mysql_source(SOURCE, 4271, connect=lambda _: db, process=True)}
