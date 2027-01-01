@@ -228,7 +228,8 @@ def test_a_role_that_may_create_and_owns_the_tables_passes() -> None:
 
 def test_a_role_without_create_fails_with_the_publication_to_make() -> None:
     check = publication({CREATE: (False,)})
-    assert check.status == FAIL and "no CREATE on the database" in check.detail
+    assert (check.name, check.status) == ("postgres publication", FAIL) and "no CREATE on the database" in check.detail
+    assert "the slot is named" not in check.detail and check.detail.endswith("on the database")
     assert "CREATE PUBLICATION s1 FOR TABLE ONLY public.orders, it's;" in check.fix
     assert "GRANT CREATE ON DATABASE <db> TO repl_user" in check.fix
 

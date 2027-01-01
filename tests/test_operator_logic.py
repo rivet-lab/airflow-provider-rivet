@@ -1182,3 +1182,61 @@ def test_a_cdc_source_is_checked_for_the_grants_of_rivet_0_35_only_when_the_bina
     doc = {"slot": "s", "exports": [{"name": "a", "mode": "cdc", "tables": ["t1", "t2"]}, {"name": "b", "table": "x"}]}
     preflight_logic.source_checks(SimpleNamespace(conn_type="postgres"), "c", doc, [], version)
     assert seen == [(asked, ["t1", "t2"])]
+
+
+def test_the_source_check_is_given_the_binary_the_tasks_will_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from airflow_provider_rivet.operators import preflight_task
+
+    op = _preflight(tmp_path, state_dir=str(tmp_path))
+    monkeypatch.setattr(op, "_config_doc", lambda variables: {"exports": []})
+    monkeypatch.setattr(
+        preflight_task, "binary_checks", lambda rivet_bin, env: ("/opt/rivet", [Check("rivet binary", PASS, "x")])
+    )
+    monkeypatch.setattr(preflight_task, "folder_checks", lambda config, state_dir: [])
+    monkeypatch.setattr(op, "_drift", lambda found, started: Check("drift", PASS, "d"))
+    monkeypatch.setattr(op, "_staging", lambda doc, env, state_dir: [])
+    monkeypatch.setattr(op, "_rivet_check", lambda binary, env, state_dir: Check("rivet check", PASS, "c"))
+    asked: list[Any] = []
+    monkeypatch.setattr(op, "_source", lambda doc, refs, binary=None: asked.append(binary) or [])
+    op._checks({})
+    assert asked == ["/opt/rivet"]
+
+
+def test_the_binary_version_is_probed_and_no_answer_is_no_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    from airflow_provider_rivet.capabilities import ProbeFailed
+    from airflow_provider_rivet.operators import RivetPreflightOperator, preflight_task
+
+    asked: list[str] = []
+    monkeypatch.setattr(preflight_task, "probe", lambda binary: asked.append(binary) or SimpleNamespace(version=(0, 35, 0)))
+    assert RivetPreflightOperator._version("/opt/rivet") == (0, 35, 0) and asked == ["/opt/rivet"]
+    assert RivetPreflightOperator._version(None) is None and asked == ["/opt/rivet"]
+
+    def silent(binary: str) -> Any:
+        raise ProbeFailed("no answer")
+
+    monkeypatch.setattr(preflight_task, "probe", silent)
+    assert RivetPreflightOperator._version("/opt/rivet") is None
+
+
+def test_the_source_check_asks_the_version_of_the_binary_it_was_given(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from airflow_provider_rivet.operators import preflight_task
+
+    op = _preflight(tmp_path, source_env="SRC", env_from_connections={"SRC": "src_conn"})
+    monkeypatch.setattr(op, "_database", lambda ref: SimpleNamespace(conn_type="mysql"))
+    monkeypatch.setattr(op, "_version", lambda binary: (0, 35, 0) if binary == "/opt/rivet" else None)
+    seen: list[Any] = []
+    monkeypatch.setattr(preflight_task, "source_checks", lambda *args: seen.append(args[-1]) or [])
+    op._source({}, {"SRC": {"conn_id": "src_conn"}}, "/opt/rivet")
+    assert seen == [(0, 35, 0)]
+
+
+@pytest.mark.parametrize(("version", "asked"), [((0, 34, 0), False), ((0, 35, 0), True), (None, False)])
+def test_a_mysql_source_is_checked_for_process_only_when_the_binary_is_rivet_0_35_or_later(
+    version: Any, asked: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[Any] = []
+    monkeypatch.setattr(
+        "airflow_provider_rivet.checks.engines.mysql_source", lambda conn, server_id, tls, process: seen.append(process) or []
+    )
+    preflight_logic.source_checks(SimpleNamespace(conn_type="mysql"), "c", {}, [], version)
+    assert seen == [asked] and seen[0] is asked

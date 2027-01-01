@@ -203,3 +203,4 @@ def test_process_is_asked_only_for_rivet_0_35_and_later_and_a_gap_is_a_warning()
     db = types.SimpleNamespace(cursor=lambda: Cursor(held), close=lambda: None)
     found = {c.name: c for c in checks.mysql_source(SOURCE, 4271, connect=lambda _: db, process=True)}
     assert (found["mysql PROCESS"].status, found["mysql PROCESS"].fix) == (PASS, "") and found["mysql grants"].status == PASS
+    assert "not held" not in found["mysql PROCESS"].detail and "held" in found["mysql PROCESS"].detail
