@@ -302,7 +302,7 @@ def _warn_host_checkpoint(result: Preflight, export: str | None, spreads_hosts: 
     if not spreads_hosts or mapping_of(result.config.get("source")).get("type") not in CDC_POSITION_IN_SOURCE:
         return
     for name in checkpoints(result.config, Path()):
-        if export in (None, name) and may_be_cdc(result.export_modes().get(name, "")):
+        if export in (None, name):
             result.warnings.append(
                 (
                     "cdc_checkpoint_per_worker",

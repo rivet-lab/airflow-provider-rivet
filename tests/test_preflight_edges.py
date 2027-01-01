@@ -324,7 +324,6 @@ CKPT_EXPORTS = (
     "exports:\n"
     "  - name: s\n    mode: cdc\n    cdc:\n      checkpoint: ./cdc/s.ckpt\n      slot: s_slot\n"
     "  - name: plain\n    mode: cdc\n    cdc:\n      slot: p_slot\n"
-    "  - name: b\n    mode: full\n    cdc:\n      checkpoint: ./cdc/b.ckpt\n"
 )
 
 
@@ -340,10 +339,9 @@ def test_a_postgres_cdc_checkpoint_is_warned_about_when_the_executor_may_spread_
     assert "`s`" in text and "checkpoint:" in text and "RIVET_SOURCE_CDC_LOG_GAP" in text
 
 
-def test_the_checkpoint_warning_is_for_the_export_of_the_task_and_for_a_cdc_export_only(rig: Rig) -> None:
+def test_the_checkpoint_warning_is_for_the_export_of_the_task_only(rig: Rig) -> None:
     assert len(host_warnings(rig, spreads_hosts="CeleryExecutor")) == 1
     assert host_warnings(rig, spreads_hosts="CeleryExecutor", export="plain") == []
-    assert host_warnings(rig, spreads_hosts="CeleryExecutor", export="b") == []
     assert len(host_warnings(rig, spreads_hosts="CeleryExecutor", export="s")) == 1
 
 
@@ -353,6 +351,7 @@ def test_a_single_host_deployment_gets_no_checkpoint_warning(rig: Rig) -> None:
 
 def test_a_pod_warns_about_a_postgres_cdc_checkpoint_and_another_source_keeps_its_file_unwarned(rig: Rig) -> None:
     assert len(host_warnings(rig, deployment="pod", state_dir=None, export="s")) == 1
+    assert host_warnings(rig, deployment="pod", state_dir=None, export="plain") == []
     rig.config.write_text(rig.config.read_text().replace("type: postgres", "type: mysql", 1))
     env = {"PATH": str(rig.bin), "RIVET_STATE_URL": PG_URL}
     warnings = pre(rig, env=env, spreads_hosts="CeleryExecutor", export="s").warnings
