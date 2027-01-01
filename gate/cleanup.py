@@ -36,11 +36,8 @@ DATABASE = "rivet_cleanup"
 FIRST = "gate_customers"
 #: Its parts wait unloaded while FIRST is loaded (2); its extract is held live while it is loaded (3).
 LIVE = "gate_orders"
-#: How long each pause lasts; the `running` row shows for one of them (apply's), and the loads beside it take well under a minute.
 PAUSE_MS = 180_000
 PAUSE_AT = f"pg_after_snapshot_open:{PAUSE_MS}"
-#: How many pauses `rivet plan` of the held export may make before apply's: it reads the source once (rivet 0.33 and 0.34) or
-#: twice (0.35 with stored progress), and the `running` row exists only after the plan has ended.
 PLAN_PAUSES = 3
 LIVE_APPEARS = PLAN_PAUSES * PAUSE_MS / 1000 + 180
 EXTRACT_DAG = "gate_s3_cleanup_extract"
