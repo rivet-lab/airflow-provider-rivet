@@ -4,7 +4,7 @@ Each worker mounts its own directory at one absolute path (`HOST_DISK`), as two 
 (config copy, sealed plans, locks, crashed ledger, logs, marker) lives on the host that ran the task. rivet's state is
 the stack's TLS PostgreSQL (`RIVET_STATE_URL` from a Connection), the deployment docs/state.md recommends for several
 workers, and the files go to GCS, storage both hosts reach. Every config is the one `rivet init` writes against the
-live source (`--gcs-bucket`: a bucket of the run's own per config), used as written. Every task names a queue and the
+live source (`--gcs-bucket`: a bucket of the run's own per config), used as written; the CDC config loses its one `checkpoint:` line (a PostgreSQL slot holds the position). Every task names a queue and the
 gate moves each queue to one host per cycle (Celery `add_consumer` / `cancel_consumer`), so the two extracts of one
 batch run land on both hosts, every export changes host between cycles, and a retry is sent to the other host; each
 try's hostname, read from the REST API, proves where it ran. The oracles read the bucket through `gcloud storage`,
@@ -17,6 +17,7 @@ is a measurement that prints `MEASURE` lines instead of verdicts.
 
 from __future__ import annotations
 
+import re
 import time
 import urllib.error
 from collections.abc import Mapping, Sequence
@@ -133,6 +134,15 @@ def cdc_prefix(text: str) -> str:
     return str(prefixes[0]).strip("/")
 
 
+def without_checkpoint(text: str) -> str:
+    """init's CDC config without its one `cdc.checkpoint` line: on PostgreSQL the slot holds the position, and a file per host is refused
+    (`RIVET_SOURCE_CDC_LOG_GAP`) as soon as the stream moves to the other host."""
+    kept = [line for line in text.splitlines(keepends=True) if not re.match(r"\s*checkpoint:", line)]
+    if len(kept) != len(text.splitlines(keepends=True)) - 1:
+        raise ValueError("init's CDC config does not name exactly one `checkpoint:`")
+    return "".join(kept)
+
+
 def bucket(cloud: warehouse.Cloud, stack: str, pipeline: str) -> str:
     """The pipeline's bucket, of the shape the source legs' sweep drops: `rivet-afgate-<tag>-<stack>-mh<p>-batch|cdc`."""
     kind = "cdc" if pipeline == "cdc" else "batch"
@@ -184,6 +194,9 @@ class MultiHost:
             if left:
                 raise RuntimeError(f"init left {left} beside {host} although RIVET_STATE_URL named the PostgreSQL state")
             text = (host / "rivet.yaml").read_text()
+            if p.mode == "cdc":
+                text = without_checkpoint(text)
+                (host / "rivet.yaml").write_text(text)
             if p.name in ("batch", "cdc"):
                 print(f"INIT multihost {p.name} config:\n{text}", flush=True)
             found = read_config(text, list(TABLES))

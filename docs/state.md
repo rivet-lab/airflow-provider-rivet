@@ -175,7 +175,12 @@ The file still lives on this worker's disk: it is single-host state.
    gate's `--workers 2`):
    - On PostgreSQL state with a GCS destination, extracts of one DAG run on both hosts, each
      export moving host every run, and the CDC stream moving host, deliver every row once
-     and never move the stored cursor back. A retry of `RivetApplyOperator` on the other host
+     and never move the stored cursor back. For the CDC stream that holds for a PostgreSQL source whose config names no `cdc.checkpoint`: `rivet init`
+     writes one, it is a file on one host's disk, and after the stream has run on another host the replication slot
+     is past it, so the run fails with `RIVET_SOURCE_CDC_LOG_GAP` (exit 5, one attempt, no change lost; measured on rivet
+     0.32.2, 0.34.0 and 0.35.0). Remove `checkpoint:` from the one config every worker reads (on some workers only, the others keep
+     failing); the position then lives in the slot, and a stream that already ran carries on. The preflight warns about it
+     when the executor may spread the tasks and the task does not say `single_host=True`. A retry of `RivetApplyOperator` on the other host
      finds no sealed plan there and plans again from the stored cursor: the delta is extracted
      once (the killed try on the first host wrote nothing and kept its artifact, pruned after
      24 h). Not measured, by the same construction: a plan an earlier try on the first host
