@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from gate import multihost
-from gate.multihost import SQLITE_MULTI_HOST, TABLES, MultiHost, cdc_prefix
+from gate.multihost import SQLITE_MULTI_HOST, TABLES, MultiHost, cdc_prefix, without_checkpoint
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -49,6 +49,19 @@ def test_the_cdc_tables_are_looked_up_under_the_prefix_init_wrote() -> None:
     leg.files = lambda p, under: asked.append(under) or set()
     leg._new_snapshots(None, 1)
     assert asked == [f"rivet/cdc/{t}/snapshot" for t in TABLES]
+
+
+def test_the_checkpoint_of_the_stream_is_dropped_and_nothing_else() -> None:
+    text = (FIXTURES / "init_mysql_cdc.yaml").read_text()
+    out = without_checkpoint(text)
+    assert "      checkpoint:" not in out and out.count("chunk_checkpoint: true") == text.count("chunk_checkpoint: true") == 2
+    assert len(out.splitlines()) == len(text.splitlines()) - 1
+
+
+@pytest.mark.parametrize("text", ["a: 1\n", "cdc:\n  checkpoint: a\n  checkpoint: b\n"])
+def test_a_config_with_no_or_two_checkpoints_is_refused(text: str) -> None:
+    with pytest.raises(ValueError):
+        without_checkpoint(text)
 
 
 def killing(counts: list[int], monkeypatch) -> tuple[list[tuple[str, str]], list[dict]]:

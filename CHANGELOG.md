@@ -5,6 +5,8 @@ rivet binary; its release tags will use the prefix `airflow-v`.
 
 ## Unreleased
 
+- **A PostgreSQL CDC checkpoint file is warned about when tasks may run on several workers.** `rivet init` writes `cdc.checkpoint`, a file on one worker's disk, while the replication slot already holds the position; once the stream has run on another worker the run fails with `RIVET_SOURCE_CDC_LOG_GAP` (exit 5, no retry, no change lost; measured on rivet 0.32.2, 0.34.0 and 0.35.0). The preflight now warns when the executor may spread the tasks (and the task does not say `single_host=True`) or on a pod; remove `checkpoint:` from the one config every worker reads, and a stream that already ran carries on from the slot. The live gate's multi-host CDC leg runs without it.
+
 ### Added
 
 - **Airflow assets after the load.** `add_assets(dag)` (and `assets: true` in a sources file) adds an `assets.<table>` task after each table's load and compaction that updates the asset `rivet://<target>/<container>/<table>` (a `Dataset` on Airflow 2.10) only when rows reached the table: a load with nothing new, a failed or refused run and Parquet that was only written raise no event. Schedule a dbt DAG on it. See `docs/dag-builders.md`. Off unless asked for.
