@@ -355,13 +355,13 @@ def test_a_streamed_stderr_is_not_warned_about_again(tmp_path: Path) -> None:
     assert warnings_of(seen) == []
 
 
-def test_a_task_that_warns_more_than_five_times_shows_five_and_counts_the_rest(tmp_path: Path) -> None:
+def test_a_task_that_warns_more_than_twenty_times_shows_twenty_and_counts_the_rest(tmp_path: Path) -> None:
     s, seen = stepping(tmp_path)
-    run_step(s, "plan", 'for i in 1 2 3 4 5 6 7; do echo "[2027-01-01T12:00:00Z WARN rivet::c] w$i" >&2; done')
+    run_step(s, "plan", 'for i in $(seq 1 23); do echo "[2027-01-01T12:00:00Z WARN rivet::c] w$i" >&2; done')
     shown = warnings_of(seen)
-    assert shown[:5] == [f"rivet warned: w{i}" for i in range(1, 6)] and len(shown) == 6
+    assert shown[:20] == [f"rivet warned: w{i}" for i in range(1, 21)] and len(shown) == 21
     assert {e["warning"] for e in seen if e.get("event") == "rivet.warning"} == {"rivet"}
-    assert shown[5].startswith("2 more rivet warnings in ") and str(s.stderr_path) in shown[5]
+    assert shown[20].startswith("3 more rivet warnings in ") and str(s.stderr_path) in shown[20]
 
 
 def test_a_warning_is_read_through_the_secrets_masker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -371,7 +371,7 @@ def test_a_warning_is_read_through_the_secrets_masker(tmp_path: Path, monkeypatc
     assert warnings_of(seen) == ["rivet warned: password *** is set"]
 
 
-def test_exactly_five_warnings_are_all_shown_and_none_is_counted_as_more(tmp_path: Path) -> None:
+def test_exactly_twenty_warnings_are_all_shown_and_none_is_counted_as_more(tmp_path: Path) -> None:
     s, seen = stepping(tmp_path)
-    run_step(s, "plan", 'for i in 1 2 3 4 5; do echo "[2027-01-01T12:00:00Z WARN rivet::c] w$i" >&2; done')
-    assert warnings_of(seen) == [f"rivet warned: w{i}" for i in range(1, 6)]
+    run_step(s, "plan", 'for i in $(seq 1 20); do echo "[2027-01-01T12:00:00Z WARN rivet::c] w$i" >&2; done')
+    assert warnings_of(seen) == [f"rivet warned: w{i}" for i in range(1, 21)]

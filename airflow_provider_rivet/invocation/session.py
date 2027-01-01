@@ -24,7 +24,7 @@ from .process import spawn
 from .queryfiles import copy_name, copy_query_files, query_refs
 from .workspace import Workspace
 
-WARNINGS_SHOWN = 5
+WARNINGS_SHOWN = 20
 
 
 class Session:
